@@ -15,6 +15,12 @@ export interface HtmlMessage {
   service: boolean
   /** Sender display name (inherited from the previous message for "joined" ones). */
   from: string | null
+  /**
+   * The sender's avatar as drawn on this message: "userpicN" (Telegram's colour
+   * for a user without a photo, derived from the user id, so it stays the same
+   * across name changes) or "photo:<src>". Null on joined messages (no avatar).
+   */
+  pic: string | null
   /** unix seconds */
   date: number | null
   text: string | null
@@ -72,6 +78,55 @@ function mediaKindOf(el: HTMLElement): string | null {
   return null
 }
 
+/** The message's own avatar (not a forwarded message's, which sits inside the body). */
+function userpicOf(el: HTMLElement): string | null {
+  const wrap = child(el, 'userpic_wrap')
+  if (!wrap) return null
+  const pic = wrap.querySelector('.userpic') ?? wrap.querySelector('img')
+  if (!pic) return null
+  const colour = /\buserpic(\d+)\b/.exec(pic.classList.toString())
+  if (colour) return `userpic${colour[1]}`
+  const src = (pic.tagName === 'IMG' ? pic : pic.querySelector('img'))?.getAttribute('src')
+  return src ? `photo:${src}` : null
+}
+
+export interface Attribution {
+  /** Display names that are the account owner. */
+  owners: Set<string>
+  /** Display names that are the private chat's peer. */
+  peers: Set<string>
+  rule: 'userpic' | 'name' | 'two-names' | null
+}
+
+/**
+ * Who is who in one exported chat, from its title and its senders (display
+ * name → avatars seen on their messages). An HTML export has no user ids, and
+ * the owner's name in it is whatever it was at export time, so:
+ *  1. userpic: a private chat is titled after the peer. If exactly two avatars
+ *     occur, the title's sender has one of them and every name has exactly one,
+ *     names with the other avatar are the owner (renames included) and names
+ *     sharing the peer's avatar are the peer.
+ *  2. name: a sender named like the account is the owner.
+ *  3. two-names: two senders, one named like the chat: the other is the owner.
+ */
+export function attributeSenders(title: string, senders: Map<string, Set<string>>, selfName: string | null): Attribution {
+  const peerPics = senders.get(title)
+  if (peerPics?.size === 1) {
+    const peerPic = [...peerPics][0]!
+    const all = new Set([...senders.values()].flatMap((s) => [...s]))
+    const single = [...senders.values()].every((s) => s.size === 1)
+    if (all.size === 2 && single) {
+      const owners = new Set([...senders].filter(([, s]) => !s.has(peerPic)).map(([n]) => n))
+      const peers = new Set([...senders].filter(([, s]) => s.has(peerPic)).map(([n]) => n))
+      if (!selfName || !peers.has(selfName)) return { owners, peers, rule: 'userpic' }
+    }
+  }
+  const peers = new Set(senders.has(title) ? [title] : [])
+  if (selfName && senders.has(selfName) && selfName !== title) return { owners: new Set([selfName]), peers, rule: 'name' }
+  if (senders.size === 2 && senders.has(title)) return { owners: new Set([...senders.keys()].filter((n) => n !== title)), peers, rule: 'two-names' }
+  return { owners: new Set(), peers, rule: null }
+}
+
 /** Parse one messages*.html page. `prevFrom` carries the sender across pages for joined messages. */
 export function parseHtmlPage(html: string, baseDir: string, prevFrom: string | null = null): { title: string | null; messages: HtmlMessage[]; lastFrom: string | null } {
   const root = parse(html, { blockTextElements: { script: false, style: false } })
@@ -86,7 +141,7 @@ export function parseHtmlPage(html: string, baseDir: string, prevFrom: string | 
     if (serverId <= 0) continue // date separators
     if (has(el, 'service')) {
       const text = richText(el.querySelector('.body.details') ?? el.querySelector('.body'))
-      out.push({ serverId, service: true, from: null, date: lastDate, text, kind: 'service', media: [], replyTo: null, forwardedFrom: null, extra: null })
+      out.push({ serverId, service: true, from: null, pic: null, date: lastDate, text, kind: 'service', media: [], replyTo: null, forwardedFrom: null, extra: null })
       continue
     }
     const body = child(el, 'body')
@@ -143,6 +198,7 @@ export function parseHtmlPage(html: string, baseDir: string, prevFrom: string | 
       serverId,
       service: false,
       from: lastFrom,
+      pic: fromEl ? userpicOf(el) : null,
       date,
       text,
       kind,
@@ -203,19 +259,23 @@ export async function openTgHtml(target: ImportTarget): Promise<ImportReader> {
         const dirPages = pages(dir)
         // Pass 1: chat name and who speaks in it (to tell private chats from groups).
         let title: string | null = null
-        const names = new Set<string>()
+        const names = new Map<string, Set<string>>()
         let carry: string | null = null
         for (const f of dirPages) {
           const p = parseHtmlPage(fs.readFileSync(f, 'utf8'), dir, carry)
           carry = p.lastFrom
           title = title ?? p.title
-          for (const m of p.messages) if (m.from) names.add(m.from)
+          for (const m of p.messages) {
+            if (!m.from) continue
+            const pics = names.get(m.from) ?? new Set<string>()
+            if (m.pic) pics.add(m.pic)
+            names.set(m.from, pics)
+          }
         }
         const name = title ?? path.basename(dir)
-        // Not logged in: in a two-person chat named after one of them, the other one is us.
-        let me = selfName
-        if (!me && names.size === 2 && names.has(name)) me = [...names].find((n) => n !== name) ?? null
-        const others = [...names].filter((n) => n !== me)
+        const who = attributeSenders(name, names, selfName)
+        const others = [...names.keys()].filter((n) => !who.owners.has(n))
+        if (who.owners.size === 0 && names.has(name) && names.size > 1) ctx.warn(`Could not tell your own messages in «${name}» from the others'`)
         yield { t: 'phase', phase: `Chat: ${name}`, total: null }
 
         // Which chat is this? Prefer one already known by name, else a synthetic one.
@@ -229,7 +289,7 @@ export async function openTgHtml(target: ImportTarget): Promise<ImportReader> {
           .prepare(`SELECT c.chat_id, c.kind, c.peer_user_id FROM chats c JOIN users u ON u.user_id = c.peer_user_id
                     WHERE c.account_id = ? AND c.kind IN ('private', 'bot') AND ${fullNameSql} = ?`)
           .all(ctx.accountId, name) as { chat_id: number; kind: ChatKind; peer_user_id: number }[]
-        const looksPrivate = others.length <= 1 && (others.length === 0 || others[0] === name)
+        const looksPrivate = others.every((n) => n === name || who.peers.has(n))
         if (looksPrivate && privateMatch.length === 1) {
           chatId = privateMatch[0]!.chat_id
           kind = privateMatch[0]!.kind
@@ -252,11 +312,17 @@ export async function openTgHtml(target: ImportTarget): Promise<ImportReader> {
           yield { t: 'user', at: exportedAt, patch: { userId: peerUserId, userType: 'unknown', ...splitName(name) } }
         }
         yield { t: 'chat', at: exportedAt, rec: { chatId, kind, peerUserId, title: kind === 'private' || kind === 'bot' ? undefined : name } }
+        // An earlier run of this import may have placed the chat elsewhere (as a
+        // placeholder group or private chat): bring its messages over, so they
+        // are updated below instead of duplicated.
+        for (const old of [syntheticChatId(`html|${name}`), syntheticUserId(`html|${name}`)]) {
+          if (old !== chatId) yield { t: 'relocate', fromChatId: old, toChatId: chatId }
+        }
 
         // Senders by display name.
         const senders = new Map<string, number | null>()
-        if (me) senders.set(me, selfId)
-        if (peerUserId) senders.set(name, peerUserId)
+        for (const n of who.owners) senders.set(n, selfId)
+        if (peerUserId) for (const n of [name, ...who.peers]) senders.set(n, peerUserId)
         const resolve = function* (n: string): Generator<ImportItem, number | null> {
           const known = senders.get(n)
           if (known !== undefined) return known
@@ -285,7 +351,7 @@ export async function openTgHtml(target: ImportTarget): Promise<ImportReader> {
               continue
             }
             const senderUserId = m.from ? yield* resolve(m.from) : null
-            const outgoing = m.from !== null && m.from === me
+            const outgoing = m.from !== null && who.owners.has(m.from)
             const forward: ForwardDTO | null = m.forwardedFrom !== null ? { type: 'unknown', name: m.forwardedFrom, date: 0 } : null
             const rec: MessageRecord = {
               chatId,
@@ -300,6 +366,8 @@ export async function openTgHtml(target: ImportTarget): Promise<ImportReader> {
               extra: m.extra,
               media: m.media,
               versionless: m.service,
+              // Senders are inferred from names and avatars: let a re-import correct them.
+              reattribute: true,
             }
             yield { t: 'message', rec }
           }

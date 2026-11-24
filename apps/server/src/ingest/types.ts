@@ -75,4 +75,11 @@ export interface MessageRecord {
    * message), not Telegram's own: never record it as a new text version.
    */
   versionless?: boolean
+  /**
+   * The sender/outgoing flag is inferred by the importer (HTML exports name
+   * senders only by display name), and a later run of the same import may
+   * infer it better: on a row whose only source is this one, overwrite them
+   * instead of only filling gaps.
+   */
+  reattribute?: boolean
 }

@@ -6,9 +6,9 @@ import { describe, expect, it } from 'vitest'
 import { detectFormat } from '../src/import/detect.ts'
 import { ImportManager, type StartImport } from '../src/import/manager.ts'
 import { v2Content } from '../src/import/sgv2.ts'
-import { parseHtmlDate, parseHtmlPage } from '../src/import/tghtml.ts'
+import { attributeSenders, openTgHtml, parseHtmlDate, parseHtmlPage } from '../src/import/tghtml.ts'
 import { convertExportMessage, mapExportChat, parsePeerId } from '../src/import/tgjson.ts'
-import { SYNTHETIC_USER_BASE } from '../src/import/util.ts'
+import { SYNTHETIC_USER_BASE, syntheticChatId, syntheticUserId } from '../src/import/util.ts'
 import { serverToTdMessageId } from '../src/util.ts'
 import { V1_STICKER_REMOTE, V2_PHOTO_BYTES, writeV1Backup, writeV2Dump } from './fixtures/legacy.ts'
 import { tempDir, testServices } from './helpers.ts'
@@ -72,6 +72,7 @@ describe('format detection', () => {
         'sg-v2-dump:sg_v2',
         'sg-v2-gz:sg_v2',
         'tg-html-chat:tg_export_html',
+        'tg-html-legacy:tg_export_html',
         'tg-json-full:tg_export_json',
         'tg-json-single:tg_export_json',
       ]),
@@ -263,6 +264,141 @@ describe('Telegram HTML export', () => {
     expect(count('SELECT count(*) AS c FROM messages')).toBe(8)
     // The other speaker in a two-person chat is the account owner.
     expect(count('SELECT count(*) AS c FROM messages WHERE is_outgoing = 1')).toBe(2)
+  })
+})
+
+describe('Telegram HTML export: old layout, owner under another name', () => {
+  // tg-html-legacy: an old Telegram Desktop export (no time zone in dates) of a
+  // chat with "Dana Example". The owner appears under two names (renamed), neither
+  // of them the account's; each sender has a consistent userpicN colour class.
+  const OWN = [502, 503, 504, 506, 507]
+  const PEER = [500, 501, 505]
+  const PEER_NAME = 'Dana Example'
+
+  it('reads avatars and tells the owner apart by them', () => {
+    const dir = path.join(FIXTURES, 'tg-html-legacy')
+    const p = parseHtmlPage(fs.readFileSync(path.join(dir, 'messages.html'), 'utf8'), dir)
+    expect(p.title).toBe(PEER_NAME)
+    const byId = new Map(p.messages.map((m) => [m.serverId, m]))
+    expect(byId.get(500)).toMatchObject({ from: PEER_NAME, pic: 'userpic5' })
+    expect(byId.get(501)).toMatchObject({ from: PEER_NAME, pic: null })
+    // The forwarded message's inner avatar is not the sender's.
+    expect(byId.get(504)).toMatchObject({ pic: 'userpic3', forwardedFrom: PEER_NAME })
+    const senders = new Map<string, Set<string>>()
+    for (const m of p.messages) if (m.from) senders.set(m.from, new Set([...(senders.get(m.from) ?? []), ...(m.pic ? [m.pic] : [])]))
+    expect(senders.size).toBe(3)
+    const who = attributeSenders(PEER_NAME, senders, 'Alice Tester')
+    expect(who.rule).toBe('userpic')
+    expect([...who.owners].sort()).toEqual(['Quill Renamed', 'Quill ✨ 🐾'])
+    expect([...who.peers]).toEqual([PEER_NAME])
+  })
+
+  it('falls back to the account name, then to the two-names rule', () => {
+    const noPics = new Map([
+      ['Peer', new Set<string>()],
+      ['Me', new Set<string>()],
+    ])
+    expect(attributeSenders('Peer', noPics, 'Me')).toMatchObject({ rule: 'name', owners: new Set(['Me']) })
+    expect(attributeSenders('Peer', noPics, 'Somebody else')).toMatchObject({ rule: 'two-names', owners: new Set(['Me']) })
+    expect(attributeSenders('Peer', noPics, null)).toMatchObject({ rule: 'two-names', owners: new Set(['Me']) })
+    // A group: three colours, or a title that is nobody's name.
+    const group = new Map([
+      ['Peer', new Set(['userpic1'])],
+      ['Me', new Set(['userpic2'])],
+      ['Third', new Set(['userpic3'])],
+    ])
+    expect(attributeSenders('Peer', group, null)).toMatchObject({ rule: null, owners: new Set() })
+    expect(attributeSenders('Peer', group, 'Me')).toMatchObject({ rule: 'name', owners: new Set(['Me']) })
+    expect(attributeSenders('Club', new Map([...group].slice(0, 2)), null)).toMatchObject({ rule: null })
+  })
+
+  it('imports it as a private chat with the owner messages outgoing', async () => {
+    const { svc, run, count } = setup()
+    const job = await run({ path: 'tg-html-legacy' })
+    expect(job.state).toBe('done')
+    const chat = svc.db.prepare('SELECT chat_id, kind, peer_user_id FROM chats').get() as { chat_id: number; kind: string; peer_user_id: number }
+    expect(chat).toMatchObject({ kind: 'private', chat_id: chat.peer_user_id })
+    const rows = svc.db.prepare('SELECT message_id, sender_user_id, is_outgoing FROM messages ORDER BY message_id').all() as {
+      message_id: number
+      sender_user_id: number
+      is_outgoing: number
+    }[]
+    expect(rows.map((r) => r.message_id)).toEqual([...OWN, ...PEER].sort((a, b) => a - b).map(td))
+    for (const r of rows) {
+      const own = OWN.map(td).includes(r.message_id)
+      expect(r).toMatchObject({ is_outgoing: own ? 1 : 0, sender_user_id: own ? 1001 : chat.peer_user_id })
+    }
+    expect(count('SELECT count(*) AS c FROM chats')).toBe(1)
+  })
+
+  it('re-importing corrects an earlier wrong attribution without duplicating', async () => {
+    const { svc, run, count, importsDir } = setup()
+    // What the old importer made of it: no sender matched the account's name, so
+    // three speakers made it a placeholder group with every message incoming.
+    const reader = await openTgHtml({ path: path.join(importsDir, 'tg-html-legacy') })
+    const sourceId = Number(
+      svc.db
+        .prepare(
+          `INSERT INTO sources (account_id, kind, label, path, fingerprint, started_at, finished_at, state, options_json)
+           VALUES (1, 'tg_export_html', ?, 'tg-html-legacy', ?, 1, 2, 'done', ?)`,
+        )
+        .run(reader.label, reader.fingerprint, JSON.stringify({ path: 'tg-html-legacy', format: 'tg_export_html' })).lastInsertRowid,
+    )
+    const oldChat = syntheticChatId(`html|${PEER_NAME}`)
+    svc.merge.observeChat(1, sourceId, { chatId: oldChat, kind: 'basic_group', peerUserId: null, title: PEER_NAME }, 1)
+    const dir = path.join(importsDir, 'tg-html-legacy')
+    for (const m of parseHtmlPage(fs.readFileSync(path.join(dir, 'messages.html'), 'utf8'), dir).messages) {
+      const sender = syntheticUserId(`html|${oldChat}|${m.from}`)
+      svc.merge.observeUser(1, sourceId, { userId: sender, userType: 'unknown', firstName: m.from }, 1)
+      svc.merge.upsertMessage(1, sourceId, {
+        chatId: oldChat,
+        messageId: td(m.serverId),
+        date: m.date!,
+        senderUserId: sender,
+        isOutgoing: false,
+        kind: m.kind,
+        text: m.text,
+        replyTo: null,
+        forward: null,
+        extra: null,
+        media: m.media,
+      })
+    }
+    expect(count('SELECT count(*) AS c FROM messages')).toBe(8)
+    expect(count('SELECT count(*) AS c FROM messages WHERE is_outgoing = 1')).toBe(0)
+
+    const job = await run({ path: 'tg-html-legacy' })
+    expect(job.id).toBe(sourceId) // same backup, same source row: not a no-op
+    expect(job.state).toBe('done')
+    expect(job.progress!.counts).toMatchObject({ messages: 8, messagesNew: 0 })
+    expect(job.progress!.counts.messagesMerged).toBeGreaterThan(0)
+    expect(count('SELECT count(*) AS c FROM messages')).toBe(8)
+    expect(count('SELECT count(*) AS c FROM chats WHERE chat_id = ?', oldChat)).toBe(0)
+    const chat = svc.db.prepare('SELECT chat_id, kind, peer_user_id, message_count FROM chats').get() as {
+      chat_id: number
+      kind: string
+      peer_user_id: number
+      message_count: number
+    }
+    expect(chat).toMatchObject({ kind: 'private', message_count: 8 })
+    expect(count('SELECT count(*) AS c FROM messages WHERE chat_id = ?', chat.chat_id)).toBe(8)
+    expect(count('SELECT count(*) AS c FROM messages WHERE is_outgoing = 1 AND sender_user_id = 1001')).toBe(OWN.length)
+    expect(count('SELECT count(*) AS c FROM messages WHERE is_outgoing = 0 AND sender_user_id = ?', chat.peer_user_id)).toBe(PEER.length)
+
+    // Running it once more changes nothing.
+    const again = await run({ path: 'tg-html-legacy' })
+    expect(again.progress!.counts).toMatchObject({ messages: 8, messagesNew: 0, messagesMerged: 0, messagesDuplicate: 8 })
+  })
+
+  it('does not override the attribution of messages another source also has', () => {
+    const { svc } = setup()
+    const live = svc.merge.liveSource(1)
+    const other = Number(svc.db.prepare("INSERT INTO sources (account_id, kind, started_at, state) VALUES (1, 'tg_export_html', 1, 'done')").run().lastInsertRowid)
+    const base = { chatId: 2002, messageId: td(1), date: 1_600_000_000, kind: 'text', text: 'x', replyTo: null, forward: null, extra: null, media: [] }
+    svc.merge.upsertMessage(1, live, { ...base, senderUserId: 1001, isOutgoing: true })
+    const r = svc.merge.upsertMessage(1, other, { ...base, senderUserId: 2002, isOutgoing: false, reattribute: true })
+    expect(r.reattributed).toBe(false)
+    expect(svc.db.prepare('SELECT sender_user_id, is_outgoing FROM messages').get()).toEqual({ sender_user_id: 1001, is_outgoing: 1 })
   })
 })
 

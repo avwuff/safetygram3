@@ -24,6 +24,8 @@ export interface MessageResult {
   links: { mediaId: number; ref: MediaRef }[]
   /** The record's `deletedAt` newly marked the message deleted. */
   deletedNow?: boolean
+  /** `rec.reattribute` corrected the sender or outgoing flag of an existing row. */
+  reattributed?: boolean
 }
 
 export interface MediaRegistration {
@@ -443,6 +445,7 @@ export class MergeEngine {
 
   private mergeInto(existing: { id: number; message_id: number | null }, sourceId: number, rec: MessageRecord): MessageResult {
     const rowid = existing.id
+    const reattributed = rec.reattribute ? this.reattribute(rowid, sourceId, rec) : false
     // Fill gaps only; never overwrite what is already known.
     this.s(
       `UPDATE messages SET
@@ -473,7 +476,99 @@ export class MergeEngine {
       rec.versionless || !normalizeText(rec.text)
       ? false
       : this.addVersion(rowid, sourceId, rec.text, rec.editDate ? rec.editDate * 1000 : rec.date * 1000, null)
-    return { rowid, inserted: false, versionAdded, mediaIds: [], links: [] }
+    return { rowid, inserted: false, versionAdded, mediaIds: [], links: [], reattributed }
+  }
+
+  /**
+   * Overwrite sender and outgoing flag with the record's, but only on a row no
+   * other source has vouched for (any other source's attribution beats an
+   * inferred one). Returns true when something changed.
+   */
+  private reattribute(rowid: number, sourceId: number, rec: MessageRecord): boolean {
+    if (this.s('SELECT 1 FROM message_sources WHERE message_rowid = ? AND source_id <> ? LIMIT 1').get(rowid, sourceId)) return false
+    const row = this.s('SELECT sender_user_id, sender_chat_id, is_outgoing, chat_id, date, text, kind FROM messages WHERE id = ?').get(rowid) as {
+      sender_user_id: number | null
+      sender_chat_id: number | null
+      is_outgoing: number
+      chat_id: number
+      date: number
+      text: string | null
+      kind: string
+    }
+    const user = rec.senderUserId ?? null
+    const chat = rec.senderChatId ?? null
+    const out = rec.isOutgoing ? 1 : 0
+    if (row.sender_user_id === user && row.sender_chat_id === chat && row.is_outgoing === out) return false
+    this.s('UPDATE messages SET sender_user_id = ?, sender_chat_id = ?, is_outgoing = ?, fingerprint = ? WHERE id = ?').run(
+      user,
+      chat,
+      out,
+      messageFingerprint(row.chat_id, row.date, user ?? chat, row.text, row.kind),
+      rowid,
+    )
+    return true
+  }
+
+  /**
+   * Move the messages only `sourceId` knows from one chat to another (an import
+   * that now places a chat differently than an earlier run of it did). A row
+   * whose message id is already taken in the target is dropped instead: the
+   * same import re-applies it there. An emptied chat is removed.
+   */
+  relocateSourceMessages(accountId: number, sourceId: number, fromChatId: number, toChatId: number): { moved: number; dropped: number } {
+    if (fromChatId === toChatId) return { moved: 0, dropped: 0 }
+    return tx(this.db, () => {
+      const rows = this.s(
+        `SELECT m.id, m.message_id, m.date, m.sender_user_id, m.sender_chat_id, m.text, m.kind FROM messages m
+         WHERE m.account_id = ? AND m.chat_id = ?
+           AND EXISTS (SELECT 1 FROM message_sources s WHERE s.message_rowid = m.id AND s.source_id = ?)
+           AND NOT EXISTS (SELECT 1 FROM message_sources s WHERE s.message_rowid = m.id AND s.source_id <> ?)`,
+      ).all(accountId, fromChatId, sourceId, sourceId) as {
+        id: number
+        message_id: number | null
+        date: number
+        sender_user_id: number | null
+        sender_chat_id: number | null
+        text: string | null
+        kind: string
+      }[]
+      if (rows.length === 0) return { moved: 0, dropped: 0 }
+      this.ensureChat(accountId, toChatId)
+      const taken = this.s('SELECT 1 FROM messages WHERE account_id = ? AND chat_id = ? AND message_id = ?')
+      let moved = 0
+      let dropped = 0
+      for (const r of rows) {
+        if (r.message_id !== null && taken.get(accountId, toChatId, r.message_id)) {
+          this.s('DELETE FROM message_versions WHERE message_rowid = ?').run(r.id)
+          this.s('DELETE FROM message_media WHERE message_rowid = ?').run(r.id)
+          this.s('DELETE FROM message_sources WHERE message_rowid = ?').run(r.id)
+          this.s('DELETE FROM messages WHERE id = ?').run(r.id)
+          dropped++
+          continue
+        }
+        this.s(
+          `UPDATE messages SET chat_id = ?, fingerprint = ?,
+             reply_to_chat_id = CASE WHEN reply_to_chat_id = ? THEN ? ELSE reply_to_chat_id END
+           WHERE id = ?`,
+        ).run(toChatId, messageFingerprint(toChatId, r.date, r.sender_user_id ?? r.sender_chat_id, r.text, r.kind), fromChatId, toChatId, r.id)
+        moved++
+      }
+      const recount = this.s(
+        `UPDATE chats SET
+           message_count = (SELECT count(*) FROM messages m WHERE m.account_id = chats.account_id AND m.chat_id = chats.chat_id),
+           deleted_count = (SELECT count(*) FROM messages m WHERE m.account_id = chats.account_id AND m.chat_id = chats.chat_id AND m.deleted_at IS NOT NULL),
+           last_message_at = (SELECT max(m.date) FROM messages m WHERE m.account_id = chats.account_id AND m.chat_id = chats.chat_id)
+         WHERE account_id = ? AND chat_id = ?`,
+      )
+      recount.run(accountId, fromChatId)
+      recount.run(accountId, toChatId)
+      if (!this.s('SELECT 1 FROM messages WHERE account_id = ? AND chat_id = ? LIMIT 1').get(accountId, fromChatId)) {
+        this.s('DELETE FROM chat_snapshots WHERE account_id = ? AND chat_id = ?').run(accountId, fromChatId)
+        this.s('DELETE FROM chat_policies WHERE account_id = ? AND chat_id = ?').run(accountId, fromChatId)
+        this.s('DELETE FROM chats WHERE account_id = ? AND chat_id = ?').run(accountId, fromChatId)
+      }
+      return { moved, dropped }
+    })
   }
 
   /**
