@@ -58,7 +58,7 @@ ENV NODE_ENV=production \
 
 RUN mkdir -p /data/media /imports
 
-# Starts as root, fixes ownership of /data and /data/media, then drops to
+# Starts as root, creates /data and /data/media if missing, then drops to
 # PUID:PGID (see entrypoint.sh). The sed strips CRLFs from Windows checkouts.
 COPY docker/entrypoint.sh /usr/local/bin/safetygram-entrypoint
 RUN sed -i 's/\r$//' /usr/local/bin/safetygram-entrypoint && chmod 0755 /usr/local/bin/safetygram-entrypoint

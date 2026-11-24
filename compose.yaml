@@ -27,9 +27,9 @@ services:
     environment:
       TZ: ${TZ:-UTC}
       # Safetygram runs as this host user/group, so files in the host folders
-      # stay owned by you. The container starts as root only long enough to fix
-      # ownership of the data folders (Docker creates missing ones as root),
-      # then drops to this user.
+      # stay owned by you. The container starts as root only long enough to
+      # create the top-level data folders (Docker would create them as root),
+      # then drops to this user. Files inside them are never chowned.
       PUID: ${PUID:-1000}
       PGID: ${PGID:-1000}
       # Your own app credentials from https://my.telegram.org (required).
