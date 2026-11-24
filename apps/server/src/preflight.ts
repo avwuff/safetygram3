@@ -74,7 +74,7 @@ export function runPreflight(cfg: Config, log: Logger): void {
   for (const p of problems) {
     log.error(
       { path: p.path, owner: p.owner, runningAs: uid !== undefined ? `${uid}:${gid}` : undefined },
-      `${p.path} is ${p.problem} by Safetygram. Fix on the host with: sudo chown -R ${uid ?? 'PUID'}:${gid ?? 'PGID'} <that folder>, or restart the container so it can fix ownership itself.`,
+      `${p.path} is ${p.problem} by Safetygram. Fix on the host with: sudo chown -R ${uid ?? 'PUID'}:${gid ?? 'PGID'} <that folder>.`,
     )
   }
 }
