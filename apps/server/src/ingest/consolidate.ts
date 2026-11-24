@@ -1,0 +1,408 @@
+import type { ChatKind } from '@safetygram/shared'
+import { type DB, tx } from '../db/db.ts'
+import { SYNTHETIC_CHAT_BASE, SYNTHETIC_USER_BASE } from '../import/util.ts'
+import { normalizeText, now } from '../util.ts'
+import { type MergeEngine, messageFingerprint } from './merge.ts'
+
+/** A merge or rename the data doesn't allow (shown to the user as is). */
+export class ConsolidateError extends Error {}
+
+/** Made-up ids for people and chats a backup names but doesn't identify (HTML exports). */
+export const isSyntheticUser = (userId: number): boolean => userId >= SYNTHETIC_USER_BASE
+export const isSyntheticChat = (chatId: number): boolean => chatId <= SYNTHETIC_CHAT_BASE || isSyntheticUser(chatId)
+
+const PERSONAL = new Set<ChatKind>(['private', 'secret', 'bot'])
+
+interface UserRow {
+  user_id: number
+  first_seen_at: number
+  is_contact: number
+  first_name: string | null
+  last_name: string | null
+  username: string | null
+  phone: string | null
+  bio: string | null
+  photo_media_id: number | null
+  deleted_at: number | null
+  last_active_at: number | null
+  custom_name: string | null
+}
+
+interface ChatRow {
+  account_id: number
+  chat_id: number
+  kind: ChatKind
+  peer_user_id: number | null
+  title: string | null
+  photo_media_id: number | null
+  first_seen_at: number
+  last_message_at: number | null
+  message_count: number
+  wiped_at: number | null
+}
+
+interface MsgRow {
+  id: number
+  message_id: number | null
+  date: number
+  sender_user_id: number | null
+  sender_chat_id: number | null
+  text: string | null
+  kind: string
+}
+
+export interface ChatMergePlan {
+  keep: { accountId: number; chatId: number }
+  drop: { accountId: number; chatId: number }
+  /** Why `keep` was chosen. */
+  reason: string
+  /** The other direction is not allowed (the dropped chat is the one Telegram still updates). */
+  fixed: boolean
+}
+
+/**
+ * User-requested clean-ups: naming people, merging two records of the same
+ * person, merging two copies of the same chat. Merges leave an alias, so data
+ * arriving later under the old id (re-imports, live updates) lands in the
+ * merged record instead of recreating the old one.
+ */
+export class Consolidator {
+  private readonly db: DB
+  private readonly merge: MergeEngine
+  private readonly clock: () => number
+
+  constructor(db: DB, merge: MergeEngine, clock: () => number = now) {
+    this.db = db
+    this.merge = merge
+    this.clock = clock
+  }
+
+  // ------------------------------------------------------------------ users
+
+  /** Set (or clear, with null/'') the name shown for a person. */
+  renameUser(userId: number, name: string | null): void {
+    const id = this.merge.userId(userId)
+    const clean = name?.replace(/\s+/g, ' ').trim() || null
+    if (clean && clean.length > 128) throw new ConsolidateError('Name is too long')
+    const r = this.db.prepare('UPDATE users SET custom_name = ? WHERE user_id = ?').run(clean, id)
+    if (r.changes === 0) throw new ConsolidateError(`Person ${userId} not found`)
+  }
+
+  /** Can `userId` be merged into someone else? Only records that can't be updated by Telegram any more. */
+  canMergeAway(u: Pick<UserRow, 'user_id' | 'deleted_at' | 'first_name' | 'last_name' | 'username'>): boolean {
+    return u.deleted_at !== null || isSyntheticUser(u.user_id) || !(u.first_name || u.last_name || u.username)
+  }
+
+  /**
+   * Merge person `fromId` (a deleted account, or a placeholder from an import)
+   * into `intoId`. Their messages, history and personal chats move over; the
+   * merged person keeps `intoId`'s identity, with gaps filled from `fromId`.
+   */
+  mergeUsers(fromId: number, intoId: number): { chatsMerged: number; messagesMoved: number } {
+    const from = this.user(this.merge.userId(fromId))
+    const into = this.user(this.merge.userId(intoId))
+    if (!from) throw new ConsolidateError(`Person ${fromId} not found`)
+    if (!into) throw new ConsolidateError(`Person ${intoId} not found`)
+    if (from.user_id === into.user_id) throw new ConsolidateError('That is the same person')
+    if (!this.canMergeAway(from)) {
+      throw new ConsolidateError('Only a deleted account or a person created by an import can be merged into someone else')
+    }
+    const result = tx(this.db, () => {
+      let chatsMerged = 0
+      // Personal chats: merge into the other person's chat in the same account, or just re-point.
+      const chats = this.db
+        .prepare(`SELECT * FROM chats WHERE peer_user_id = ? AND kind IN ('private', 'secret', 'bot')`)
+        .all(from.user_id) as ChatRow[]
+      for (const c of chats) {
+        const other = this.db
+          .prepare(`SELECT * FROM chats WHERE account_id = ? AND peer_user_id = ? AND kind = ? ORDER BY last_message_at DESC LIMIT 1`)
+          .get(c.account_id, into.user_id, c.kind) as ChatRow | undefined
+        this.db.prepare('UPDATE chats SET peer_user_id = ? WHERE account_id = ? AND chat_id = ?').run(into.user_id, c.account_id, c.chat_id)
+        if (other) {
+          const plan = this.planChatMerge(c.account_id, c.chat_id, other.chat_id, other.chat_id)
+          this.mergeChatsNow(plan)
+          chatsMerged++
+        }
+      }
+      // Messages they sent (in groups too).
+      const sent = this.db
+        .prepare('SELECT id, chat_id, date, text, kind FROM messages WHERE sender_user_id = ?')
+        .all(from.user_id) as { id: number; chat_id: number; date: number; text: string | null; kind: string }[]
+      const setSender = this.db.prepare('UPDATE messages SET sender_user_id = ?, fingerprint = ? WHERE id = ?')
+      for (const m of sent) setSender.run(into.user_id, messageFingerprint(m.chat_id, m.date, into.user_id, m.text, m.kind), m.id)
+
+      // Name history (not the "deleted" marker: the merged person isn't deleted because the old record was).
+      const snaps = this.db
+        .prepare("SELECT * FROM user_snapshots WHERE user_id = ? AND user_type <> 'deleted'")
+        .all(from.user_id) as { account_id: number; observed_at: number }[]
+      const taken = this.db.prepare('SELECT 1 FROM user_snapshots WHERE user_id = ? AND account_id = ? AND observed_at = ?')
+      const move = this.db.prepare('UPDATE user_snapshots SET user_id = ?, observed_at = ? WHERE user_id = ? AND account_id = ? AND observed_at = ?')
+      for (const s of snaps) {
+        let at = s.observed_at
+        while (taken.get(into.user_id, s.account_id, at)) at++
+        move.run(into.user_id, at, from.user_id, s.account_id, s.observed_at)
+      }
+      this.db.prepare('DELETE FROM user_snapshots WHERE user_id = ?').run(from.user_id)
+      this.db.prepare('UPDATE events SET user_id = ? WHERE user_id = ?').run(into.user_id, from.user_id)
+
+      // Identity: keep `into`'s, fill what it lacks.
+      const intoNamed = Boolean(into.first_name || into.last_name)
+      this.db
+        .prepare(
+          `UPDATE users SET
+             first_name = CASE WHEN ? THEN first_name ELSE ? END,
+             last_name = CASE WHEN ? THEN last_name ELSE ? END,
+             username = coalesce(username, ?),
+             phone = coalesce(phone, ?),
+             bio = coalesce(bio, ?),
+             photo_media_id = coalesce(photo_media_id, ?),
+             custom_name = coalesce(custom_name, CASE WHEN ? THEN NULL ELSE ? END),
+             is_contact = max(is_contact, ?),
+             first_seen_at = min(first_seen_at, ?),
+             last_active_at = max(coalesce(last_active_at, 0), coalesce(?, 0))
+           WHERE user_id = ?`,
+        )
+        .run(
+          intoNamed ? 1 : 0,
+          from.first_name,
+          intoNamed ? 1 : 0,
+          from.last_name,
+          from.username,
+          from.phone,
+          from.bio,
+          from.photo_media_id,
+          intoNamed ? 1 : 0,
+          from.custom_name,
+          from.is_contact,
+          from.first_seen_at,
+          from.last_active_at,
+          into.user_id,
+        )
+      this.db.prepare('UPDATE users SET last_active_at = NULL WHERE user_id = ? AND last_active_at = 0').run(into.user_id)
+      this.db.prepare('DELETE FROM users WHERE user_id = ?').run(from.user_id)
+      const at = this.clock()
+      this.db.prepare('UPDATE user_aliases SET to_user_id = ? WHERE to_user_id = ?').run(into.user_id, from.user_id)
+      this.db.prepare('INSERT OR REPLACE INTO user_aliases (from_user_id, to_user_id, merged_at) VALUES (?, ?, ?)').run(from.user_id, into.user_id, at)
+      return { chatsMerged, messagesMoved: sent.length }
+    })
+    this.merge.reloadAliases()
+    return result
+  }
+
+  private user(userId: number): UserRow | undefined {
+    return this.db.prepare('SELECT * FROM users WHERE user_id = ?').get(userId) as UserRow | undefined
+  }
+
+  // ------------------------------------------------------------------ chats
+
+  /**
+   * Which of two chats to keep. The chat Telegram still sends updates for
+   * (live-logged, real id) is kept; otherwise the one with the newest message.
+   * `prefer` asks for a specific one, honoured unless that would drop the live chat.
+   */
+  planChatMerge(accountId: number, a: number, b: number, prefer?: number): ChatMergePlan {
+    const ca = this.chat(accountId, this.merge.chatId(accountId, a))
+    const cb = this.chat(accountId, this.merge.chatId(accountId, b))
+    if (!ca || !cb) throw new ConsolidateError('Chat not found')
+    if (ca.chat_id === cb.chat_id) throw new ConsolidateError('That is the same chat')
+    const live = this.db.prepare("SELECT id FROM sources WHERE account_id = ? AND kind = 'live'").get(accountId) as { id: number } | undefined
+    const hasLive = (c: ChatRow) =>
+      Boolean(
+        live &&
+          this.db
+            .prepare(
+              `SELECT 1 FROM messages m JOIN message_sources s ON s.message_rowid = m.id AND s.source_id = ?
+               WHERE m.account_id = ? AND m.chat_id = ? LIMIT 1`,
+            )
+            .get(live.id, accountId, c.chat_id),
+      )
+    const la = hasLive(ca)
+    const lb = hasLive(cb)
+    const sa = isSyntheticChat(ca.chat_id)
+    const sb = isSyntheticChat(cb.chat_id)
+    let keep: ChatRow
+    let reason: string
+    let fixed = false
+    if (la !== lb) {
+      keep = la ? ca : cb
+      reason = 'it is logged live from Telegram'
+      fixed = true
+    } else if (sa !== sb) {
+      keep = sa ? cb : ca
+      reason = 'it has a real Telegram chat id (the other one was made up by an import)'
+    } else {
+      keep = (ca.last_message_at ?? 0) >= (cb.last_message_at ?? 0) ? ca : cb
+      reason = 'it has the most recent messages'
+    }
+    if (prefer !== undefined && !fixed) {
+      const p = this.merge.chatId(accountId, prefer)
+      if (p === ca.chat_id || p === cb.chat_id) {
+        if (p !== keep.chat_id) reason = 'you chose it'
+        keep = p === ca.chat_id ? ca : cb
+      }
+    }
+    const drop = keep === ca ? cb : ca
+    return { keep: { accountId, chatId: keep.chat_id }, drop: { accountId, chatId: drop.chat_id }, reason, fixed }
+  }
+
+  /** Merge two chats of one account (see planChatMerge for which one survives). */
+  mergeChats(accountId: number, a: number, b: number, prefer?: number): ChatMergePlan & { moved: number; combined: number } {
+    const plan = this.planChatMerge(accountId, a, b, prefer)
+    const r = tx(this.db, () => this.mergeChatsNow(plan))
+    this.merge.reloadAliases()
+    return { ...plan, ...r }
+  }
+
+  private mergeChatsNow(plan: ChatMergePlan): { moved: number; combined: number } {
+    const acc = plan.keep.accountId
+    const keepId = plan.keep.chatId
+    const dropId = plan.drop.chatId
+    const keep = this.chat(acc, keepId)!
+    const drop = this.chat(acc, dropId)!
+    const channelLike = (k: ChatKind) => k === 'supergroup' || k === 'channel'
+    // In private chats and basic groups message ids are unique per account, so
+    // an id seen in both chats is the same message. Supergroups/channels number
+    // their own messages, so there the date or text must agree too.
+    const idsShared = !channelLike(keep.kind) && !channelLike(drop.kind)
+
+    const rows = this.db
+      .prepare('SELECT id, message_id, date, sender_user_id, sender_chat_id, text, kind FROM messages WHERE account_id = ? AND chat_id = ?')
+      .all(acc, dropId) as MsgRow[]
+    const byId = this.db.prepare('SELECT id, message_id, date, sender_user_id, sender_chat_id, text, kind FROM messages WHERE account_id = ? AND chat_id = ? AND message_id = ?')
+    const byFp = this.db.prepare('SELECT id FROM messages WHERE account_id = ? AND chat_id = ? AND fingerprint IN (?, ?, ?) ORDER BY id LIMIT 1')
+    const moveRow = this.db.prepare('UPDATE messages SET chat_id = ?, message_id = ?, fingerprint = ? WHERE id = ?')
+    let moved = 0
+    let combined = 0
+    for (const r of rows) {
+      const sender = r.sender_user_id ?? r.sender_chat_id
+      let twin: number | null = null
+      let messageId = r.message_id
+      if (r.message_id !== null) {
+        const t = byId.get(acc, keepId, r.message_id) as MsgRow | undefined
+        if (t) {
+          if (idsShared || sameMessage(t, r)) twin = t.id
+          else messageId = null // a different message that happens to share the number
+        }
+      }
+      if (twin === null && r.message_id === null) {
+        const fps = [r.date - 1, r.date, r.date + 1].map((d) => messageFingerprint(keepId, d, sender, r.text, r.kind))
+        const t = byFp.get(acc, keepId, fps[0], fps[1], fps[2]) as { id: number } | undefined
+        if (t) twin = t.id
+      }
+      if (twin !== null) {
+        this.combineMessages(twin, r.id)
+        combined++
+      } else {
+        moveRow.run(keepId, messageId, messageFingerprint(keepId, r.date, sender, r.text, r.kind), r.id)
+        moved++
+      }
+    }
+
+    this.db.prepare('UPDATE messages SET reply_to_chat_id = ? WHERE account_id = ? AND reply_to_chat_id = ?').run(keepId, acc, dropId)
+    this.db.prepare('UPDATE messages SET sender_chat_id = ? WHERE account_id = ? AND sender_chat_id = ?').run(keepId, acc, dropId)
+    this.db.prepare('UPDATE events SET chat_id = ? WHERE account_id = ? AND chat_id = ?').run(keepId, acc, dropId)
+
+    const snaps = this.db.prepare('SELECT observed_at FROM chat_snapshots WHERE account_id = ? AND chat_id = ?').all(acc, dropId) as {
+      observed_at: number
+    }[]
+    const taken = this.db.prepare('SELECT 1 FROM chat_snapshots WHERE account_id = ? AND chat_id = ? AND observed_at = ?')
+    for (const s of snaps) {
+      let at = s.observed_at
+      while (taken.get(acc, keepId, at)) at++
+      this.db
+        .prepare('UPDATE chat_snapshots SET chat_id = ?, observed_at = ? WHERE account_id = ? AND chat_id = ? AND observed_at = ?')
+        .run(keepId, at, acc, dropId, s.observed_at)
+    }
+    if (!this.db.prepare('SELECT 1 FROM chat_policies WHERE account_id = ? AND chat_id = ?').get(acc, keepId)) {
+      this.db.prepare('UPDATE chat_policies SET chat_id = ? WHERE account_id = ? AND chat_id = ?').run(keepId, acc, dropId)
+    }
+    this.db.prepare('DELETE FROM chat_policies WHERE account_id = ? AND chat_id = ?').run(acc, dropId)
+
+    this.db
+      .prepare(
+        `UPDATE chats SET
+           title = coalesce(title, ?), photo_media_id = coalesce(photo_media_id, ?), peer_user_id = coalesce(peer_user_id, ?),
+           first_seen_at = min(first_seen_at, ?),
+           message_count = (SELECT count(*) FROM messages m WHERE m.account_id = chats.account_id AND m.chat_id = chats.chat_id),
+           deleted_count = (SELECT count(*) FROM messages m WHERE m.account_id = chats.account_id AND m.chat_id = chats.chat_id AND m.deleted_at IS NOT NULL),
+           last_message_at = (SELECT max(m.date) FROM messages m WHERE m.account_id = chats.account_id AND m.chat_id = chats.chat_id)
+         WHERE account_id = ? AND chat_id = ?`,
+      )
+      .run(PERSONAL.has(keep.kind) ? null : drop.title, drop.photo_media_id, drop.peer_user_id, drop.first_seen_at, acc, keepId)
+    this.db.prepare('DELETE FROM chats WHERE account_id = ? AND chat_id = ?').run(acc, dropId)
+
+    const at = this.clock()
+    this.db.prepare('UPDATE chat_aliases SET to_chat_id = ? WHERE account_id = ? AND to_chat_id = ?').run(keepId, acc, dropId)
+    this.db
+      .prepare('INSERT OR REPLACE INTO chat_aliases (account_id, from_chat_id, to_chat_id, merged_at) VALUES (?, ?, ?, ?)')
+      .run(acc, dropId, keepId, at)
+    return { moved, combined }
+  }
+
+  /** Fold message row `dropId` into `keepId` (the same message, recorded twice), then delete it. */
+  private combineMessages(keepId: number, dropId: number): void {
+    const d = this.db.prepare('SELECT * FROM messages WHERE id = ?').get(dropId) as Record<string, unknown>
+    this.db
+      .prepare(
+        `UPDATE messages SET
+           message_id = coalesce(message_id, ?),
+           sender_user_id = coalesce(sender_user_id, ?),
+           sender_chat_id = coalesce(sender_chat_id, ?),
+           reply_to_chat_id = coalesce(reply_to_chat_id, ?),
+           reply_to_message_id = coalesce(reply_to_message_id, ?),
+           media_album_id = coalesce(media_album_id, ?),
+           forward_json = coalesce(forward_json, ?),
+           extra_json = coalesce(extra_json, ?),
+           raw = coalesce(raw, ?),
+           deleted_how = CASE WHEN deleted_at IS NULL THEN ? ELSE deleted_how END,
+           deleted_at = CASE WHEN deleted_at IS NULL THEN ? WHEN ? IS NOT NULL AND ? < deleted_at THEN ? ELSE deleted_at END
+         WHERE id = ?`,
+      )
+      .run(
+        d.message_id,
+        d.sender_user_id,
+        d.sender_chat_id,
+        d.reply_to_chat_id,
+        d.reply_to_message_id,
+        d.media_album_id,
+        d.forward_json,
+        d.extra_json,
+        d.raw,
+        d.deleted_how,
+        d.deleted_at,
+        d.deleted_at,
+        d.deleted_at,
+        d.deleted_at,
+        keepId,
+      )
+    const versions = this.db.prepare('SELECT version_at, text, source_id FROM message_versions WHERE message_rowid = ? ORDER BY version_at').all(dropId) as {
+      version_at: number
+      text: string | null
+      source_id: number
+    }[]
+    for (const v of versions) if (normalizeText(v.text)) this.merge.addVersion(keepId, v.source_id, v.text, v.version_at, null)
+    this.db.prepare('INSERT OR IGNORE INTO message_media (message_rowid, media_id, role) SELECT ?, media_id, role FROM message_media WHERE message_rowid = ?').run(keepId, dropId)
+    this.db.prepare('INSERT OR IGNORE INTO message_sources (message_rowid, source_id) SELECT ?, source_id FROM message_sources WHERE message_rowid = ?').run(keepId, dropId)
+    this.db.prepare('DELETE FROM message_versions WHERE message_rowid = ?').run(dropId)
+    this.db.prepare('DELETE FROM message_media WHERE message_rowid = ?').run(dropId)
+    this.db.prepare('DELETE FROM message_sources WHERE message_rowid = ?').run(dropId)
+    this.db.prepare('DELETE FROM messages WHERE id = ?').run(dropId)
+  }
+
+  private chat(accountId: number, chatId: number): ChatRow | undefined {
+    return this.db.prepare('SELECT * FROM chats WHERE account_id = ? AND chat_id = ?').get(accountId, chatId) as ChatRow | undefined
+  }
+}
+
+/**
+ * Same message seen in two places? Dates may be off by seconds (rounding) or
+ * by a whole time-zone offset (HTML exports have local times), so also accept
+ * an offset of whole quarter hours up to 14 h when the text agrees.
+ */
+function sameMessage(a: MsgRow, b: MsgRow): boolean {
+  const diff = Math.abs(a.date - b.date)
+  if (diff <= 1) return true
+  const sameText = normalizeText(a.text) === normalizeText(b.text) && a.kind === b.kind
+  if (!sameText) return false
+  return diff <= 14 * 3600 && (diff % 900 <= 1 || diff % 900 >= 899)
+}

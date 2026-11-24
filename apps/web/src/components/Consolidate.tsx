@@ -1,0 +1,327 @@
+import type { ChatDTO, ChatMergePlanDTO, IdentityDTO } from '@safetygram/shared'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { ArrowDown, ArrowLeftRight, Merge, Pencil, Search } from 'lucide-react'
+import { useEffect, useState } from 'react'
+import { useNavigate } from 'react-router'
+import { api, qs } from '../lib/api'
+import { fmtListDate, fmtNum, KIND_LABEL } from '../lib/format'
+import { Avatar, Badge, Button, cx, ErrorBox, Field, Input, Loading, Modal } from './ui'
+
+/** A person Telegram can't update any more, so the user may name or merge them. */
+export function isUnresolved(p: IdentityDTO): boolean {
+  return Boolean(p.deletedAt) || p.placeholder || !(p.firstName || p.lastName || p.username)
+}
+
+/** Everything that shows names, counts or chat lists may change after a rename or merge. */
+function useRefreshAll() {
+  const qc = useQueryClient()
+  return () => qc.invalidateQueries()
+}
+
+// ------------------------------------------------------------------ people
+
+export function RenamePersonModal({ person, open, onClose }: { person: IdentityDTO; open: boolean; onClose: () => void }) {
+  const refresh = useRefreshAll()
+  const [name, setName] = useState(person.customName ?? '')
+  useEffect(() => {
+    if (open) setName(person.customName ?? '')
+  }, [open, person.customName])
+  const save = useMutation({
+    mutationFn: (customName: string | null) => api.patch(`/api/users/${person.userId}`, { customName }),
+    onSuccess: async () => {
+      await refresh()
+      onClose()
+    },
+  })
+  const telegramName = [person.firstName, person.lastName].filter(Boolean).join(' ') || (person.username ? `@${person.username}` : null)
+  return (
+    <Modal open={open} onClose={onClose} title="Rename person">
+      <form
+        className="space-y-4"
+        onSubmit={(e) => {
+          e.preventDefault()
+          save.mutate(name.trim() || null)
+        }}
+      >
+        <Field
+          label="Name to show"
+          hint={
+            telegramName
+              ? `Shown instead of the name Telegram last gave (“${telegramName}”). Leave empty to use that again.`
+              : 'Telegram has no name for this person. Leave empty to show their id.'
+          }
+        >
+          <Input autoFocus value={name} maxLength={128} onChange={(e) => setName(e.target.value)} placeholder="e.g. Alex (old account)" />
+        </Field>
+        <ErrorBox error={save.error} />
+        <div className="flex justify-end gap-2">
+          <Button type="button" variant="ghost" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button type="submit" variant="primary" busy={save.isPending}>
+            Save
+          </Button>
+        </div>
+      </form>
+    </Modal>
+  )
+}
+
+type Person = IdentityDTO & { lastActiveAt: number | null; messageCount: number }
+
+export function MergePersonModal({ person, open, onClose }: { person: IdentityDTO; open: boolean; onClose: () => void }) {
+  const refresh = useRefreshAll()
+  const navigate = useNavigate()
+  const [q, setQ] = useState('')
+  const [target, setTarget] = useState<Person | null>(null)
+  useEffect(() => {
+    if (open) {
+      setQ('')
+      setTarget(null)
+    }
+  }, [open])
+  const found = useQuery({
+    queryKey: ['users', 'merge-target', q],
+    queryFn: () => api.get<Person[]>(`/api/users${qs({ q, limit: 30 })}`),
+    enabled: open && q.trim().length > 0,
+    placeholderData: (p) => p,
+  })
+  const merge = useMutation({
+    mutationFn: (into: number) => api.post<{ chatsMerged: number; messagesMoved: number }>(`/api/users/${person.userId}/merge`, { into }),
+    onSuccess: async (_r, into) => {
+      await refresh()
+      onClose()
+      navigate(`/people/${into}`)
+    },
+  })
+  const candidates = (found.data ?? []).filter((p) => p.userId !== person.userId)
+  return (
+    <Modal open={open} onClose={onClose} title={`Merge “${person.displayName}” into…`}>
+      {!target ? (
+        <div className="space-y-3">
+          <p className="text-sm text-zinc-500">
+            Pick the person this really is. Their messages, chats and name history are combined. A chat with each of them becomes one chat. Later imports
+            that mention this {person.placeholder ? 'name' : 'account'} go to the person you pick.
+          </p>
+          <div className="relative">
+            <Search className="pointer-events-none absolute top-2.5 left-3 size-4 text-zinc-400" />
+            <Input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder="Name, @username, phone or id" className="pl-9" />
+          </div>
+          {q.trim() && found.isPending ? (
+            <Loading />
+          ) : (
+            <ul className="max-h-80 divide-y divide-zinc-100 overflow-auto dark:divide-zinc-800">
+              {candidates.map((p) => (
+                <li key={p.userId}>
+                  <button
+                    type="button"
+                    onClick={() => setTarget(p)}
+                    className="flex w-full items-center gap-3 px-2 py-2 text-left hover:bg-zinc-50 dark:hover:bg-zinc-800/60"
+                  >
+                    <Avatar id={p.userId} name={p.displayName} mediaId={p.photoMediaId} deleted={!!p.deletedAt} size={32} />
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-2">
+                        <span className="truncate font-medium">{p.displayName}</span>
+                        {p.deletedAt && <Badge tone="violet">deleted</Badge>}
+                      </div>
+                      <div className="truncate text-xs text-zinc-500">
+                        {[p.username && `@${p.username}`, p.phone && `+${p.phone}`, `${fmtNum(p.messageCount)} messages`, `ID ${p.userId}`]
+                          .filter(Boolean)
+                          .join(' · ')}
+                      </div>
+                    </div>
+                  </button>
+                </li>
+              ))}
+              {q.trim() && found.data && candidates.length === 0 && <li className="px-2 py-3 text-sm text-zinc-500">Nobody found.</li>}
+            </ul>
+          )}
+        </div>
+      ) : (
+        <div className="space-y-4">
+          <div className="space-y-2 rounded-lg p-3 ring-1 ring-zinc-200 dark:ring-zinc-800">
+            <PersonLine p={person} note="merged away" />
+            <ArrowDown className="mx-auto size-4 text-zinc-400" />
+            <PersonLine p={target} note="kept" />
+          </div>
+          <p className="text-sm text-zinc-500">This can't be undone. Messages that were saved twice are combined, and nothing is deleted.</p>
+          <ErrorBox error={merge.error} />
+          <div className="flex justify-end gap-2">
+            <Button variant="ghost" onClick={() => setTarget(null)}>
+              Back
+            </Button>
+            <Button variant="primary" busy={merge.isPending} onClick={() => merge.mutate(target.userId)}>
+              <Merge className="size-4" /> Merge
+            </Button>
+          </div>
+        </div>
+      )}
+    </Modal>
+  )
+}
+
+function PersonLine({ p, note }: { p: IdentityDTO; note: string }) {
+  return (
+    <div className="flex items-center gap-3">
+      <Avatar id={p.userId} name={p.displayName} mediaId={p.photoMediaId} deleted={!!p.deletedAt} size={32} />
+      <div className="min-w-0 flex-1">
+        <div className="truncate font-medium">{p.displayName}</div>
+        <div className="text-xs text-zinc-500">ID {p.userId}</div>
+      </div>
+      <Badge tone={note === 'kept' ? 'green' : 'zinc'}>{note}</Badge>
+    </div>
+  )
+}
+
+/** Rename (anyone) and merge (only people Telegram no longer updates) buttons for a person. */
+export function PersonActions({ person, size = 'sm' }: { person: IdentityDTO; size?: 'sm' | 'md' }) {
+  const [rename, setRename] = useState(false)
+  const [merge, setMerge] = useState(false)
+  const unresolved = isUnresolved(person)
+  return (
+    <>
+      <Button size={size} variant="secondary" onClick={() => setRename(true)}>
+        <Pencil className="size-3.5" /> {person.customName ? 'Rename' : 'Set name'}
+      </Button>
+      {unresolved && (
+        <Button size={size} variant="secondary" onClick={() => setMerge(true)}>
+          <Merge className="size-3.5" /> Merge into…
+        </Button>
+      )}
+      <RenamePersonModal person={person} open={rename} onClose={() => setRename(false)} />
+      {unresolved && <MergePersonModal person={person} open={merge} onClose={() => setMerge(false)} />}
+    </>
+  )
+}
+
+// ------------------------------------------------------------------ chats
+
+export function MergeChatModal({ chat, open, onClose }: { chat: ChatDTO; open: boolean; onClose: () => void }) {
+  const refresh = useRefreshAll()
+  const navigate = useNavigate()
+  const [q, setQ] = useState('')
+  const [other, setOther] = useState<ChatDTO | null>(null)
+  const [keep, setKeep] = useState<number | undefined>(undefined)
+  useEffect(() => {
+    if (open) {
+      setQ('')
+      setOther(null)
+      setKeep(undefined)
+    }
+  }, [open])
+  const found = useQuery({
+    queryKey: ['chats', 'merge-target', chat.accountId, q],
+    queryFn: () => api.get<ChatDTO[]>(`/api/chats${qs({ account: chat.accountId, q, limit: 30 })}`),
+    enabled: open && !other,
+    placeholderData: (p) => p,
+  })
+  const plan = useQuery({
+    queryKey: ['chat-merge-plan', chat.accountId, chat.chatId, other?.chatId, keep],
+    queryFn: () => api.get<ChatMergePlanDTO>(`/api/chats/${chat.accountId}/${chat.chatId}/merge${qs({ with: other!.chatId, keep })}`),
+    enabled: open && !!other,
+  })
+  const merge = useMutation({
+    mutationFn: () => api.post<{ chat: ChatDTO }>(`/api/chats/${chat.accountId}/${chat.chatId}/merge`, { with: other!.chatId, keep: plan.data?.keep.chatId }),
+    onSuccess: async (r) => {
+      await refresh()
+      onClose()
+      navigate(`/chats/${r.chat.accountId}/${r.chat.chatId}`)
+    },
+  })
+  const candidates = (found.data ?? []).filter((c) => c.chatId !== chat.chatId)
+  return (
+    <Modal open={open} onClose={onClose} title={`Merge “${chat.title}” with another chat`}>
+      {!other ? (
+        <div className="space-y-3">
+          <p className="text-sm text-zinc-500">
+            For two copies of the same conversation, for example one from an old import and the one Safetygram logs now. Messages saved in both are combined.
+          </p>
+          <div className="relative">
+            <Search className="pointer-events-none absolute top-2.5 left-3 size-4 text-zinc-400" />
+            <Input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search chats" className="pl-9" />
+          </div>
+          {found.isPending ? (
+            <Loading />
+          ) : (
+            <ul className="max-h-80 divide-y divide-zinc-100 overflow-auto dark:divide-zinc-800">
+              {candidates.map((c) => (
+                <li key={c.chatId}>
+                  <button type="button" onClick={() => setOther(c)} className="w-full px-2 py-2 text-left hover:bg-zinc-50 dark:hover:bg-zinc-800/60">
+                    <ChatLine c={c} />
+                  </button>
+                </li>
+              ))}
+              {found.data && candidates.length === 0 && <li className="px-2 py-3 text-sm text-zinc-500">No chats found.</li>}
+            </ul>
+          )}
+        </div>
+      ) : plan.isPending ? (
+        <Loading />
+      ) : plan.error ? (
+        <div className="space-y-3">
+          <ErrorBox error={plan.error} />
+          <Button variant="ghost" onClick={() => setOther(null)}>
+            Back
+          </Button>
+        </div>
+      ) : (
+        plan.data && (
+          <div className="space-y-4">
+            <div className="space-y-2 rounded-lg p-3 ring-1 ring-zinc-200 dark:ring-zinc-800">
+              <div className="flex items-center gap-2">
+                <div className="min-w-0 flex-1">
+                  <ChatLine c={plan.data.drop} />
+                </div>
+                <Badge>merged in</Badge>
+              </div>
+              <div className="flex items-center justify-center gap-2">
+                <ArrowDown className="size-4 text-zinc-400" />
+                {!plan.data.fixed && (
+                  <Button size="sm" variant="ghost" onClick={() => setKeep(plan.data.drop.chatId)} title="Keep the other chat instead">
+                    <ArrowLeftRight className="size-3.5" /> Swap
+                  </Button>
+                )}
+              </div>
+              <div className="flex items-center gap-2">
+                <div className="min-w-0 flex-1">
+                  <ChatLine c={plan.data.keep} />
+                </div>
+                <Badge tone="green">kept</Badge>
+              </div>
+            </div>
+            <p className="text-sm text-zinc-500">
+              Keeping “{plan.data.keep.title}” because {plan.data.reason}. Its name, type and settings stay; the other chat's messages move into it. This
+              can't be undone.
+            </p>
+            <ErrorBox error={merge.error} />
+            <div className="flex justify-end gap-2">
+              <Button variant="ghost" onClick={() => setOther(null)}>
+                Back
+              </Button>
+              <Button variant="primary" busy={merge.isPending} onClick={() => merge.mutate()}>
+                <Merge className="size-4" /> Merge chats
+              </Button>
+            </div>
+          </div>
+        )
+      )}
+    </Modal>
+  )
+}
+
+function ChatLine({ c }: { c: ChatDTO }) {
+  return (
+    <div className="flex items-center gap-3">
+      <Avatar id={c.chatId} name={c.title} mediaId={c.photoMediaId} deleted={!!c.peer?.deletedAt} size={32} />
+      <div className="min-w-0 flex-1">
+        <div className="flex items-center gap-2">
+          <span className="truncate font-medium">{c.title}</span>
+          <Badge>{KIND_LABEL[c.kind]}</Badge>
+        </div>
+        <div className={cx('truncate text-xs text-zinc-500')}>
+          {fmtNum(c.messageCount)} messages{c.lastMessageAt ? ` · last ${fmtListDate(c.lastMessageAt)}` : ''} · ID {c.chatId}
+        </div>
+      </div>
+    </div>
+  )
+}

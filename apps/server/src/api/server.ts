@@ -8,12 +8,14 @@ import {
   ChatPolicySchema,
   GlobalSettingsSchema,
   IMPORT_FORMATS,
+  type ChatMergePlanDTO,
   type SessionDTO,
   type StreamEvent,
 } from '@safetygram/shared'
 import Fastify, { type FastifyBaseLogger, type FastifyInstance, type FastifyReply, type FastifyRequest } from 'fastify'
 import { z, ZodError } from 'zod'
 import { ImportConflictError, ImportManager } from '../import/manager.ts'
+import { ConsolidateError, Consolidator } from '../ingest/consolidate.ts'
 import { ImportFormatError } from '../import/types.ts'
 import type { Services } from '../services.ts'
 import { NotFoundError, type AccountManager } from '../telegram/manager.ts'
@@ -51,6 +53,7 @@ export async function buildServer({ svc, accounts, imports = new ImportManager(s
   const app = Fastify({ loggerInstance: svc.log.child({ mod: 'http' }, { level: httpLevel }) as FastifyBaseLogger, trustProxy: true })
   const auth = new Auth(svc.db, svc.settings)
   const q = new Queries(svc.db, svc.dir, svc.settings)
+  const consolidate = new Consolidator(svc.db, svc.merge)
   const authTimer = setInterval(() => auth.purgeExpired(), 3_600_000)
   authTimer.unref()
   app.addHook('onClose', async () => clearInterval(authTimer))
@@ -77,6 +80,7 @@ export async function buildServer({ svc, accounts, imports = new ImportManager(s
     if (err instanceof HttpError) return reply.code(err.status).send({ error: err.message })
     if (err instanceof ImportFormatError) return reply.code(400).send({ error: err.message })
     if (err instanceof ImportConflictError) return reply.code(409).send({ error: err.message })
+    if (err instanceof ConsolidateError) return reply.code(400).send({ error: err.message })
     const e = err as { code?: unknown; statusCode?: number }
     if (typeof e.statusCode === 'number' && e.statusCode < 500) return reply.code(e.statusCode).send({ error: errMessage(err) })
     // tdlib errors have a numeric code and are usually user errors (bad code, etc.)
@@ -251,6 +255,29 @@ export async function buildServer({ svc, accounts, imports = new ImportManager(s
     return { ok: true }
   })
 
+  /** Which of two chats a merge would keep. */
+  app.get('/api/chats/:account/:chat/merge', async (req): Promise<ChatMergePlanDTO> => {
+    const p = z.object({ account: id, chat: id }).parse(req.params)
+    const qs = z.object({ with: id, keep: optInt }).parse(req.query)
+    return planDto(consolidate.planChatMerge(p.account, p.chat, qs.with, qs.keep))
+  })
+
+  /** Merge another chat of the same account into this one (or this one into it; see the plan). */
+  app.post('/api/chats/:account/:chat/merge', async (req) => {
+    const p = z.object({ account: id, chat: id }).parse(req.params)
+    const b = z.object({ with: id, keep: z.number().int().optional() }).parse(req.body)
+    const r = consolidate.mergeChats(p.account, p.chat, b.with, b.keep)
+    req.log.info({ account: p.account, kept: r.keep.chatId, merged: r.drop.chatId, moved: r.moved, combined: r.combined }, 'chats merged')
+    return { chat: q.chat(p.account, r.keep.chatId), moved: r.moved, combined: r.combined }
+  })
+
+  const planDto = (plan: ReturnType<Consolidator['planChatMerge']>): ChatMergePlanDTO => ({
+    keep: q.chat(plan.keep.accountId, plan.keep.chatId)!,
+    drop: q.chat(plan.drop.accountId, plan.drop.chatId)!,
+    reason: plan.reason,
+    fixed: plan.fixed,
+  })
+
   app.get('/api/messages/:rowid/history', async (req) => {
     const p = z.object({ rowid: id }).parse(req.params)
     return { versions: q.messageVersions(p.rowid), sources: q.messageSources(p.rowid) }
@@ -303,6 +330,23 @@ export async function buildServer({ svc, accounts, imports = new ImportManager(s
     const u = q.user(z.object({ id }).parse(req.params).id)
     if (!u) throw new NotFoundError('user not found')
     return u
+  })
+
+  /** Set or clear the name shown for a person. */
+  app.patch('/api/users/:id', async (req) => {
+    const p = z.object({ id }).parse(req.params)
+    const b = z.object({ customName: z.string().max(128).nullable() }).parse(req.body)
+    consolidate.renameUser(p.id, b.customName)
+    return q.user(p.id)
+  })
+
+  /** Merge this person (a deleted account or import placeholder) into another one. */
+  app.post('/api/users/:id/merge', async (req) => {
+    const p = z.object({ id }).parse(req.params)
+    const b = z.object({ into: z.number().int() }).parse(req.body)
+    const r = consolidate.mergeUsers(p.id, b.into)
+    req.log.info({ from: p.id, into: b.into, ...r }, 'people merged')
+    return { user: q.user(b.into), ...r }
   })
 
   // ------------------------------------------------------------------ events

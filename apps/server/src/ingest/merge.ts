@@ -108,6 +108,55 @@ export class MergeEngine {
     )
   }
 
+  // ---------------------------------------------------------------- aliases
+
+  /** Merged-away users and chats (see consolidate.ts), flattened: one lookup gives the final target. */
+  private aliases: { users: Map<number, number>; chats: Map<string, number> } | null = null
+
+  /** Forget the cached aliases (after a merge). */
+  reloadAliases(): void {
+    this.aliases = null
+  }
+
+  private al(): { users: Map<number, number>; chats: Map<string, number> } {
+    if (!this.aliases) {
+      const users = new Map<number, number>()
+      for (const r of this.db.prepare('SELECT from_user_id, to_user_id FROM user_aliases').all() as { from_user_id: number; to_user_id: number }[])
+        users.set(r.from_user_id, r.to_user_id)
+      const chats = new Map<string, number>()
+      for (const r of this.db.prepare('SELECT account_id, from_chat_id, to_chat_id FROM chat_aliases').all() as {
+        account_id: number
+        from_chat_id: number
+        to_chat_id: number
+      }[])
+        chats.set(`${r.account_id}:${r.from_chat_id}`, r.to_chat_id)
+      this.aliases = { users, chats }
+    }
+    return this.aliases
+  }
+
+  /** The user id that data about `userId` is kept under. */
+  userId(userId: number): number {
+    return this.al().users.get(userId) ?? userId
+  }
+
+  /** The chat id that data for `chatId` is kept under. */
+  chatId(accountId: number, chatId: number): number {
+    return this.al().chats.get(`${accountId}:${chatId}`) ?? chatId
+  }
+
+  private resolveRecord(accountId: number, rec: MessageRecord): MessageRecord {
+    const a = this.al()
+    if (a.users.size === 0 && a.chats.size === 0) return rec
+    const chatId = this.chatId(accountId, rec.chatId)
+    const senderUserId = rec.senderUserId ? this.userId(rec.senderUserId) : rec.senderUserId
+    const senderChatId = rec.senderChatId ? this.chatId(accountId, rec.senderChatId) : rec.senderChatId
+    const replyTo = rec.replyTo ? { ...rec.replyTo, chatId: this.chatId(accountId, rec.replyTo.chatId) } : rec.replyTo
+    if (chatId === rec.chatId && senderUserId === rec.senderUserId && senderChatId === rec.senderChatId && replyTo?.chatId === rec.replyTo?.chatId)
+      return rec
+    return { ...rec, chatId, senderUserId, senderChatId, replyTo }
+  }
+
   // ------------------------------------------------------------------ media
 
   registerMedia(accountId: number, ref: MediaRef): MediaRegistration {
@@ -165,6 +214,12 @@ export class MergeEngine {
     observedAt: number = this.clock(),
     deletedHow = 'live_update',
   ): UserObservation {
+    const merged = this.al().users.get(patch.userId)
+    if (merged !== undefined) {
+      // Merged into another person by the user: what a source says about the
+      // old identity no longer applies to anyone.
+      return { userId: merged, isNew: false, becameDeleted: false, nameChanged: null, usernameChanged: null }
+    }
     return tx(this.db, () => {
       const result: UserObservation = { userId: patch.userId, isNew: false, becameDeleted: false, nameChanged: null, usernameChanged: null }
       const existing = this.s('SELECT * FROM users WHERE user_id = ?').get(patch.userId) as Record<string, unknown> | undefined
@@ -280,12 +335,20 @@ export class MergeEngine {
   }
 
   touchUserActive(userId: number, atMs: number): void {
+    userId = this.userId(userId)
     this.s('UPDATE users SET last_active_at = max(coalesce(last_active_at, 0), ?) WHERE user_id = ?').run(atMs, userId)
   }
 
   // ------------------------------------------------------------------ chats
 
   observeChat(accountId: number, sourceId: number, rec: ChatRecord, observedAt: number = this.clock()): { isNew: boolean } {
+    const chatId = this.chatId(accountId, rec.chatId)
+    const peerUserId = rec.peerUserId ? this.userId(rec.peerUserId) : rec.peerUserId
+    if (chatId !== rec.chatId || peerUserId !== rec.peerUserId) {
+      // Merged into another chat: keep that chat's own kind, title and photo.
+      if (chatId !== rec.chatId) return { isNew: false }
+      rec = { ...rec, peerUserId }
+    }
     return tx(this.db, () => {
       const res = this.s(
         'INSERT INTO chats (account_id, chat_id, kind, peer_user_id, first_seen_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT DO NOTHING',
@@ -338,6 +401,7 @@ export class MergeEngine {
   }
 
   ensureChat(accountId: number, chatId: number): void {
+    chatId = this.chatId(accountId, chatId)
     this.s('INSERT INTO chats (account_id, chat_id, kind, first_seen_at) VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING').run(
       accountId,
       chatId,
@@ -349,6 +413,7 @@ export class MergeEngine {
   // --------------------------------------------------------------- messages
 
   upsertMessage(accountId: number, sourceId: number, rec: MessageRecord, observedAt: number = this.clock()): MessageResult {
+    rec = this.resolveRecord(accountId, rec)
     return tx(this.db, () => {
       this.ensureChat(accountId, rec.chatId)
       const sender = rec.senderUserId ?? rec.senderChatId ?? null
@@ -516,6 +581,8 @@ export class MergeEngine {
    * same import re-applies it there. An emptied chat is removed.
    */
   relocateSourceMessages(accountId: number, sourceId: number, fromChatId: number, toChatId: number): { moved: number; dropped: number } {
+    fromChatId = this.chatId(accountId, fromChatId)
+    toChatId = this.chatId(accountId, toChatId)
     if (fromChatId === toChatId) return { moved: 0, dropped: 0 }
     return tx(this.db, () => {
       const rows = this.s(
@@ -611,6 +678,7 @@ export class MergeEngine {
   /** Apply a live edit (new content for an existing message). */
   applyEdit(accountId: number, sourceId: number, rec: MessageRecord): MessageResult | null {
     if (rec.messageId === null) return null
+    rec = this.resolveRecord(accountId, rec)
     return tx(this.db, () => {
       const row = this.s('SELECT id FROM messages WHERE account_id = ? AND chat_id = ? AND message_id = ?').get(
         accountId,
@@ -632,6 +700,7 @@ export class MergeEngine {
 
   /** Note an edit timestamp (updateMessageEdited arrives separately from the content). */
   noteEditDate(accountId: number, chatId: number, messageId: number, editDate: number): void {
+    chatId = this.chatId(accountId, chatId)
     this.s('UPDATE messages SET edited_at = max(coalesce(edited_at, 0), ?) WHERE account_id = ? AND chat_id = ? AND message_id = ?').run(
       editDate,
       accountId,
@@ -645,6 +714,7 @@ export class MergeEngine {
   /** Mark messages deleted by tdlib id. Returns the rowids newly marked. */
   markDeleted(accountId: number, chatId: number, messageIds: number[], how: string, at: number = this.clock()): number[] {
     if (messageIds.length === 0) return []
+    chatId = this.chatId(accountId, chatId)
     return tx(this.db, () => {
       const rowids: number[] = []
       const find = this.s('SELECT id FROM messages WHERE account_id = ? AND chat_id = ? AND message_id = ?')
@@ -672,6 +742,7 @@ export class MergeEngine {
 
   /** A whole chat was wiped: mark every remaining message deleted. */
   markChatWiped(accountId: number, chatId: number, how: string, at: number = this.clock()): number[] {
+    chatId = this.chatId(accountId, chatId)
     return tx(this.db, () => {
       const rows = this.s('SELECT id FROM messages WHERE account_id = ? AND chat_id = ? AND deleted_at IS NULL').all(accountId, chatId) as {
         id: number
@@ -690,6 +761,7 @@ export class MergeEngine {
 
   /** Counts of logged messages in a chat (used by the wipe detector). */
   chatCounts(accountId: number, chatId: number): { total: number; alive: number } {
+    chatId = this.chatId(accountId, chatId)
     const row = this.s(
       'SELECT count(*) AS total, sum(deleted_at IS NULL) AS alive FROM messages WHERE account_id = ? AND chat_id = ?',
     ).get(accountId, chatId) as { total: number; alive: number | null }
