@@ -1,0 +1,8 @@
+packages:
+  - apps/*
+  - packages/*
+
+onlyBuiltDependencies:
+  - tdl
+  - esbuild
+  - "@tailwindcss/oxide"

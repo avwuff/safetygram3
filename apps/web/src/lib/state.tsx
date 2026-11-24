@@ -1,0 +1,75 @@
+import type { AccountDTO, EventDTO, StreamEvent } from '@safetygram/shared'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { createContext, type ReactNode, useContext, useEffect, useState } from 'react'
+import { api } from './api'
+
+interface AppState {
+  /** null = all accounts */
+  accountId: number | null
+  setAccountId: (id: number | null) => void
+  accounts: AccountDTO[]
+  toasts: EventDTO[]
+  dismissToast: (id: number) => void
+}
+
+const Ctx = createContext<AppState | null>(null)
+
+export function AppStateProvider({ children }: { children: ReactNode }) {
+  const [accountId, setAccountIdState] = useState<number | null>(() => {
+    const v = localStorage.getItem('sg.account')
+    return v ? Number(v) : null
+  })
+  const [toasts, setToasts] = useState<EventDTO[]>([])
+  const qc = useQueryClient()
+  const accounts = useQuery({ queryKey: ['accounts'], queryFn: () => api.get<AccountDTO[]>('/api/accounts') })
+
+  const setAccountId = (id: number | null) => {
+    setAccountIdState(id)
+    if (id === null) localStorage.removeItem('sg.account')
+    else localStorage.setItem('sg.account', String(id))
+  }
+
+  // Live updates from the server.
+  useEffect(() => {
+    const es = new EventSource('/api/stream')
+    es.onmessage = (msg) => {
+      const e = JSON.parse(msg.data as string) as StreamEvent
+      switch (e.type) {
+        case 'message':
+          void qc.invalidateQueries({ queryKey: ['messages', e.accountId, e.chatId] })
+          void qc.invalidateQueries({ queryKey: ['chats'] })
+          break
+        case 'event':
+          void qc.invalidateQueries({ queryKey: ['events'] })
+          void qc.invalidateQueries({ queryKey: ['stats'] })
+          if (e.event.kind === 'chat_wiped' || e.event.kind === 'chat_wiped_offline' || e.event.kind === 'account_deleted' || e.event.kind === 'messages_deleted') {
+            void qc.invalidateQueries({ queryKey: ['chats'] })
+            void qc.invalidateQueries({ queryKey: ['messages'] })
+            void qc.invalidateQueries({ queryKey: ['deleted'] })
+            setToasts((t) => [e.event, ...t].slice(0, 4))
+          }
+          break
+        case 'account':
+          qc.setQueryData<AccountDTO[]>(['accounts'], (list) => list?.map((a) => (a.id === e.account.id ? e.account : a)))
+          void qc.invalidateQueries({ queryKey: ['accounts'] })
+          break
+      }
+    }
+    return () => es.close()
+  }, [qc])
+
+  const value: AppState = {
+    accountId: accountId !== null && accounts.data?.some((a) => a.id === accountId) ? accountId : null,
+    setAccountId,
+    accounts: accounts.data ?? [],
+    toasts,
+    dismissToast: (id) => setToasts((t) => t.filter((x) => x.id !== id)),
+  }
+  return <Ctx.Provider value={value}>{children}</Ctx.Provider>
+}
+
+export function useAppState(): AppState {
+  const v = useContext(Ctx)
+  if (!v) throw new Error('useAppState outside provider')
+  return v
+}

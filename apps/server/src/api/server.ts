@@ -1,0 +1,404 @@
+import fs from 'node:fs'
+import path from 'node:path'
+import cookie from '@fastify/cookie'
+import fastifyStatic from '@fastify/static'
+import {
+  AccountSettingsSchema,
+  CHAT_KINDS,
+  ChatPolicySchema,
+  GlobalSettingsSchema,
+  type SessionDTO,
+  type StreamEvent,
+} from '@safetygram/shared'
+import Fastify, { type FastifyBaseLogger, type FastifyInstance, type FastifyReply, type FastifyRequest } from 'fastify'
+import { z, ZodError } from 'zod'
+import type { Services } from '../services.ts'
+import { NotFoundError, type AccountManager } from '../telegram/manager.ts'
+import { errMessage } from '../util.ts'
+import { Auth, SESSION_COOKIE } from './auth.ts'
+import { Queries } from './queries.ts'
+
+const PUBLIC_API = new Set(['/api/session', '/api/login', '/api/setup'])
+
+class HttpError extends Error {
+  readonly status: number
+  constructor(status: number, message: string) {
+    super(message)
+    this.status = status
+  }
+}
+
+const id = z.coerce.number().int()
+const optInt = z.coerce.number().int().optional()
+const flag = z
+  .enum(['1', '0', 'true', 'false'])
+  .optional()
+  .transform((v) => v === '1' || v === 'true')
+
+export interface ServerDeps {
+  svc: Services
+  accounts: AccountManager
+}
+
+export async function buildServer({ svc, accounts }: ServerDeps): Promise<FastifyInstance> {
+  // Child logger at 'warn' suppresses per-request info logs.
+  const app = Fastify({ loggerInstance: svc.log.child({ mod: 'http' }, { level: 'warn' }) as FastifyBaseLogger, trustProxy: true })
+  const auth = new Auth(svc.db, svc.settings)
+  const q = new Queries(svc.db, svc.dir, svc.settings)
+  const authTimer = setInterval(() => auth.purgeExpired(), 3_600_000)
+  authTimer.unref()
+  app.addHook('onClose', async () => clearInterval(authTimer))
+
+  await app.register(cookie)
+
+  const cookieOpts = (req: FastifyRequest) =>
+    ({ path: '/', httpOnly: true, sameSite: 'strict', secure: req.protocol === 'https', maxAge: 30 * 86_400 }) as const
+
+  // ---- auth gate: everything under /api and /media requires a session
+  app.addHook('onRequest', async (req, reply) => {
+    const url = req.url.split('?')[0]!
+    const protectedPath = (url.startsWith('/api/') && !PUBLIC_API.has(url)) || url.startsWith('/media/')
+    if (!protectedPath) return
+    if (!auth.validate(req.cookies[SESSION_COOKIE])) return reply.code(401).send({ error: 'Not logged in' })
+  })
+
+  app.setErrorHandler((err, req, reply) => {
+    if (err instanceof ZodError) {
+      const i = err.issues[0]
+      return reply.code(400).send({ error: i ? `${i.path.join('.') || 'request'}: ${i.message}` : 'Invalid request', issues: err.issues })
+    }
+    if (err instanceof NotFoundError) return reply.code(404).send({ error: err.message })
+    if (err instanceof HttpError) return reply.code(err.status).send({ error: err.message })
+    const e = err as { code?: unknown; statusCode?: number }
+    if (typeof e.statusCode === 'number' && e.statusCode < 500) return reply.code(e.statusCode).send({ error: errMessage(err) })
+    // tdlib errors have a numeric code and are usually user errors (bad code, etc.)
+    if (typeof e.code === 'number') return reply.code(400).send({ error: errMessage(err) })
+    req.log.error({ err }, 'request failed')
+    return reply.code(500).send({ error: 'Internal error' })
+  })
+
+  // ---------------------------------------------------------------- health
+
+  app.get('/healthz', async (_req, reply) => {
+    try {
+      svc.db.prepare('SELECT 1').get()
+    } catch {
+      return reply.code(503).send({ db: 'error' })
+    }
+    return { db: 'ok', accounts: accounts.list().map((a) => ({ id: a.id, state: a.state, auth: a.auth.step })) }
+  })
+
+  // ------------------------------------------------------------ session/auth
+
+  app.get('/api/session', async (req): Promise<SessionDTO> => ({
+    authenticated: auth.validate(req.cookies[SESSION_COOKIE]),
+    setupRequired: auth.setupRequired,
+  }))
+
+  app.post('/api/setup', async (req, reply) => {
+    if (!auth.setupRequired) throw new HttpError(409, 'Already set up')
+    const body = z.object({ password: z.string().min(8) }).parse(req.body)
+    await auth.setPassword(body.password)
+    reply.setCookie(SESSION_COOKIE, auth.createSession(req.ip, req.headers['user-agent']), cookieOpts(req))
+    return { ok: true }
+  })
+
+  app.post('/api/login', async (req, reply) => {
+    const body = z.object({ password: z.string() }).parse(req.body)
+    const wait = auth.retryAfter(req.ip)
+    if (wait) return reply.code(429).header('retry-after', wait).send({ error: `Too many attempts, try again in ${wait}s` })
+    if (!(await auth.checkPassword(body.password, req.ip))) {
+      svc.events.record({ accountId: 0, kind: 'login_failed', detail: { ip: req.ip, userAgent: req.headers['user-agent'] } })
+      return reply.code(401).send({ error: 'Wrong password' })
+    }
+    svc.events.record({ accountId: 0, kind: 'login', detail: { ip: req.ip, userAgent: req.headers['user-agent'] } })
+    reply.setCookie(SESSION_COOKIE, auth.createSession(req.ip, req.headers['user-agent']), cookieOpts(req))
+    return { ok: true }
+  })
+
+  app.post('/api/logout', async (req, reply) => {
+    auth.destroy(req.cookies[SESSION_COOKIE])
+    reply.clearCookie(SESSION_COOKIE, { path: '/' })
+    return { ok: true }
+  })
+
+  app.post('/api/password', async (req) => {
+    const body = z.object({ current: z.string(), next: z.string().min(8) }).parse(req.body)
+    if (!(await auth.checkPassword(body.current, req.ip))) throw new HttpError(401, 'Current password is wrong')
+    await auth.setPassword(body.next)
+    return { ok: true }
+  })
+
+  app.get('/api/sessions', async () => auth.sessions())
+
+  // ---------------------------------------------------------------- accounts
+
+  app.get('/api/accounts', async () => accounts.list())
+
+  app.post('/api/accounts', async (req) => {
+    const body = z.object({ label: z.string().trim().min(1).max(60) }).parse(req.body)
+    return accounts.create(body.label)
+  })
+
+  app.get('/api/accounts/:id', async (req) => accounts.dto(z.object({ id }).parse(req.params).id))
+
+  app.patch('/api/accounts/:id', async (req) => {
+    const p = z.object({ id }).parse(req.params)
+    const body = z.object({ label: z.string().trim().min(1).max(60) }).parse(req.body)
+    return accounts.rename(p.id, body.label)
+  })
+
+  app.post('/api/accounts/:id/:action', async (req) => {
+    const p = z.object({ id, action: z.enum(['pause', 'resume', 'logout']) }).parse(req.params)
+    if (p.action === 'pause') return accounts.pause(p.id)
+    if (p.action === 'resume') return accounts.resume(p.id)
+    return accounts.logout(p.id)
+  })
+
+  app.post('/api/accounts/:id/auth/:step', async (req) => {
+    const p = z.object({ id, step: z.enum(['phone', 'code', 'password', 'qr', 'email', 'email_code']) }).parse(req.params)
+    const body = z.object({ value: z.string().trim().default('') }).parse(req.body ?? {})
+    const rt = accounts.get(p.id)
+    if (!rt.isRunning) await rt.start()
+    switch (p.step) {
+      case 'phone':
+        await rt.submitPhone(body.value)
+        break
+      case 'code':
+        await rt.submitCode(body.value)
+        break
+      case 'password':
+        await rt.submitPassword(body.value)
+        break
+      case 'qr':
+        await rt.requestQr()
+        break
+      case 'email':
+        await rt.submitEmail(body.value)
+        break
+      case 'email_code':
+        await rt.submitEmailCode(body.value)
+        break
+    }
+    return accounts.dto(p.id)
+  })
+
+  app.get('/api/accounts/:id/settings', async (req) => svc.settings.getAccount(z.object({ id }).parse(req.params).id))
+  app.put('/api/accounts/:id/settings', async (req) => {
+    const p = z.object({ id }).parse(req.params)
+    return svc.settings.setAccount(p.id, AccountSettingsSchema.parse(req.body))
+  })
+
+  // ------------------------------------------------------------------- chats
+
+  app.get('/api/chats', async (req) => {
+    const qs = z
+      .object({
+        account: optInt,
+        kind: z.string().optional(),
+        q: z.string().optional(),
+        logged: flag,
+        limit: optInt,
+        offset: optInt,
+      })
+      .parse(req.query)
+    const kinds = qs.kind?.split(',').filter((k): k is (typeof CHAT_KINDS)[number] => (CHAT_KINDS as readonly string[]).includes(k))
+    return q.chats({ accountId: qs.account, kinds, q: qs.q, loggedOnly: qs.logged, limit: qs.limit, offset: qs.offset })
+  })
+
+  app.get('/api/chats/:account/:chat', async (req) => {
+    const p = z.object({ account: id, chat: id }).parse(req.params)
+    const c = q.chat(p.account, p.chat)
+    if (!c) throw new NotFoundError('chat not found')
+    const backfill = accounts.get(p.account).backfills.get(p.chat) ?? null
+    return { ...c, backfill }
+  })
+
+  app.get('/api/chats/:account/:chat/messages', async (req) => {
+    const p = z.object({ account: id, chat: id }).parse(req.params)
+    const qs = z.object({ before: z.string().optional(), after: z.string().optional(), around: optInt, limit: optInt }).parse(req.query)
+    return q.messagePage(p.account, p.chat, qs)
+  })
+
+  app.put('/api/chats/:account/:chat/policy', async (req) => {
+    const p = z.object({ account: id, chat: id }).parse(req.params)
+    svc.settings.setChatPolicy(p.account, p.chat, req.body ? ChatPolicySchema.parse(req.body) : null)
+    return q.chat(p.account, p.chat)
+  })
+
+  app.post('/api/chats/:account/:chat/backfill', async (req) => {
+    const p = z.object({ account: id, chat: id }).parse(req.params)
+    return accounts.get(p.account).backfill(p.chat)
+  })
+
+  app.delete('/api/chats/:account/:chat/backfill', async (req) => {
+    const p = z.object({ account: id, chat: id }).parse(req.params)
+    accounts.get(p.account).cancelBackfill(p.chat)
+    return { ok: true }
+  })
+
+  app.get('/api/messages/:rowid/history', async (req) => {
+    const p = z.object({ rowid: id }).parse(req.params)
+    return { versions: q.messageVersions(p.rowid), sources: q.messageSources(p.rowid) }
+  })
+
+  // ------------------------------------------------------------------ search
+
+  app.get('/api/search', async (req) => {
+    const qs = z
+      .object({
+        q: z.string().default(''),
+        account: optInt,
+        chat: optInt,
+        sender: optInt,
+        from: optInt,
+        to: optInt,
+        kind: z.string().optional(),
+        deleted: flag,
+        cursor: z.string().optional(),
+        limit: optInt,
+      })
+      .parse(req.query)
+    return q.search({
+      q: qs.q,
+      accountId: qs.account,
+      chatId: qs.chat,
+      senderId: qs.sender,
+      from: qs.from,
+      to: qs.to,
+      kind: qs.kind,
+      deletedOnly: qs.deleted,
+      cursor: qs.cursor,
+      limit: qs.limit,
+    })
+  })
+
+  app.get('/api/deleted', async (req) => {
+    const qs = z.object({ account: optInt, cursor: z.string().optional(), limit: optInt }).parse(req.query)
+    return q.deleted({ accountId: qs.account, cursor: qs.cursor, limit: qs.limit })
+  })
+
+  // ------------------------------------------------------------------ people
+
+  app.get('/api/users', async (req) => {
+    const qs = z.object({ q: z.string().optional(), deleted: flag, limit: optInt, offset: optInt }).parse(req.query)
+    return q.users({ q: qs.q, deletedOnly: qs.deleted, limit: qs.limit, offset: qs.offset })
+  })
+
+  app.get('/api/users/:id', async (req) => {
+    const u = q.user(z.object({ id }).parse(req.params).id)
+    if (!u) throw new NotFoundError('user not found')
+    return u
+  })
+
+  // ------------------------------------------------------------------ events
+
+  app.get('/api/events', async (req) => {
+    const qs = z
+      .object({ before: optInt, kind: z.string().optional(), account: optInt, user: optInt, chat: optInt, limit: optInt })
+      .parse(req.query)
+    return svc.events.list({ before: qs.before, kind: qs.kind, accountId: qs.account, userId: qs.user, chatId: qs.chat, limit: qs.limit })
+  })
+
+  app.post('/api/events/:id/dismiss', async (req) => {
+    svc.events.dismiss(z.object({ id }).parse(req.params).id)
+    return { ok: true }
+  })
+
+  // ---------------------------------------------------------------- settings
+
+  app.get('/api/settings', async () => svc.settings.getGlobal())
+  app.put('/api/settings', async (req) => svc.settings.setGlobal(GlobalSettingsSchema.parse(req.body)))
+
+  /** All chats with a per-chat override, across accounts. */
+  app.get('/api/chat-policies', async () =>
+    accounts
+      .list()
+      .flatMap((a) => svc.settings.listChatPolicies(a.id).map((p) => q.chat(a.id, p.chatId)))
+      .filter((c) => c !== null),
+  )
+
+  app.post('/api/alerts/test', async (req) => {
+    const body = z.object({ account: optInt }).parse(req.body ?? {})
+    return svc.events.test(body.account ?? 0)
+  })
+
+  app.post('/api/alerts/telegram/discover', async (req) => {
+    const body = z.object({ token: z.string().min(10) }).parse(req.body)
+    return svc.events.discoverBotChats(body.token)
+  })
+
+  app.get('/api/stats', async () => q.stats())
+
+  // ------------------------------------------------------------------- media
+
+  app.post('/api/media/:id/fetch', async (req) => ({ queued: svc.media.fetchNow(z.object({ id }).parse(req.params).id) }))
+
+  app.get('/media/:id', async (req, reply) => {
+    const f = svc.media.filePath(z.object({ id }).parse(req.params).id)
+    if (!f) throw new NotFoundError('media not stored')
+    return sendFileWithRange(req, reply, f.path, f.mime, f.fileName)
+  })
+
+  // -------------------------------------------------------------------- live
+
+  app.get('/api/stream', (req, reply) => {
+    reply.raw.writeHead(200, {
+      'content-type': 'text/event-stream',
+      'cache-control': 'no-cache, no-transform',
+      connection: 'keep-alive',
+      'x-accel-buffering': 'no',
+    })
+    reply.raw.write('retry: 5000\n\n')
+    const send = (e: StreamEvent) => reply.raw.write(`data: ${JSON.stringify(e)}\n\n`)
+    const unsubscribe = svc.bus.subscribe(send)
+    const ping = setInterval(() => reply.raw.write(': ping\n\n'), 25_000)
+    req.raw.on('close', () => {
+      clearInterval(ping)
+      unsubscribe()
+    })
+    reply.hijack()
+  })
+
+  // --------------------------------------------------------------- web app
+
+  if (fs.existsSync(path.join(svc.cfg.webDir, 'index.html'))) {
+    await app.register(fastifyStatic, { root: svc.cfg.webDir, wildcard: false, index: false })
+    app.get('/*', (req, reply) => {
+      const rel = (req.params as { '*': string })['*']
+      const file = path.join(svc.cfg.webDir, rel)
+      if (rel && file.startsWith(svc.cfg.webDir) && fs.existsSync(file) && fs.statSync(file).isFile()) {
+        if (rel.startsWith('assets/')) reply.header('cache-control', 'public, max-age=31536000, immutable')
+        return reply.sendFile(rel)
+      }
+      if (rel.startsWith('api/')) return reply.code(404).send({ error: 'Not found' })
+      return reply.header('cache-control', 'no-cache').sendFile('index.html') // SPA fallback
+    })
+  } else {
+    svc.log.warn({ webDir: svc.cfg.webDir }, 'web app not built; only the API is served')
+  }
+
+  return app
+}
+
+async function sendFileWithRange(req: FastifyRequest, reply: FastifyReply, file: string, mime: string | null, fileName: string | null) {
+  const stat = await fs.promises.stat(file).catch(() => null)
+  if (!stat) throw new NotFoundError('media file missing on disk')
+  reply.header('accept-ranges', 'bytes')
+  reply.header('cache-control', 'private, max-age=31536000, immutable')
+  reply.header('content-type', mime || 'application/octet-stream')
+  reply.header('x-content-type-options', 'nosniff')
+  if (fileName) reply.header('content-disposition', `inline; filename*=UTF-8''${encodeURIComponent(fileName)}`)
+  const range = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range ?? '')
+  if (range && (range[1] || range[2])) {
+    let start = range[1] ? Number(range[1]) : stat.size - Number(range[2])
+    let end = range[1] && range[2] ? Number(range[2]) : stat.size - 1
+    start = Math.max(0, start)
+    end = Math.min(end, stat.size - 1)
+    if (start > end) return reply.code(416).header('content-range', `bytes */${stat.size}`).send()
+    reply.code(206).header('content-range', `bytes ${start}-${end}/${stat.size}`).header('content-length', end - start + 1)
+    return reply.send(fs.createReadStream(file, { start, end }))
+  }
+  reply.header('content-length', stat.size)
+  return reply.send(fs.createReadStream(file))
+}

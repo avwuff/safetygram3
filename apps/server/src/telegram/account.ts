@@ -1,0 +1,422 @@
+import crypto from 'node:crypto'
+import fs from 'node:fs'
+import path from 'node:path'
+import type { AuthStep, ChatKind } from '@safetygram/shared'
+import type * as Td from 'tdlib-types'
+import type { Client } from 'tdl'
+import { WipeDetector } from '../detect/wipe.ts'
+import type { Logger } from '../log.ts'
+import type { Services } from '../services.ts'
+import { errMessage, now, sleep } from '../util.ts'
+import { normalizeChat, normalizeContent, normalizeMessage, normalizeUser, statusSeenAt } from './normalize.ts'
+import { createTdClient } from './tdl.ts'
+
+export interface AccountRow {
+  account_id: number
+  tg_user_id: number | null
+  label: string
+  phone: string | null
+  state: string
+  tdlib_dir: string
+  created_at: number
+}
+
+export interface BackfillStatus {
+  chatId: number
+  state: 'running' | 'done' | 'failed' | 'cancelled'
+  fetched: number
+  inserted: number
+  oldestDate: number | null
+  error?: string
+}
+
+const PERSONAL = new Set<ChatKind>(['private', 'secret', 'bot'])
+
+/** One logged-in (or logging-in) Telegram account. */
+export class AccountRuntime {
+  readonly id: number
+  auth: AuthStep = { step: 'starting' }
+  private client: Client | null = null
+  private detector: WipeDetector | null = null
+  private sourceId: number
+  private log: Logger
+  private timers: NodeJS.Timeout[] = []
+  private abort = new AbortController()
+  private chatKinds = new Map<number, ChatKind>()
+  private botUsers = new Set<number>()
+  readonly backfills = new Map<number, BackfillStatus>()
+  private onChange: () => void
+  private readonly svc: Services
+
+  constructor(svc: Services, row: AccountRow, onChange: () => void) {
+    this.svc = svc
+    this.id = row.account_id
+    this.sourceId = svc.merge.liveSource(row.account_id)
+    this.log = svc.log.child({ account: row.account_id })
+    this.onChange = onChange
+  }
+
+  get isRunning(): boolean {
+    return this.client !== null
+  }
+
+  private setAuth(a: AuthStep): void {
+    this.auth = a
+    this.onChange()
+  }
+
+  private row(): AccountRow {
+    return this.svc.db.prepare('SELECT * FROM accounts WHERE account_id = ?').get(this.id) as AccountRow
+  }
+
+  // ------------------------------------------------------------- lifecycle
+
+  async start(): Promise<void> {
+    if (this.client) return
+    const { cfg } = this.svc
+    if (!cfg.tgApiId || !cfg.tgApiHash) return this.setAuth({ step: 'error', message: 'TG_API_ID / TG_API_HASH are not configured' })
+    if (!cfg.secret) return this.setAuth({ step: 'error', message: 'SAFETYGRAM_SECRET is not configured' })
+    const dir = this.row().tdlib_dir
+    fs.mkdirSync(dir, { recursive: true })
+    this.abort = new AbortController()
+    const key = crypto.createHmac('sha256', cfg.secret).update(`tdlib:${this.id}`).digest('base64')
+    this.client = createTdClient({
+      apiId: cfg.tgApiId,
+      apiHash: cfg.tgApiHash,
+      databaseDirectory: path.join(dir, 'db'),
+      filesDirectory: path.join(dir, 'files'),
+      databaseEncryptionKey: key,
+      deviceModel: cfg.deviceModel,
+      appVersion: cfg.appVersion,
+    })
+    this.client.on('error', (e) => this.log.error({ err: errMessage(e) }, 'tdlib error'))
+    this.client.on('update', (u) => {
+      try {
+        this.onUpdate(u)
+      } catch (e) {
+        this.log.error({ err: errMessage(e), update: u._ }, 'update handler failed')
+      }
+    })
+    this.client.on('close', () => {
+      this.client = null
+      if (this.auth.step !== 'error') this.setAuth({ step: 'closed' })
+    })
+    this.detector = new WipeDetector(this.id, this.svc.db, this.svc.merge, this.svc.events, this.svc.media, { historyIsEmpty: (c) => this.historyIsEmpty(c) }, this.log)
+  }
+
+  async stop(): Promise<void> {
+    this.abort.abort()
+    for (const t of this.timers) clearInterval(t)
+    this.timers = []
+    this.detector?.stop()
+    this.svc.media.detach(this.id)
+    const c = this.client
+    this.client = null
+    if (c) await c.close().catch(() => {})
+    this.setAuth({ step: 'closed' })
+  }
+
+  async logout(): Promise<void> {
+    if (this.client) await this.invoke({ _: 'logOut' }).catch(() => {})
+    await this.stop()
+    this.svc.db.prepare("UPDATE accounts SET state = 'logged_out' WHERE account_id = ?").run(this.id)
+  }
+
+  private invoke<T extends Td.$Function>(q: T): Promise<Td.$FunctionResultByName[T['_']]> {
+    if (!this.client) return Promise.reject(new Error('Telegram session is not running'))
+    return this.client.invoke(q as never) as Promise<Td.$FunctionResultByName[T['_']]>
+  }
+
+  // ----------------------------------------------------------------- auth
+
+  async submitPhone(phone: string): Promise<void> {
+    await this.invoke({ _: 'setAuthenticationPhoneNumber', phone_number: phone })
+  }
+  async requestQr(): Promise<void> {
+    await this.invoke({ _: 'requestQrCodeAuthentication', other_user_ids: [] })
+  }
+  async submitCode(code: string): Promise<void> {
+    await this.invoke({ _: 'checkAuthenticationCode', code })
+  }
+  async submitPassword(password: string): Promise<void> {
+    await this.invoke({ _: 'checkAuthenticationPassword', password })
+  }
+  async submitEmail(email: string): Promise<void> {
+    await this.invoke({ _: 'setAuthenticationEmailAddress', email_address: email })
+  }
+  async submitEmailCode(code: string): Promise<void> {
+    await this.invoke({ _: 'checkAuthenticationEmailCode', code: { _: 'emailAddressAuthenticationCode', code } })
+  }
+
+  private onAuthState(s: Td.AuthorizationState): void {
+    switch (s._) {
+      case 'authorizationStateWaitTdlibParameters':
+        return this.setAuth({ step: 'starting' })
+      case 'authorizationStateWaitPhoneNumber':
+        return this.setAuth({ step: 'phone' })
+      case 'authorizationStateWaitOtherDeviceConfirmation':
+        return this.setAuth({ step: 'qr', link: s.link })
+      case 'authorizationStateWaitCode':
+        return this.setAuth({ step: 'code', codeType: s.code_info.type._, phone: s.code_info.phone_number })
+      case 'authorizationStateWaitPassword':
+        return this.setAuth({ step: 'password', hint: s.password_hint })
+      case 'authorizationStateWaitEmailAddress':
+        return this.setAuth({ step: 'email' })
+      case 'authorizationStateWaitEmailCode':
+        return this.setAuth({ step: 'email_code' })
+      case 'authorizationStateWaitRegistration':
+        return this.setAuth({ step: 'error', message: 'This phone number has no Telegram account. Sign up in an official app first.' })
+      case 'authorizationStateReady':
+        this.setAuth({ step: 'ready' })
+        void this.onReady().catch((e) => this.log.error({ err: errMessage(e) }, 'post-login setup failed'))
+        return
+      case 'authorizationStateLoggingOut':
+      case 'authorizationStateClosing':
+      case 'authorizationStateClosed':
+        return this.setAuth({ step: 'closed' })
+      default:
+        return
+    }
+  }
+
+  private async onReady(): Promise<void> {
+    const me = await this.invoke({ _: 'getMe' })
+    this.svc.db
+      .prepare("UPDATE accounts SET tg_user_id = ?, phone = ?, state = 'active' WHERE account_id = ?")
+      .run(me.id, me.phone_number || null, this.id)
+    this.handleUser(me)
+    this.onChange()
+    this.svc.media.attach(this.id, {
+      download: async (fileId, priority) => {
+        const f = await this.invoke({ _: 'downloadFile', file_id: fileId, priority: Math.max(1, Math.min(32, priority)), offset: 0, limit: 0, synchronous: true })
+        return f.local.is_downloading_completed ? f.local.path : null
+      },
+      deleteLocal: async (fileId) => {
+        await this.invoke({ _: 'deleteFile', file_id: fileId })
+      },
+    })
+    // Load the whole chat list so every chat (incl. groups/channels for the policy UI) is known.
+    for (const list of [{ _: 'chatListMain' } as const, { _: 'chatListArchive' } as const]) {
+      for (let i = 0; i < 50 && !this.abort.signal.aborted; i++) {
+        try {
+          await this.invoke({ _: 'loadChats', chat_list: list, limit: 200 })
+        } catch {
+          break // 404 = everything loaded
+        }
+      }
+    }
+    this.scheduleBackgroundJobs()
+  }
+
+  private scheduleBackgroundJobs(): void {
+    const det = this.svc.settings.getGlobal().detection
+    const reconcile = () =>
+      void this.detector?.reconcile(this.abort.signal).catch((e) => this.log.warn({ err: errMessage(e) }, 'reconcile failed'))
+    const sweep = () =>
+      void this.svc.watcher
+        .sweep(this.id, (uid) => this.refreshUser(uid), { signal: this.abort.signal })
+        .catch((e) => this.log.warn({ err: errMessage(e) }, 'account sweep failed'))
+    const t1 = setTimeout(reconcile, 60_000)
+    const t2 = setTimeout(sweep, 5 * 60_000)
+    const i1 = setInterval(reconcile, det.reconcileIntervalHours * 3_600_000)
+    const i2 = setInterval(sweep, det.accountSweepIntervalHours * 3_600_000)
+    for (const t of [t1, t2, i1, i2]) t.unref()
+    this.timers.push(t1, t2, i1, i2)
+  }
+
+  // -------------------------------------------------------------- updates
+
+  private onUpdate(u: Td.Update): void {
+    switch (u._) {
+      case 'updateAuthorizationState':
+        return this.onAuthState(u.authorization_state)
+      case 'updateUser':
+        return this.handleUser(u.user)
+      case 'updateUserFullInfo': {
+        const obs = this.svc.merge.observeUser(this.id, this.sourceId, { userId: u.user_id, bio: u.user_full_info.bio?.text ?? null })
+        this.svc.watcher.onObservation(this.id, obs, 'live_update')
+        return
+      }
+      case 'updateUserStatus': {
+        const at = statusSeenAt(u.status, now())
+        if (at) this.svc.merge.touchUserActive(u.user_id, at)
+        return
+      }
+      case 'updateNewChat':
+        return this.handleChat(u.chat)
+      case 'updateChatTitle':
+        this.svc.merge.observeChat(this.id, this.sourceId, { chatId: u.chat_id, kind: this.kindOf(u.chat_id), title: u.title })
+        return
+      case 'updateChatPhoto': {
+        const rec = { chatId: u.chat_id, kind: this.kindOf(u.chat_id), photo: u.photo ? { role: 'main' as const, kind: 'chat_photo', tgUniqueId: u.photo.big.remote.unique_id, tgFileId: u.photo.big.id } : null }
+        this.svc.merge.observeChat(this.id, this.sourceId, rec)
+        return
+      }
+      case 'updateNewMessage':
+        if (u.message.sending_state) return // local, not yet on the server
+        return this.ingest(u.message)
+      case 'updateMessageSendSucceeded':
+        return this.ingest(u.message)
+      case 'updateMessageContent':
+        return this.handleEdit(u.chat_id, u.message_id, u.new_content)
+      case 'updateMessageEdited':
+        this.svc.merge.noteEditDate(this.id, u.chat_id, u.message_id, u.edit_date)
+        return
+      case 'updateDeleteMessages': {
+        // Only permanent deletions count; cache evictions are not deletions.
+        if (!u.is_permanent || u.from_cache) return
+        const rowids = this.svc.merge.markDeleted(this.id, u.chat_id, u.message_ids, 'live_event')
+        if (rowids.length) {
+          this.svc.media.pinForMessages(rowids)
+          this.detector?.onDeleted(u.chat_id, rowids)
+        }
+        return
+      }
+      case 'updateChatLastMessage':
+        if (!u.last_message) this.detector?.onLastMessageNull(u.chat_id)
+        return
+      case 'updateChatPosition':
+        if (u.position.list._ === 'chatListMain' && u.position.order === '0') this.detector?.onRemovedFromMainList(u.chat_id)
+        return
+      default:
+        return
+    }
+  }
+
+  private handleUser(user: Td.user): void {
+    if (user.type._ === 'userTypeBot') this.botUsers.add(user.id)
+    const patch = normalizeUser(user)
+    const obs = this.svc.merge.observeUser(this.id, this.sourceId, patch)
+    this.svc.watcher.onObservation(this.id, obs, 'live_update')
+    if (patch.photo) {
+      const photoId = this.svc.db.prepare('SELECT photo_media_id FROM users WHERE user_id = ?').get(user.id) as { photo_media_id: number | null }
+      const important = user.is_contact || this.hasPersonalChat(user.id)
+      if (photoId?.photo_media_id) this.svc.media.handleIdentityPhoto(this.id, photoId.photo_media_id, important)
+    }
+    if (user.status) {
+      const at = statusSeenAt(user.status, now())
+      if (at) this.svc.merge.touchUserActive(user.id, at)
+    }
+  }
+
+  private hasPersonalChat(userId: number): boolean {
+    return Boolean(this.svc.db.prepare('SELECT 1 FROM chats WHERE account_id = ? AND peer_user_id = ?').get(this.id, userId))
+  }
+
+  private handleChat(chat: Td.chat): void {
+    const rec = normalizeChat(chat, (uid) => this.botUsers.has(uid))
+    this.chatKinds.set(chat.id, rec.kind)
+    this.svc.merge.observeChat(this.id, this.sourceId, rec)
+    if (rec.photo && !PERSONAL.has(rec.kind)) {
+      const c = this.svc.db.prepare('SELECT photo_media_id, message_count FROM chats WHERE account_id = ? AND chat_id = ?').get(this.id, chat.id) as {
+        photo_media_id: number | null
+        message_count: number
+      }
+      if (c.photo_media_id) this.svc.media.handleIdentityPhoto(this.id, c.photo_media_id, c.message_count > 0)
+    }
+  }
+
+  private kindOf(chatId: number): ChatKind {
+    const known = this.chatKinds.get(chatId)
+    if (known) return known
+    const r = this.svc.db.prepare('SELECT kind FROM chats WHERE account_id = ? AND chat_id = ?').get(this.id, chatId) as { kind: ChatKind } | undefined
+    if (r) this.chatKinds.set(chatId, r.kind)
+    return r?.kind ?? 'private'
+  }
+
+  private ingest(m: Td.message): void {
+    const kind = this.kindOf(m.chat_id)
+    const policy = this.svc.settings.resolve(this.id, m.chat_id, kind)
+    if (!policy.logMessages) return
+    const rec = normalizeMessage(m)
+    const res = this.svc.merge.upsertMessage(this.id, this.sourceId, rec)
+    if (rec.senderUserId) this.svc.merge.touchUserActive(rec.senderUserId, m.date * 1000)
+    this.svc.media.handleMessageMedia(
+      { accountId: this.id, chatId: m.chat_id, chatKind: kind, messageKind: rec.kind, selfDestructing: rec.selfDestructing },
+      res.mediaIds,
+    )
+    if (res.inserted) this.svc.bus.emit({ type: 'message', accountId: this.id, chatId: m.chat_id })
+  }
+
+  private handleEdit(chatId: number, messageId: number, content: Td.MessageContent): void {
+    const rec = normalizeContent(chatId, messageId, content, null)
+    const res = this.svc.merge.applyEdit(this.id, this.sourceId, rec)
+    if (!res) return
+    const kind = this.kindOf(chatId)
+    this.svc.media.handleMessageMedia({ accountId: this.id, chatId, chatKind: kind, messageKind: rec.kind }, res.mediaIds)
+    if (res.versionAdded) this.svc.bus.emit({ type: 'message', accountId: this.id, chatId })
+  }
+
+  // --------------------------------------------------------- tdlib queries
+
+  /** Confirm with Telegram that a chat has no messages at all. */
+  private async historyIsEmpty(chatId: number): Promise<boolean> {
+    try {
+      const chat = await this.invoke({ _: 'getChat', chat_id: chatId })
+      if (chat.last_message) return false
+    } catch {
+      return false // chat unknown/inaccessible: not proof of a wipe
+    }
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const h = await this.invoke({ _: 'getChatHistory', chat_id: chatId, from_message_id: 0, offset: 0, limit: 10, only_local: false })
+      if (h.messages.some(Boolean)) return false
+      await sleep(1500)
+    }
+    return true
+  }
+
+  /** Re-fetch a user from Telegram (deleted-account sweep). */
+  private async refreshUser(userId: number): Promise<void> {
+    const user = await this.invoke({ _: 'getUser', user_id: userId })
+    const full = await this.invoke({ _: 'getUserFullInfo', user_id: userId }).catch(() => null)
+    const obs = this.svc.merge.observeUser(this.id, this.sourceId, normalizeUser(user), now(), 'refresh_sweep')
+    this.svc.watcher.onObservation(this.id, obs, 'refresh_sweep')
+    if (full && user.type._ !== 'userTypeDeleted') {
+      this.svc.merge.observeUser(this.id, this.sourceId, { userId, bio: full.bio?.text ?? null })
+    }
+  }
+
+  /** Pull a chat's server history into the log (for chats that predate Safetygram). */
+  backfill(chatId: number): BackfillStatus {
+    const existing = this.backfills.get(chatId)
+    if (existing?.state === 'running') return existing
+    const status: BackfillStatus = { chatId, state: 'running', fetched: 0, inserted: 0, oldestDate: null }
+    this.backfills.set(chatId, status)
+    void (async () => {
+      let from = 0
+      try {
+        const kind = this.kindOf(chatId)
+        for (;;) {
+          if (this.abort.signal.aborted || status.state === 'cancelled') {
+            status.state = 'cancelled'
+            return
+          }
+          const h = await this.invoke({ _: 'getChatHistory', chat_id: chatId, from_message_id: from, offset: 0, limit: 100, only_local: false })
+          const msgs = h.messages.filter((m): m is Td.message => Boolean(m))
+          if (!msgs.length) break
+          for (const m of msgs) {
+            const rec = normalizeMessage(m)
+            const res = this.svc.merge.upsertMessage(this.id, this.sourceId, rec)
+            this.svc.media.handleMessageMedia({ accountId: this.id, chatId, chatKind: kind, messageKind: rec.kind }, res.mediaIds)
+            status.fetched++
+            if (res.inserted) status.inserted++
+            status.oldestDate = m.date
+            from = m.id
+          }
+          await sleep(300)
+        }
+        status.state = 'done'
+        this.svc.bus.emit({ type: 'message', accountId: this.id, chatId })
+      } catch (e) {
+        status.state = 'failed'
+        status.error = errMessage(e)
+      }
+    })()
+    return status
+  }
+
+  cancelBackfill(chatId: number): void {
+    const s = this.backfills.get(chatId)
+    if (s?.state === 'running') s.state = 'cancelled'
+  }
+}

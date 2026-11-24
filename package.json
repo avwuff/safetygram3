@@ -1,0 +1,16 @@
+{
+  "name": "safetygram",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@10.5.2",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "dev:server": "pnpm --filter @safetygram/server dev",
+    "dev:web": "pnpm --filter @safetygram/web dev",
+    "build": "pnpm --filter @safetygram/web build",
+    "typecheck": "pnpm -r typecheck",
+    "test": "pnpm -r test"
+  }
+}

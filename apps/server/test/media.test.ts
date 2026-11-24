@@ -1,0 +1,147 @@
+import fs from 'node:fs'
+import path from 'node:path'
+import { describe, expect, it } from 'vitest'
+import type { TdFileOps } from '../src/media/service.ts'
+import { serverToTdMessageId } from '../src/util.ts'
+import { fakeClock, tempDir, testServices } from './helpers.ts'
+
+function fakeOps(contents: Record<number, string>) {
+  const dir = tempDir('sg-td-')
+  const deleted: number[] = []
+  const downloaded: number[] = []
+  const ops: TdFileOps = {
+    async download(fileId) {
+      downloaded.push(fileId)
+      if (!(fileId in contents)) return null
+      const p = path.join(dir, `f${fileId}`)
+      fs.writeFileSync(p, contents[fileId]!)
+      return p
+    },
+    async deleteLocal(fileId) {
+      deleted.push(fileId)
+    },
+  }
+  return { ops, deleted, downloaded }
+}
+
+function setup() {
+  const clock = fakeClock()
+  const svc = testServices({ clock })
+  const live = svc.merge.liveSource(1)
+  svc.merge.observeChat(1, live, { chatId: 10, kind: 'private', peerUserId: 10 })
+  svc.merge.observeChat(1, live, { chatId: -50, kind: 'basic_group' })
+  return { svc, live, clock }
+}
+
+const photo = (fileId: number, uniq: string, size = 100) => ({ role: 'main' as const, kind: 'photo', tgUniqueId: uniq, tgFileId: fileId, size, mime: 'image/jpeg' })
+
+describe('MediaService', () => {
+  it('downloads per policy into the content-addressed store and frees tdlib copy', async () => {
+    const { svc, live } = setup()
+    const { ops, deleted } = fakeOps({ 1: 'PHOTO-BYTES' })
+    svc.media.attach(1, ops)
+    const r = svc.merge.upsertMessage(1, live, { chatId: 10, messageId: serverToTdMessageId(1), date: 1, isOutgoing: false, kind: 'photo', text: null, media: [photo(1, 'u1')] })
+    svc.media.handleMessageMedia({ accountId: 1, chatId: 10, chatKind: 'private', messageKind: 'photo' }, r.mediaIds)
+    await svc.media.idle()
+    const m = svc.db.prepare('SELECT state, ext, size, purge_after FROM media').get()
+    expect(m).toEqual({ state: 'stored', ext: 'jpg', size: 11, purge_after: null })
+    const f = svc.media.filePath(r.mediaIds[0]!)!
+    expect(fs.readFileSync(f.path, 'utf8')).toBe('PHOTO-BYTES')
+    expect(f.path).toContain(path.join(svc.mediaRoot, ''))
+    expect(deleted).toEqual([1])
+  })
+
+  it('identical bytes from different Telegram files are stored once', async () => {
+    const { svc, live } = setup()
+    svc.media.attach(1, fakeOps({ 1: 'SAME', 2: 'SAME' }).ops)
+    for (const [i, u] of [[1, 'a'], [2, 'b']] as const) {
+      const r = svc.merge.upsertMessage(1, live, { chatId: 10, messageId: serverToTdMessageId(i), date: i, isOutgoing: false, kind: 'photo', text: null, media: [photo(i, u)] })
+      svc.media.handleMessageMedia({ accountId: 1, chatId: 10, chatKind: 'private', messageKind: 'photo' }, r.mediaIds)
+    }
+    await svc.media.idle()
+    const shas = svc.db.prepare('SELECT DISTINCT hex(sha256) h FROM media').all()
+    expect(shas).toHaveLength(1)
+  })
+
+  it('group defaults: voice kept 30 days, video skipped, oversized marked too_large', async () => {
+    const { svc, live, clock } = setup()
+    const { ops, downloaded } = fakeOps({ 1: 'voice', 2: 'video', 3: 'big' })
+    svc.media.attach(1, ops)
+    const add = (id: number, kind: string, size: number) => {
+      const r = svc.merge.upsertMessage(1, live, {
+        chatId: -50,
+        messageId: serverToTdMessageId(id),
+        date: id,
+        isOutgoing: false,
+        kind,
+        text: null,
+        media: [{ role: 'main', kind, tgUniqueId: `g${id}`, tgFileId: id, size }],
+      })
+      svc.media.handleMessageMedia({ accountId: 1, chatId: -50, chatKind: 'basic_group', messageKind: kind }, r.mediaIds)
+    }
+    add(1, 'voice', 100)
+    add(2, 'video', 100)
+    add(3, 'photo', 50 * 1024 * 1024)
+    await svc.media.idle()
+    expect(downloaded).toEqual([1])
+    const states = svc.db.prepare('SELECT tg_unique_id u, state, purge_after FROM media ORDER BY id').all()
+    expect(states).toEqual([
+      { u: 'g1', state: 'stored', purge_after: clock() + 30 * 86_400_000 },
+      { u: 'g2', state: 'skipped_policy', purge_after: null },
+      { u: 'g3', state: 'too_large', purge_after: null },
+    ])
+  })
+
+  it('per-chat override beats the type default', async () => {
+    const { svc, live } = setup()
+    const { ops, downloaded } = fakeOps({ 7: 'v' })
+    svc.media.attach(1, ops)
+    svc.settings.setChatPolicy(1, -50, {
+      mode: 'custom',
+      media: { download: true, kinds: ['video'], maxSizeBytes: 1e9, retentionDays: null },
+    })
+    const r = svc.merge.upsertMessage(1, live, { chatId: -50, messageId: 7, date: 7, isOutgoing: false, kind: 'video', text: null, media: [{ role: 'main', kind: 'video', tgUniqueId: 'v7', tgFileId: 7, size: 10 }] })
+    svc.media.handleMessageMedia({ accountId: 1, chatId: -50, chatKind: 'basic_group', messageKind: 'video' }, r.mediaIds)
+    await svc.media.idle()
+    expect(downloaded).toEqual([7])
+  })
+
+  it('sweep purges expired unpinned media, keeps pinned (deleted-message) media', async () => {
+    const { svc, live, clock } = setup()
+    svc.media.attach(1, fakeOps({ 1: 'one', 2: 'two' }).ops)
+    const ids: number[] = []
+    for (const i of [1, 2]) {
+      const r = svc.merge.upsertMessage(1, live, { chatId: -50, messageId: serverToTdMessageId(i), date: i, isOutgoing: false, kind: 'photo', text: null, media: [photo(i, `p${i}`)] })
+      svc.media.handleMessageMedia({ accountId: 1, chatId: -50, chatKind: 'basic_group', messageKind: 'photo' }, r.mediaIds)
+      ids.push(r.rowid)
+    }
+    await svc.media.idle()
+    svc.media.pinForMessages([ids[1]!]) // message 2 was deleted
+    clock.advance(31 * 86_400_000)
+    expect(await svc.media.sweep()).toBe(1)
+    const states = svc.db.prepare('SELECT state, pinned FROM media ORDER BY id').all()
+    expect(states).toEqual([
+      { state: 'purged', pinned: 0 },
+      { state: 'stored', pinned: 1 },
+    ])
+  })
+
+  it('self-destructing media is captured even when policy says no', async () => {
+    const { svc, live } = setup()
+    const { ops, downloaded } = fakeOps({ 3: 'secret' })
+    svc.media.attach(1, ops)
+    const r = svc.merge.upsertMessage(1, live, { chatId: -50, messageId: 3, date: 3, isOutgoing: false, kind: 'video', text: null, media: [{ role: 'main', kind: 'video', tgUniqueId: 's3', tgFileId: 3 }] })
+    svc.media.handleMessageMedia({ accountId: 1, chatId: -50, chatKind: 'basic_group', messageKind: 'video', selfDestructing: true }, r.mediaIds)
+    await svc.media.idle()
+    expect(downloaded).toEqual([3])
+  })
+
+  it('unavailable downloads are recorded', async () => {
+    const { svc, live } = setup()
+    svc.media.attach(1, fakeOps({}).ops)
+    const r = svc.merge.upsertMessage(1, live, { chatId: 10, messageId: 1, date: 1, isOutgoing: false, kind: 'photo', text: null, media: [photo(1, 'gone')] })
+    svc.media.handleMessageMedia({ accountId: 1, chatId: 10, chatKind: 'private', messageKind: 'photo' }, r.mediaIds)
+    await svc.media.idle()
+    expect(svc.db.prepare('SELECT state FROM media').get()).toEqual({ state: 'unavailable' })
+  })
+})

@@ -1,0 +1,206 @@
+import type { ChatKind, ChatPolicy, ResolvedPolicy } from './settings.ts'
+
+export type AccountState = 'setup' | 'active' | 'paused' | 'logged_out'
+
+/** Simplified tdlib authorization state, as exposed to the UI. */
+export type AuthStep =
+  | { step: 'starting' }
+  | { step: 'phone' }
+  | { step: 'code'; codeType: string; phone: string }
+  | { step: 'password'; hint: string }
+  | { step: 'qr'; link: string }
+  | { step: 'email'; pattern?: string }
+  | { step: 'email_code' }
+  | { step: 'registration' }
+  | { step: 'ready' }
+  | { step: 'closed' }
+  | { step: 'error'; message: string }
+
+export interface AccountDTO {
+  id: number
+  label: string
+  tgUserId: number | null
+  phone: string | null
+  displayName: string | null
+  state: AccountState
+  auth: AuthStep
+  createdAt: number
+}
+
+export interface IdentityDTO {
+  userId: number
+  firstName: string | null
+  lastName: string | null
+  username: string | null
+  phone: string | null
+  photoMediaId: number | null
+  isBot: boolean
+  deletedAt: number | null
+  /** Human-friendly display name, never "Deleted Account". */
+  displayName: string
+}
+
+export interface ChatDTO {
+  accountId: number
+  chatId: number
+  kind: ChatKind
+  title: string
+  photoMediaId: number | null
+  peer: IdentityDTO | null
+  messageCount: number
+  deletedCount: number
+  lastMessageAt: number | null
+  wipedAt: number | null
+  policy: ChatPolicy | null
+  resolved: ResolvedPolicy
+}
+
+export type MediaState =
+  | 'pending'
+  | 'queued'
+  | 'stored'
+  | 'skipped_policy'
+  | 'too_large'
+  | 'purged'
+  | 'failed'
+  | 'unavailable'
+
+export interface MediaDTO {
+  id: number
+  role: 'main' | 'thumbnail' | 'cover'
+  kind: string
+  state: MediaState
+  mime: string | null
+  size: number | null
+  width: number | null
+  height: number | null
+  duration: number | null
+  fileName: string | null
+  /** URL to fetch bytes when state === 'stored'. */
+  url: string | null
+}
+
+export interface ForwardDTO {
+  type: 'user' | 'hidden_user' | 'chat' | 'channel' | 'unknown'
+  name: string | null
+  userId?: number
+  chatId?: number
+  date: number
+}
+
+export interface MessageDTO {
+  rowid: number
+  accountId: number
+  chatId: number
+  messageId: number | null
+  date: number
+  sender: IdentityDTO | null
+  senderChatId: number | null
+  senderChatTitle: string | null
+  isOutgoing: boolean
+  kind: string
+  text: string | null
+  replyTo: { chatId: number; messageId: number } | null
+  albumId: string | null
+  forward: ForwardDTO | null
+  editCount: number
+  deletedAt: number | null
+  deletedHow: string | null
+  media: MediaDTO[]
+  extra: Record<string, unknown> | null
+}
+
+export interface MessagePage {
+  messages: MessageDTO[]
+  /** Cursor for older messages, null if at the start. */
+  older: string | null
+  /** Cursor for newer messages, null if at the end. */
+  newer: string | null
+}
+
+export interface MessageVersionDTO {
+  versionAt: number
+  text: string | null
+  sourceId: number
+}
+
+export interface SearchHit {
+  message: MessageDTO
+  chatTitle: string
+  snippet: string
+}
+
+export interface SearchResult {
+  hits: SearchHit[]
+  next: string | null
+}
+
+export interface UserSnapshotDTO {
+  accountId: number
+  observedAt: number
+  userType: string
+  firstName: string | null
+  lastName: string | null
+  username: string | null
+  phone: string | null
+  bio: string | null
+  photoMediaId: number | null
+}
+
+export interface UserDetailDTO {
+  identity: IdentityDTO
+  deletedHow: string | null
+  lastActiveAt: number | null
+  firstSeenAt: number
+  snapshots: UserSnapshotDTO[]
+  chats: { accountId: number; chatId: number; kind: ChatKind; title: string; messageCount: number }[]
+  possibleSuccessors: IdentityDTO[]
+}
+
+export type EventKind =
+  | 'chat_wiped'
+  | 'chat_wiped_offline'
+  | 'messages_deleted'
+  | 'account_deleted'
+  | 'name_changed'
+  | 'username_changed'
+  | 'login'
+  | 'login_failed'
+  | 'possible_reregistration'
+
+export interface EventDTO {
+  id: number
+  accountId: number
+  at: number
+  chatId: number | null
+  userId: number | null
+  kind: EventKind
+  title: string
+  detail: Record<string, unknown>
+  alertedAt: number | null
+  dismissedAt: number | null
+  link: string | null
+}
+
+export interface StatsDTO {
+  accounts: number
+  chats: number
+  users: number
+  messages: number
+  deletedMessages: number
+  deletedAccounts: number
+  wipedChats: number
+  media: { stored: number; storedBytes: number; byKind: Record<string, { count: number; bytes: number }> }
+  dbBytes: number
+}
+
+export interface SessionDTO {
+  authenticated: boolean
+  setupRequired: boolean
+}
+
+/** Server-sent event payloads. */
+export type StreamEvent =
+  | { type: 'message'; accountId: number; chatId: number }
+  | { type: 'event'; event: EventDTO }
+  | { type: 'account'; account: AccountDTO }

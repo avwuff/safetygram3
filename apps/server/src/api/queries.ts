@@ -1,0 +1,467 @@
+import type {
+  ChatDTO,
+  ChatKind,
+  ForwardDTO,
+  IdentityDTO,
+  MediaDTO,
+  MediaState,
+  MessageDTO,
+  MessagePage,
+  MessageVersionDTO,
+  SearchResult,
+  StatsDTO,
+  UserDetailDTO,
+  UserSnapshotDTO,
+} from '@safetygram/shared'
+import type { DB } from '../db/db.ts'
+import { type Directory, identityFromRow } from '../directory.ts'
+import type { SettingsStore } from '../settings.ts'
+
+interface MessageRow {
+  id: number
+  account_id: number
+  chat_id: number
+  message_id: number | null
+  date: number
+  sender_user_id: number | null
+  sender_chat_id: number | null
+  is_outgoing: number
+  kind: string
+  text: string | null
+  reply_to_chat_id: number | null
+  reply_to_message_id: number | null
+  media_album_id: string | null
+  forward_json: string | null
+  extra_json: string | null
+  edit_count: number
+  deleted_at: number | null
+  deleted_how: string | null
+}
+
+const MESSAGE_COLS = `m.id, m.account_id, m.chat_id, m.message_id, m.date, m.sender_user_id, m.sender_chat_id, m.is_outgoing, m.kind, m.text,
+  m.reply_to_chat_id, m.reply_to_message_id, m.media_album_id, m.forward_json, m.extra_json, m.edit_count, m.deleted_at, m.deleted_how`
+
+/** Snippet highlight markers (private-use code points; the UI renders them as <mark>). */
+export const HL_START = ''
+export const HL_END = ''
+
+export function parseCursor(c: string | undefined): [number, number] | null {
+  if (!c) return null
+  const m = /^(-?\d+):(\d+)$/.exec(c)
+  return m ? [Number(m[1]), Number(m[2])] : null
+}
+const cursorOf = (a: number, b: number) => `${a}:${b}`
+
+/** Read-side queries backing the HTTP API. */
+export class Queries {
+  private readonly db: DB
+  private readonly dir: Directory
+  private readonly settings: SettingsStore
+
+  constructor(db: DB, dir: Directory, settings: SettingsStore) {
+    this.db = db
+    this.dir = dir
+    this.settings = settings
+  }
+
+  // -------------------------------------------------------------- messages
+
+  private mediaFor(rowids: number[]): Map<number, MediaDTO[]> {
+    const out = new Map<number, MediaDTO[]>()
+    if (!rowids.length) return out
+    const rows = this.db
+      .prepare(
+        `SELECT mm.message_rowid, mm.role, md.id, md.kind, md.state, md.mime, md.size, md.width, md.height, md.duration, md.file_name
+         FROM message_media mm JOIN media md ON md.id = mm.media_id
+         WHERE mm.message_rowid IN (SELECT value FROM json_each(?))`,
+      )
+      .all(JSON.stringify(rowids)) as {
+      message_rowid: number
+      role: MediaDTO['role']
+      id: number
+      kind: string
+      state: MediaState
+      mime: string | null
+      size: number | null
+      width: number | null
+      height: number | null
+      duration: number | null
+      file_name: string | null
+    }[]
+    for (const r of rows) {
+      const list = out.get(r.message_rowid) ?? []
+      list.push({
+        id: r.id,
+        role: r.role,
+        kind: r.kind,
+        state: r.state,
+        mime: r.mime,
+        size: r.size,
+        width: r.width,
+        height: r.height,
+        duration: r.duration,
+        fileName: r.file_name,
+        url: r.state === 'stored' ? `/media/${r.id}` : null,
+      })
+      out.set(r.message_rowid, list)
+    }
+    return out
+  }
+
+  toMessages(rows: MessageRow[]): MessageDTO[] {
+    const media = this.mediaFor(rows.map((r) => r.id))
+    const people = this.dir.identities(rows.flatMap((r) => (r.sender_user_id ? [r.sender_user_id] : [])))
+    const forwardUsers = this.dir.identities(
+      rows.flatMap((r) => {
+        const f = r.forward_json ? (JSON.parse(r.forward_json) as ForwardDTO) : null
+        return f?.userId ? [f.userId] : []
+      }),
+    )
+    return rows.map((r) => {
+      let forward = r.forward_json ? (JSON.parse(r.forward_json) as ForwardDTO) : null
+      if (forward && !forward.name) {
+        if (forward.userId) forward = { ...forward, name: forwardUsers.get(forward.userId)?.displayName ?? null }
+        else if (forward.chatId) forward = { ...forward, name: this.dir.anyChatTitle(forward.chatId) }
+      }
+      return {
+        rowid: r.id,
+        accountId: r.account_id,
+        chatId: r.chat_id,
+        messageId: r.message_id,
+        date: r.date,
+        sender: r.sender_user_id ? (people.get(r.sender_user_id) ?? null) : null,
+        senderChatId: r.sender_chat_id,
+        senderChatTitle: r.sender_chat_id ? this.dir.anyChatTitle(r.sender_chat_id) : null,
+        isOutgoing: r.is_outgoing === 1,
+        kind: r.kind,
+        text: r.text,
+        replyTo: r.reply_to_message_id ? { chatId: r.reply_to_chat_id ?? r.chat_id, messageId: r.reply_to_message_id } : null,
+        albumId: r.media_album_id,
+        forward,
+        editCount: r.edit_count,
+        deletedAt: r.deleted_at,
+        deletedHow: r.deleted_how,
+        media: media.get(r.id) ?? [],
+        extra: r.extra_json ? (JSON.parse(r.extra_json) as Record<string, unknown>) : null,
+      }
+    })
+  }
+
+  /**
+   * One page of a chat timeline, oldest first. `before`/`after` are cursors
+   * ("date:rowid"); `around` is a unix-seconds date to jump to.
+   */
+  messagePage(accountId: number, chatId: number, opts: { before?: string; after?: string; around?: number; limit?: number }): MessagePage {
+    const limit = Math.min(Math.max(opts.limit ?? 60, 1), 200)
+    const older = (cur: [number, number] | null, n: number) =>
+      (
+        this.db
+          .prepare(
+            `SELECT ${MESSAGE_COLS} FROM messages m WHERE m.account_id = ? AND m.chat_id = ? ${cur ? 'AND (m.date, m.id) < (?, ?)' : ''}
+             ORDER BY m.date DESC, m.id DESC LIMIT ?`,
+          )
+          .all(...[accountId, chatId, ...(cur ?? []), n]) as MessageRow[]
+      ).reverse()
+    const newer = (cur: [number, number], n: number) =>
+      this.db
+        .prepare(
+          `SELECT ${MESSAGE_COLS} FROM messages m WHERE m.account_id = ? AND m.chat_id = ? AND (m.date, m.id) > (?, ?)
+           ORDER BY m.date ASC, m.id ASC LIMIT ?`,
+        )
+        .all(accountId, chatId, cur[0], cur[1], n) as MessageRow[]
+
+    let rows: MessageRow[]
+    let hasOlder: boolean
+    let hasNewer: boolean
+    if (opts.after) {
+      const cur = parseCursor(opts.after)!
+      rows = newer(cur, limit + 1)
+      hasNewer = rows.length > limit
+      rows = rows.slice(0, limit)
+      hasOlder = true
+    } else if (opts.around !== undefined) {
+      const half = Math.floor(limit / 2)
+      const a = older([opts.around, Number.MAX_SAFE_INTEGER], half + 1)
+      const b = newer([opts.around, Number.MAX_SAFE_INTEGER], half + 1)
+      hasOlder = a.length > half
+      hasNewer = b.length > half
+      rows = [...a.slice(-half), ...b.slice(0, half)]
+    } else {
+      const cur = parseCursor(opts.before)
+      rows = older(cur, limit + 1)
+      hasOlder = rows.length > limit
+      rows = rows.slice(-limit)
+      hasNewer = Boolean(cur)
+    }
+    const first = rows[0]
+    const last = rows[rows.length - 1]
+    return {
+      messages: this.toMessages(rows),
+      older: hasOlder && first ? cursorOf(first.date, first.id) : null,
+      newer: hasNewer && last ? cursorOf(last.date, last.id) : null,
+    }
+  }
+
+  messageVersions(rowid: number): MessageVersionDTO[] {
+    return (
+      this.db.prepare('SELECT version_at, text, source_id FROM message_versions WHERE message_rowid = ? ORDER BY version_at').all(rowid) as {
+        version_at: number
+        text: string | null
+        source_id: number
+      }[]
+    ).map((v) => ({ versionAt: v.version_at, text: v.text, sourceId: v.source_id }))
+  }
+
+  messageSources(rowid: number): { id: number; kind: string; label: string | null }[] {
+    return this.db
+      .prepare('SELECT s.id, s.kind, s.label FROM message_sources ms JOIN sources s ON s.id = ms.source_id WHERE ms.message_rowid = ?')
+      .all(rowid) as { id: number; kind: string; label: string | null }[]
+  }
+
+  // ------------------------------------------------------------------ chats
+
+  chats(opts: { accountId?: number; kinds?: ChatKind[]; q?: string; loggedOnly?: boolean; limit?: number; offset?: number }): ChatDTO[] {
+    const where: string[] = []
+    const args: unknown[] = []
+    if (opts.accountId) (where.push('c.account_id = ?'), args.push(opts.accountId))
+    if (opts.kinds?.length) (where.push(`c.kind IN (${opts.kinds.map(() => '?').join(',')})`), args.push(...opts.kinds))
+    if (opts.loggedOnly) where.push('c.message_count > 0')
+    if (opts.q) {
+      where.push(`(c.title LIKE ? OR EXISTS (SELECT 1 FROM users u WHERE u.user_id = c.peer_user_id
+        AND (u.first_name || ' ' || coalesce(u.last_name, '') LIKE ? OR u.username LIKE ?)))`)
+      const like = `%${opts.q}%`
+      args.push(like, like, like)
+    }
+    const rows = this.db
+      .prepare(
+        `SELECT * FROM chats c ${where.length ? 'WHERE ' + where.join(' AND ') : ''}
+         ORDER BY coalesce(c.last_message_at, 0) DESC, c.chat_id LIMIT ? OFFSET ?`,
+      )
+      .all(...args, Math.min(opts.limit ?? 200, 1000), opts.offset ?? 0) as ChatRow[]
+    return rows.map((r) => this.toChat(r))
+  }
+
+  chat(accountId: number, chatId: number): ChatDTO | null {
+    const r = this.db.prepare('SELECT * FROM chats WHERE account_id = ? AND chat_id = ?').get(accountId, chatId) as ChatRow | undefined
+    return r ? this.toChat(r) : null
+  }
+
+  private toChat(r: ChatRow): ChatDTO {
+    const peer = r.peer_user_id ? this.dir.identity(r.peer_user_id) : null
+    return {
+      accountId: r.account_id,
+      chatId: r.chat_id,
+      kind: r.kind,
+      title: this.dir.chatTitle(r.account_id, r.chat_id),
+      photoMediaId: peer?.photoMediaId ?? r.photo_media_id,
+      peer,
+      messageCount: r.message_count,
+      deletedCount: r.deleted_count,
+      lastMessageAt: r.last_message_at,
+      wipedAt: r.wiped_at,
+      policy: this.settings.getChatPolicy(r.account_id, r.chat_id),
+      resolved: this.settings.resolve(r.account_id, r.chat_id, r.kind),
+    }
+  }
+
+  // ----------------------------------------------------------------- search
+
+  search(opts: {
+    q: string
+    accountId?: number
+    chatId?: number
+    senderId?: number
+    from?: number
+    to?: number
+    kind?: string
+    deletedOnly?: boolean
+    cursor?: string
+    limit?: number
+  }): SearchResult {
+    const limit = Math.min(opts.limit ?? 50, 200)
+    const terms = opts.q.trim().split(/\s+/).filter(Boolean)
+    const long = terms.filter((t) => [...t].length >= 3)
+    const short = terms.filter((t) => [...t].length < 3)
+    const where: string[] = []
+    const args: unknown[] = []
+    let from = 'messages m'
+    let snippetExpr = 'NULL'
+    if (long.length) {
+      from = 'messages_fts f JOIN messages m ON m.id = f.rowid'
+      where.push('messages_fts MATCH ?')
+      args.push(long.map((t) => `"${t.replaceAll('"', '""')}"`).join(' '))
+      snippetExpr = `snippet(messages_fts, 0, '${HL_START}', '${HL_END}', '…', 16)`
+    }
+    for (const t of short) (where.push('m.text LIKE ?'), args.push(`%${t}%`))
+    if (opts.accountId) (where.push('m.account_id = ?'), args.push(opts.accountId))
+    if (opts.chatId) (where.push('m.chat_id = ?'), args.push(opts.chatId))
+    if (opts.senderId) (where.push('m.sender_user_id = ?'), args.push(opts.senderId))
+    if (opts.from) (where.push('m.date >= ?'), args.push(opts.from))
+    if (opts.to) (where.push('m.date <= ?'), args.push(opts.to))
+    if (opts.kind) (where.push('m.kind = ?'), args.push(opts.kind))
+    if (opts.deletedOnly) where.push('m.deleted_at IS NOT NULL')
+    const cur = parseCursor(opts.cursor)
+    if (cur) (where.push('(m.date, m.id) < (?, ?)'), args.push(cur[0], cur[1]))
+    if (!where.length) return { hits: [], next: null }
+    const rows = this.db
+      .prepare(
+        `SELECT ${MESSAGE_COLS}, ${snippetExpr} AS snippet FROM ${from}
+         WHERE ${where.join(' AND ')} ORDER BY m.date DESC, m.id DESC LIMIT ?`,
+      )
+      .all(...args, limit + 1) as (MessageRow & { snippet: string | null })[]
+    const page = rows.slice(0, limit)
+    const msgs = this.toMessages(page)
+    const last = page[page.length - 1]
+    return {
+      hits: msgs.map((m, i) => ({
+        message: m,
+        chatTitle: this.dir.chatTitle(m.accountId, m.chatId),
+        snippet: page[i]!.snippet ?? (m.text ?? '').slice(0, 200),
+      })),
+      next: rows.length > limit && last ? cursorOf(last.date, last.id) : null,
+    }
+  }
+
+  /** Deleted messages, most recently deleted first. Cursor = "deleted_at:rowid". */
+  deleted(opts: { accountId?: number; cursor?: string; limit?: number }): { items: { message: MessageDTO; chatTitle: string }[]; next: string | null } {
+    const limit = Math.min(opts.limit ?? 50, 200)
+    const where = ['m.deleted_at IS NOT NULL']
+    const args: unknown[] = []
+    if (opts.accountId) (where.push('m.account_id = ?'), args.push(opts.accountId))
+    const cur = parseCursor(opts.cursor)
+    if (cur) (where.push('(m.deleted_at, m.id) < (?, ?)'), args.push(cur[0], cur[1]))
+    const rows = this.db
+      .prepare(`SELECT ${MESSAGE_COLS} FROM messages m WHERE ${where.join(' AND ')} ORDER BY m.deleted_at DESC, m.id DESC LIMIT ?`)
+      .all(...args, limit + 1) as MessageRow[]
+    const page = rows.slice(0, limit)
+    const last = page[page.length - 1]
+    return {
+      items: this.toMessages(page).map((m) => ({ message: m, chatTitle: this.dir.chatTitle(m.accountId, m.chatId) })),
+      next: rows.length > limit && last ? cursorOf(last.deleted_at!, last.id) : null,
+    }
+  }
+
+  // ------------------------------------------------------------------ users
+
+  users(opts: { q?: string; deletedOnly?: boolean; limit?: number; offset?: number }): (IdentityDTO & { lastActiveAt: number | null; messageCount: number })[] {
+    const where: string[] = []
+    const args: unknown[] = []
+    if (opts.deletedOnly) where.push('u.deleted_at IS NOT NULL')
+    if (opts.q) {
+      where.push("(coalesce(u.first_name, '') || ' ' || coalesce(u.last_name, '') LIKE ? OR u.username LIKE ? OR u.phone LIKE ?)")
+      const like = `%${opts.q}%`
+      args.push(like, like, like)
+    }
+    // Only people we have context for: personal chats, contacts, or senders of logged messages.
+    where.push(`(u.is_contact = 1 OR EXISTS (SELECT 1 FROM chats c WHERE c.peer_user_id = u.user_id)
+      OR EXISTS (SELECT 1 FROM messages m WHERE m.sender_user_id = u.user_id))`)
+    const rows = this.db
+      .prepare(
+        `SELECT u.*, (SELECT count(*) FROM messages m WHERE m.sender_user_id = u.user_id) AS message_count FROM users u
+         WHERE ${where.join(' AND ')}
+         ORDER BY ${opts.deletedOnly ? 'u.deleted_at DESC' : 'coalesce(u.last_active_at, 0) DESC'} LIMIT ? OFFSET ?`,
+      )
+      .all(...args, Math.min(opts.limit ?? 100, 500), opts.offset ?? 0) as (Parameters<typeof identityFromRow>[0] & {
+      last_active_at: number | null
+      message_count: number
+    })[]
+    return rows.map((r) => ({ ...identityFromRow(r), lastActiveAt: r.last_active_at, messageCount: r.message_count }))
+  }
+
+  user(userId: number): UserDetailDTO | null {
+    const u = this.db.prepare('SELECT * FROM users WHERE user_id = ?').get(userId) as
+      | (Parameters<typeof identityFromRow>[0] & { deleted_how: string | null; last_active_at: number | null; first_seen_at: number })
+      | undefined
+    if (!u) return null
+    const snapshots = (
+      this.db.prepare('SELECT * FROM user_snapshots WHERE user_id = ? ORDER BY observed_at DESC').all(userId) as {
+        account_id: number
+        observed_at: number
+        user_type: string
+        first_name: string | null
+        last_name: string | null
+        username: string | null
+        phone: string | null
+        bio: string | null
+        photo_media_id: number | null
+      }[]
+    ).map(
+      (s): UserSnapshotDTO => ({
+        accountId: s.account_id,
+        observedAt: s.observed_at,
+        userType: s.user_type,
+        firstName: s.first_name,
+        lastName: s.last_name,
+        username: s.username,
+        phone: s.phone,
+        bio: s.bio,
+        photoMediaId: s.photo_media_id,
+      }),
+    )
+    const chats = (
+      this.db
+        .prepare(
+          `SELECT c.account_id, c.chat_id, c.kind, (SELECT count(*) FROM messages m WHERE m.account_id = c.account_id AND m.chat_id = c.chat_id
+             AND (c.peer_user_id = ? OR m.sender_user_id = ?)) AS n
+           FROM chats c WHERE c.peer_user_id = ? OR EXISTS (SELECT 1 FROM messages m WHERE m.account_id = c.account_id AND m.chat_id = c.chat_id AND m.sender_user_id = ?)`,
+        )
+        .all(userId, userId, userId, userId) as { account_id: number; chat_id: number; kind: ChatKind; n: number }[]
+    ).map((c) => ({ accountId: c.account_id, chatId: c.chat_id, kind: c.kind, title: this.dir.chatTitle(c.account_id, c.chat_id), messageCount: c.n }))
+    const successors =
+      u.deleted_at && u.phone
+        ? (
+            this.db
+              .prepare('SELECT * FROM users WHERE phone = ? AND user_id <> ? AND first_seen_at >= ?')
+              .all(u.phone, userId, u.deleted_at - 86_400_000) as Parameters<typeof identityFromRow>[0][]
+          ).map(identityFromRow)
+        : []
+    return {
+      identity: identityFromRow(u),
+      deletedHow: u.deleted_how,
+      lastActiveAt: u.last_active_at,
+      firstSeenAt: u.first_seen_at,
+      snapshots,
+      chats,
+      possibleSuccessors: successors,
+    }
+  }
+
+  // ------------------------------------------------------------------ stats
+
+  stats(): StatsDTO {
+    const one = (sql: string) => (this.db.prepare(sql).get() as { c: number }).c
+    const byKind = this.db
+      .prepare("SELECT kind, count(*) AS count, coalesce(sum(size), 0) AS bytes FROM media WHERE state = 'stored' GROUP BY kind")
+      .all() as { kind: string; count: number; bytes: number }[]
+    const pageCount = this.db.pragma('page_count', { simple: true }) as number
+    const pageSize = this.db.pragma('page_size', { simple: true }) as number
+    return {
+      accounts: one("SELECT count(*) AS c FROM accounts WHERE state <> 'logged_out'"),
+      chats: one('SELECT count(*) AS c FROM chats WHERE message_count > 0'),
+      users: one('SELECT count(*) AS c FROM users'),
+      messages: one('SELECT count(*) AS c FROM messages'),
+      deletedMessages: one('SELECT count(*) AS c FROM messages WHERE deleted_at IS NOT NULL'),
+      deletedAccounts: one('SELECT count(*) AS c FROM users WHERE deleted_at IS NOT NULL'),
+      wipedChats: one('SELECT count(*) AS c FROM chats WHERE wiped_at IS NOT NULL'),
+      media: {
+        stored: byKind.reduce((n, r) => n + r.count, 0),
+        storedBytes: byKind.reduce((n, r) => n + r.bytes, 0),
+        byKind: Object.fromEntries(byKind.map((r) => [r.kind, { count: r.count, bytes: r.bytes }])),
+      },
+      dbBytes: pageCount * pageSize,
+    }
+  }
+}
+
+interface ChatRow {
+  account_id: number
+  chat_id: number
+  kind: ChatKind
+  peer_user_id: number | null
+  title: string | null
+  photo_media_id: number | null
+  message_count: number
+  deleted_count: number
+  last_message_at: number | null
+  wiped_at: number | null
+}

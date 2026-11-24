@@ -1,0 +1,155 @@
+import fs from 'node:fs'
+import path from 'node:path'
+import type { FastifyInstance } from 'fastify'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { Queries } from '../src/api/queries.ts'
+import { buildServer } from '../src/api/server.ts'
+import { AccountManager } from '../src/telegram/manager.ts'
+import { serverToTdMessageId } from '../src/util.ts'
+import { tempDir, testServices } from './helpers.ts'
+
+const CHAT = 1001
+function seeded() {
+  const svc = testServices()
+  const live = svc.merge.liveSource(1)
+  svc.merge.observeUser(1, live, { userId: CHAT, userType: 'regular', firstName: 'Zoë', lastName: 'Müller' })
+  svc.merge.observeChat(1, live, { chatId: CHAT, kind: 'private', peerUserId: CHAT })
+  for (let i = 1; i <= 25; i++) {
+    svc.merge.upsertMessage(1, live, {
+      chatId: CHAT,
+      messageId: serverToTdMessageId(i),
+      date: 1_700_000_000 + i * 60,
+      senderUserId: i % 2 ? CHAT : null,
+      isOutgoing: i % 2 === 0,
+      kind: 'text',
+      text: i === 7 ? 'the café is at https://example.com/menu' : `line number ${i}`,
+      media: [],
+    })
+  }
+  svc.merge.markDeleted(1, CHAT, [serverToTdMessageId(7)], 'live_event')
+  return svc
+}
+
+describe('Queries', () => {
+  const svc = seeded()
+  const q = new Queries(svc.db, svc.dir, svc.settings)
+
+  it('pages a timeline backwards with stable cursors and no gaps', () => {
+    const seen: number[] = []
+    let page = q.messagePage(1, CHAT, { limit: 10 })
+    expect(page.newer).toBeNull()
+    for (;;) {
+      seen.unshift(...page.messages.map((m) => m.messageId! / 2 ** 20))
+      if (!page.older) break
+      page = q.messagePage(1, CHAT, { before: page.older, limit: 10 })
+    }
+    expect(seen).toEqual(Array.from({ length: 25 }, (_, i) => i + 1))
+  })
+
+  it('jumps to a date and pages forward', () => {
+    const page = q.messagePage(1, CHAT, { around: 1_700_000_000 + 12 * 60, limit: 6 })
+    expect(page.messages.map((m) => m.messageId! / 2 ** 20)).toEqual([10, 11, 12, 13, 14, 15])
+    const next = q.messagePage(1, CHAT, { after: page.newer!, limit: 6 })
+    expect(next.messages[0]!.messageId! / 2 ** 20).toBe(16)
+  })
+
+  it('full-text search: substrings, diacritics-insensitive, URLs, deleted filter', () => {
+    expect(q.search({ q: 'cafe' }).hits.map((h) => h.message.messageId! / 2 ** 20)).toEqual([7])
+    expect(q.search({ q: 'example.com/men' }).hits).toHaveLength(1)
+    expect(q.search({ q: 'number', deletedOnly: true }).hits).toHaveLength(0)
+    expect(q.search({ q: 'café', deletedOnly: true }).hits[0]!.message.deletedHow).toBe('live_event')
+    const hit = q.search({ q: 'café' }).hits[0]!
+    expect(hit.snippet).toContain('caf')
+    expect(hit.chatTitle).toBe('Zoë Müller')
+  })
+
+  it('short terms fall back to LIKE; results paginate', () => {
+    const p1 = q.search({ q: 'line 1', limit: 5 })
+    expect(p1.hits).toHaveLength(5)
+    const p2 = q.search({ q: 'line 1', limit: 5, cursor: p1.next! })
+    const all = [...p1.hits, ...p2.hits].map((h) => h.message.messageId! / 2 ** 20)
+    expect(new Set(all).size).toBe(all.length)
+    expect(all.every((n) => String(n).includes('1'))).toBe(true)
+  })
+
+  it('deleted feed and user detail', () => {
+    expect(q.deleted({}).items.map((i) => i.message.messageId! / 2 ** 20)).toEqual([7])
+    const u = q.user(CHAT)!
+    expect(u.identity.displayName).toBe('Zoë Müller')
+    expect(u.chats).toEqual([expect.objectContaining({ chatId: CHAT, messageCount: 25 })])
+  })
+})
+
+describe('HTTP API', () => {
+  let app: FastifyInstance
+  let cookie = ''
+  const svc = seeded()
+
+  beforeAll(async () => {
+    svc.cfg.webDir = tempDir('sg-web-')
+    fs.writeFileSync(path.join(svc.cfg.webDir, 'index.html'), '<!doctype html><title>Safetygram</title>')
+    app = await buildServer({ svc, accounts: new AccountManager(svc) })
+  })
+  afterAll(async () => {
+    await app.close()
+  })
+
+  it('requires setup, then a session, for every API and media route', async () => {
+    expect((await app.inject('/api/session')).json()).toEqual({ authenticated: false, setupRequired: true })
+    expect((await app.inject('/api/chats')).statusCode).toBe(401)
+    expect((await app.inject('/media/1')).statusCode).toBe(401)
+    expect((await app.inject({ method: 'POST', url: '/api/setup', payload: { password: 'short' } })).statusCode).toBe(400)
+    const res = await app.inject({ method: 'POST', url: '/api/setup', payload: { password: 'long enough pw' } })
+    expect(res.statusCode).toBe(200)
+    cookie = String(res.headers['set-cookie']).split(';')[0]!
+    expect(String(res.headers['set-cookie'])).toMatch(/HttpOnly/i)
+    expect((await app.inject({ method: 'POST', url: '/api/setup', payload: { password: 'another one!' } })).statusCode).toBe(409)
+  })
+
+  it('serves chats, messages and search to a logged-in session', async () => {
+    const chats = (await app.inject({ url: '/api/chats?logged=1', headers: { cookie } })).json()
+    expect(chats).toEqual([expect.objectContaining({ chatId: CHAT, title: 'Zoë Müller', messageCount: 25, deletedCount: 1 })])
+    const page = (await app.inject({ url: `/api/chats/1/${CHAT}/messages?limit=5`, headers: { cookie } })).json()
+    expect(page.messages).toHaveLength(5)
+    const search = (await app.inject({ url: '/api/search?q=cafe', headers: { cookie } })).json()
+    expect(search.hits).toHaveLength(1)
+  })
+
+  it('throttles repeated wrong passwords', async () => {
+    const bad = () => app.inject({ method: 'POST', url: '/api/login', payload: { password: 'wrong' }, remoteAddress: '10.0.0.9' })
+    expect((await bad()).statusCode).toBe(401)
+    expect((await bad()).statusCode).toBe(429)
+  })
+
+  it('serves stored media with Range support', async () => {
+    const src = path.join(tempDir(), 'clip.mp4')
+    fs.writeFileSync(src, '0123456789')
+    const stored = await new (await import('../src/media/store.ts')).MediaStore(svc.mediaRoot).putFile(src, 'mp4')
+    const id = Number(
+      svc.db.prepare("INSERT INTO media (kind, sha256, size, ext, mime, state) VALUES ('video', ?, 10, 'mp4', 'video/mp4', 'stored')").run(stored.sha256).lastInsertRowid,
+    )
+    const full = await app.inject({ url: `/media/${id}`, headers: { cookie } })
+    expect(full.statusCode).toBe(200)
+    expect(full.body).toBe('0123456789')
+    const part = await app.inject({ url: `/media/${id}`, headers: { cookie, range: 'bytes=2-5' } })
+    expect(part.statusCode).toBe(206)
+    expect(part.body).toBe('2345')
+    expect(part.headers['content-range']).toBe('bytes 2-5/10')
+  })
+
+  it('SPA fallback serves index.html for client routes, 404 JSON for unknown API', async () => {
+    const r = await app.inject({ url: '/chats/1/1001', headers: { cookie } })
+    expect(r.statusCode).toBe(200)
+    expect(r.body).toContain('Safetygram')
+    expect((await app.inject({ url: '/api/nope', headers: { cookie } })).statusCode).toBe(404)
+  })
+
+  it('settings round-trip with validation', async () => {
+    const s = (await app.inject({ url: '/api/settings', headers: { cookie } })).json()
+    s.policies.group.logMessages = true
+    expect((await app.inject({ method: 'PUT', url: '/api/settings', headers: { cookie }, payload: s })).statusCode).toBe(200)
+    expect(svc.settings.getGlobal().policies.group.logMessages).toBe(true)
+    s.policies.group.media.kinds = ['not-a-kind']
+    expect((await app.inject({ method: 'PUT', url: '/api/settings', headers: { cookie }, payload: s })).statusCode).toBe(400)
+  })
+})

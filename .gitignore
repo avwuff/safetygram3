@@ -1,0 +1,8 @@
+node_modules/
+dist/
+.env
+data/
+imports/
+*.tsbuildinfo
+# Recovered original project, with its own git history; reference only.
+legacy/

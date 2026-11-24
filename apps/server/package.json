@@ -1,0 +1,33 @@
+{
+  "name": "@safetygram/server",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "node --watch --env-file-if-exists=../../.env src/main.ts",
+    "start": "node src/main.ts",
+    "test": "vitest run",
+    "typecheck": "tsc -p .",
+    "types:tdlib": "tdl-install-types prebuilt-tdlib"
+  },
+  "dependencies": {
+    "@fastify/cookie": "^11.1.5",
+    "@fastify/static": "^10.1.12",
+    "@node-rs/argon2": "^2.2.2",
+    "@safetygram/shared": "workspace:*",
+    "better-sqlite3": "^13.2.0",
+    "fastify": "^5.12.8",
+    "pino": "^10",
+    "prebuilt-tdlib": "0.1008071.0",
+    "tdl": "^8.1.0",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/better-sqlite3": "^9.6.0",
+    "@types/node": "^24.0.0",
+    "pino-pretty": "^13.2.0",
+    "tdl-install-types": "^0.3.1",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.1"
+  }
+}

@@ -1,0 +1,302 @@
+import type { MediaDTO, MessageDTO, MessageVersionDTO } from '@safetygram/shared'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { Download, FileText, History, MapPin, Phone, Reply, Share2, Trash2, UserRound } from 'lucide-react'
+import { Fragment, type ReactNode, useState } from 'react'
+import { Link } from 'react-router'
+import { api } from '../lib/api'
+import { DELETED_HOW, fmtBytes, fmtDuration, fmtFull, fmtTime } from '../lib/format'
+import { Badge, Button, cx, Modal, Spinner } from './ui'
+
+const URL_RE = /(https?:\/\/[^\s<]+[^\s<.,:;"')\]!?])/g
+
+export function Linkified({ text }: { text: string }) {
+  const parts = text.split(URL_RE)
+  return (
+    <>
+      {parts.map((p, i) =>
+        i % 2 === 1 ? (
+          <a key={i} href={p} target="_blank" rel="noreferrer noopener" className="break-all text-brand-600 underline decoration-brand-600/30 hover:decoration-brand-600 dark:text-brand-100">
+            {p}
+          </a>
+        ) : (
+          <Fragment key={i}>{p}</Fragment>
+        ),
+      )}
+    </>
+  )
+}
+
+/** Render server snippets: … marks a match. */
+export function Highlighted({ text }: { text: string }) {
+  const out: ReactNode[] = []
+  const re = /([\s\S]*?)/g
+  let last = 0
+  let m: RegExpExecArray | null
+  while ((m = re.exec(text))) {
+    if (m.index > last) out.push(text.slice(last, m.index))
+    out.push(<mark key={m.index}>{m[1]}</mark>)
+    last = m.index + m[0].length
+  }
+  if (last < text.length) out.push(text.slice(last))
+  return <>{out}</>
+}
+
+const STATE_LABEL: Record<string, string> = {
+  pending: 'Not downloaded',
+  queued: 'Downloading…',
+  skipped_policy: 'Not saved (media policy)',
+  too_large: 'Not saved (too large)',
+  purged: 'No longer kept (retention)',
+  failed: 'Download failed',
+  unavailable: 'No longer available on Telegram',
+}
+
+function MediaPlaceholder({ m, label }: { m: MediaDTO; label: string }) {
+  const qc = useQueryClient()
+  const fetchNow = useMutation({
+    mutationFn: () => api.post<{ queued: boolean }>(`/api/media/${m.id}/fetch`),
+    onSuccess: () => setTimeout(() => void qc.invalidateQueries({ queryKey: ['messages'] }), 3000),
+  })
+  const canFetch = ['pending', 'skipped_policy', 'too_large', 'purged', 'failed'].includes(m.state)
+  return (
+    <div className="flex items-center gap-3 rounded-lg bg-black/5 px-3 py-2 text-xs dark:bg-white/5">
+      <FileText className="size-5 shrink-0 opacity-60" />
+      <div className="min-w-0 flex-1">
+        <div className="truncate font-medium">{m.fileName || label}</div>
+        <div className="opacity-70">
+          {STATE_LABEL[m.state] ?? m.state}
+          {m.size ? ` · ${fmtBytes(m.size)}` : ''}
+          {m.duration ? ` · ${fmtDuration(m.duration)}` : ''}
+        </div>
+      </div>
+      {canFetch && (
+        <Button size="sm" variant="ghost" busy={fetchNow.isPending} onClick={() => fetchNow.mutate()} title="Try to download it now">
+          {fetchNow.data?.queued ? 'Queued' : 'Fetch'}
+        </Button>
+      )}
+      {m.state === 'queued' && <Spinner className="size-4" />}
+    </div>
+  )
+}
+
+function MediaView({ msg }: { msg: MessageDTO }) {
+  const main = msg.media.find((m) => m.role === 'main')
+  const thumb = msg.media.find((m) => m.role === 'thumbnail' || m.role === 'cover')
+  if (!main) return null
+  if (!main.url) {
+    return (
+      <div className="space-y-1">
+        {thumb?.url && (msg.kind === 'video' || msg.kind === 'animation' || msg.kind === 'video_note') && (
+          <img src={thumb.url} alt="" className="max-h-40 rounded-lg opacity-60" loading="lazy" />
+        )}
+        <MediaPlaceholder m={main} label={msg.kind} />
+      </div>
+    )
+  }
+  const ratio = main.width && main.height ? { aspectRatio: `${main.width} / ${main.height}` } : undefined
+  switch (msg.kind) {
+    case 'photo':
+      return (
+        <a href={main.url} target="_blank" rel="noreferrer">
+          <img src={main.url} alt="" loading="lazy" style={ratio} className="max-h-96 max-w-full rounded-lg bg-black/5 object-contain" />
+        </a>
+      )
+    case 'sticker':
+      if (main.mime === 'video/webm') return <video src={main.url} autoPlay loop muted playsInline className="size-40" />
+      if (main.mime === 'application/x-tgsticker')
+        return thumb?.url ? <img src={thumb.url} alt="sticker" className="size-40 object-contain" /> : <span className="text-4xl">{String(msg.extra?.emoji ?? '🎭')}</span>
+      return <img src={main.url} alt="sticker" loading="lazy" className="size-40 object-contain" />
+    case 'animation':
+      return <video src={main.url} autoPlay loop muted playsInline style={ratio} className="max-h-80 max-w-full rounded-lg" />
+    case 'video':
+      return <video src={main.url} controls preload="metadata" poster={thumb?.url ?? undefined} style={ratio} className="max-h-96 max-w-full rounded-lg bg-black" />
+    case 'video_note':
+      return <video src={main.url} controls preload="metadata" poster={thumb?.url ?? undefined} className="size-56 rounded-full bg-black object-cover" />
+    case 'voice':
+    case 'audio':
+      return (
+        <div className="space-y-1">
+          {msg.kind === 'audio' && (
+            <div className="text-xs font-medium">
+              {[msg.extra?.performer, msg.extra?.title].filter(Boolean).join(' — ') || main.fileName}
+            </div>
+          )}
+          <audio src={main.url} controls preload="none" className="h-10 w-72 max-w-full" />
+        </div>
+      )
+    default:
+      return (
+        <a href={main.url} download={main.fileName ?? undefined} className="flex items-center gap-3 rounded-lg bg-black/5 px-3 py-2 text-sm hover:bg-black/10 dark:bg-white/5 dark:hover:bg-white/10">
+          <Download className="size-5 shrink-0" />
+          <span className="min-w-0">
+            <span className="block truncate font-medium">{main.fileName ?? 'File'}</span>
+            <span className="text-xs opacity-70">{fmtBytes(main.size)}</span>
+          </span>
+        </a>
+      )
+  }
+}
+
+function Extra({ msg }: { msg: MessageDTO }) {
+  const e = msg.extra ?? {}
+  switch (msg.kind) {
+    case 'location':
+      return (
+        <a
+          href={`https://www.openstreetmap.org/?mlat=${e.lat}&mlon=${e.lon}#map=16/${e.lat}/${e.lon}`}
+          target="_blank"
+          rel="noreferrer"
+          className="flex items-center gap-2 text-sm text-brand-600 hover:underline"
+        >
+          <MapPin className="size-4" /> {String(e.title ?? `${Number(e.lat).toFixed(5)}, ${Number(e.lon).toFixed(5)}`)}
+        </a>
+      )
+    case 'contact':
+      return (
+        <div className="flex items-center gap-2 text-sm">
+          <UserRound className="size-4" /> {String(e.name ?? '')} {e.phone ? <span className="opacity-70">+{String(e.phone)}</span> : null}
+        </div>
+      )
+    case 'call':
+      return (
+        <div className="flex items-center gap-2 text-sm opacity-80">
+          <Phone className="size-4" /> {e.video ? 'Video call' : 'Call'} {e.duration ? `· ${fmtDuration(Number(e.duration))}` : '· missed/declined'}
+        </div>
+      )
+    case 'expired_media':
+      return <div className="text-sm italic opacity-70">Self-destructing media (expired before it could be saved)</div>
+    case 'other':
+      return <div className="text-sm italic opacity-60">Unsupported message type ({String(e.type ?? 'unknown')})</div>
+    default:
+      return null
+  }
+}
+
+function HistoryModal({ msg, onClose }: { msg: MessageDTO; onClose: () => void }) {
+  const q = useQuery({
+    queryKey: ['history', msg.rowid],
+    queryFn: () => api.get<{ versions: MessageVersionDTO[]; sources: { id: number; kind: string; label: string | null }[] }>(`/api/messages/${msg.rowid}/history`),
+  })
+  return (
+    <Modal open onClose={onClose} title="Message history">
+      {q.isPending ? (
+        <Spinner />
+      ) : (
+        <div className="space-y-4">
+          <ol className="space-y-3">
+            {q.data?.versions.map((v, i) => (
+              <li key={v.versionAt} className="rounded-lg bg-zinc-50 p-3 text-sm dark:bg-zinc-800/60">
+                <div className="mb-1 text-xs text-zinc-500">
+                  {i === 0 ? 'Original' : `Edit ${i}`} · {fmtFull(v.versionAt)}
+                </div>
+                <div className="whitespace-pre-wrap">{v.text ?? <em className="opacity-60">(no text)</em>}</div>
+              </li>
+            ))}
+          </ol>
+          <div className="text-xs text-zinc-500">
+            Seen in: {q.data?.sources.map((s) => (s.kind === 'live' ? 'live session' : s.label || s.kind)).join(', ')}
+          </div>
+        </div>
+      )}
+    </Modal>
+  )
+}
+
+export function MessageBubble({ msg, showSender, isGroup }: { msg: MessageDTO; showSender: boolean; isGroup: boolean }) {
+  const [history, setHistory] = useState(false)
+  const deleted = msg.deletedAt !== null
+  const own = msg.isOutgoing
+  if (msg.kind === 'service') {
+    return (
+      <div className="flex justify-center py-1">
+        <span className={cx('rounded-full bg-black/10 px-3 py-0.5 text-xs text-zinc-700 dark:bg-white/10 dark:text-zinc-300', deleted && 'line-through')}>
+          {msg.sender?.displayName ?? msg.senderChatTitle ?? 'Someone'} {msg.text}
+        </span>
+      </div>
+    )
+  }
+  const bare = (msg.kind === 'sticker' || msg.kind === 'video_note') && !msg.text
+  return (
+    <div className={cx('flex px-3 py-0.5', own ? 'justify-end' : 'justify-start')}>
+      <div
+        className={cx(
+          'relative max-w-[min(36rem,85%)] rounded-2xl text-[15px] leading-snug shadow-sm',
+          bare ? 'bg-transparent shadow-none' : own ? 'bg-[#e1f7d5] dark:bg-[#2b5278]' : 'bg-white dark:bg-zinc-800',
+          !bare && 'px-3 py-1.5',
+          deleted && 'ring-2 ring-red-500/70',
+        )}
+      >
+        {showSender && isGroup && !own && (
+          <Link to={msg.sender ? `/people/${msg.sender.userId}` : '#'} className="mb-0.5 block text-sm font-semibold text-brand-600 hover:underline dark:text-brand-100">
+            {msg.sender?.displayName ?? msg.senderChatTitle ?? 'Unknown'}
+            {msg.sender?.deletedAt ? ' 👻' : ''}
+          </Link>
+        )}
+        {msg.forward && (
+          <div className="mb-1 flex items-center gap-1 border-l-2 border-brand-500 pl-2 text-xs text-brand-700 dark:text-brand-100">
+            <Share2 className="size-3" /> Forwarded from {msg.forward.name ?? 'unknown'}
+          </div>
+        )}
+        {msg.replyTo && (
+          <div className="mb-1 flex items-center gap-1 text-xs opacity-60">
+            <Reply className="size-3" /> reply
+          </div>
+        )}
+        {msg.media.length > 0 && (
+          <div className={cx(msg.text && 'mb-1')}>
+            <MediaView msg={msg} />
+          </div>
+        )}
+        <Extra msg={msg} />
+        {msg.text && msg.kind !== 'sticker' && (
+          <div className="break-words whitespace-pre-wrap">
+            <Linkified text={msg.text} />
+          </div>
+        )}
+        <div className={cx('mt-0.5 flex items-center justify-end gap-1.5 text-[11px]', bare ? 'text-zinc-600 dark:text-zinc-400' : 'opacity-60')}>
+          {msg.editCount > 0 && (
+            <button onClick={() => setHistory(true)} className="inline-flex items-center gap-0.5 hover:underline" title="Show edit history">
+              <History className="size-3" /> edited{msg.editCount > 1 ? ` ×${msg.editCount}` : ''}
+            </button>
+          )}
+          <span title={fmtFull(msg.date * 1000)}>{fmtTime(msg.date)}</span>
+        </div>
+        {deleted && (
+          <div className="mt-1 flex items-center gap-1 border-t border-red-500/30 pt-1 text-[11px] font-medium text-red-600 dark:text-red-400">
+            <Trash2 className="size-3" /> {DELETED_HOW[msg.deletedHow ?? ''] ?? 'deleted'} · {fmtFull(msg.deletedAt!)}
+          </div>
+        )}
+      </div>
+      {history && <HistoryModal msg={msg} onClose={() => setHistory(false)} />}
+    </div>
+  )
+}
+
+/** Compact one-line rendering for search results and feeds. */
+export function MessageLine({ msg, chatTitle, snippet }: { msg: MessageDTO; chatTitle: string; snippet?: string }) {
+  return (
+    <Link
+      to={`/chats/${msg.accountId}/${msg.chatId}?at=${msg.date}&focus=${msg.rowid}`}
+      className="block rounded-lg px-4 py-3 hover:bg-zinc-50 dark:hover:bg-zinc-800/60"
+    >
+      <div className="flex items-center gap-2 text-xs text-zinc-500">
+        <span className="truncate font-medium text-zinc-700 dark:text-zinc-300">{chatTitle}</span>
+        <span>·</span>
+        <span className="truncate">{msg.isOutgoing ? 'You' : (msg.sender?.displayName ?? msg.senderChatTitle ?? '')}</span>
+        <span className="ml-auto shrink-0">{fmtFull(msg.date * 1000)}</span>
+      </div>
+      <div className="mt-0.5 line-clamp-3 text-sm">
+        {snippet ? <Highlighted text={snippet} /> : msg.text || <span className="italic opacity-60">[{msg.kind}]</span>}
+      </div>
+      <div className="mt-1 flex gap-1.5">
+        {msg.deletedAt && (
+          <Badge tone="red">
+            <Trash2 className="size-3" /> {DELETED_HOW[msg.deletedHow ?? ''] ?? 'deleted'} {fmtFull(msg.deletedAt)}
+          </Badge>
+        )}
+        {msg.editCount > 0 && <Badge tone="amber">edited</Badge>}
+        {msg.media.length > 0 && <Badge>{msg.kind}</Badge>}
+      </div>
+    </Link>
+  )
+}

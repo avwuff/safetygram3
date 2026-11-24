@@ -1,0 +1,79 @@
+# Safetygram 3
+#
+#   cp .env.example .env        # then edit it
+#   docker compose up -d
+#   open http://127.0.0.1:40490 (the setup wizard runs on first start)
+#
+# All state is kept in host folders (bind mounts), so the container can be
+# rebuilt or replaced at any time without losing data.
+
+name: safetygram
+
+services:
+  safetygram:
+    image: ${SAFETYGRAM_IMAGE:-safetygram:latest}
+    build:
+      context: .
+      dockerfile: docker/Dockerfile
+    container_name: safetygram
+    restart: unless-stopped
+    init: true
+
+    # Files are written as this host user, so the host folders stay owned by you.
+    user: "${PUID:-1000}:${PGID:-1000}"
+
+    ports:
+      # Local only by default. Put a reverse proxy with TLS in front of it
+      # if it should be reachable from other machines.
+      - "${SAFETYGRAM_BIND:-127.0.0.1}:${SAFETYGRAM_PORT:-40490}:40490/tcp"
+
+    environment:
+      TZ: ${TZ:-UTC}
+      # Your own app credentials from https://my.telegram.org (required).
+      TG_API_ID: ${TG_API_ID:?set TG_API_ID in .env}
+      TG_API_HASH: ${TG_API_HASH:?set TG_API_HASH in .env}
+      # Encrypts the tdlib session databases and signs web sessions.
+      # Generate with: openssl rand -hex 32. Keep it: tdlib sessions can't be
+      # opened without it.
+      SAFETYGRAM_SECRET: ${SAFETYGRAM_SECRET:?set SAFETYGRAM_SECRET in .env}
+      SAFETYGRAM_LOG_LEVEL: ${SAFETYGRAM_LOG_LEVEL:-info}
+
+    volumes:
+      # Main data: SQLite database, tdlib sessions (one folder per account), backups.
+      # Must be a LOCAL filesystem (ext4, xfs, btrfs, zfs…), NOT NFS/SMB:
+      # SQLite in WAL mode needs working file locks and shared memory.
+      - type: bind
+        source: ${SAFETYGRAM_DATA_DIR:-./data}
+        target: /data
+        bind: { create_host_path: true }
+
+      # Media store (content-addressed files). Usually the largest folder, so
+      # it can be put on a different disk. Unlike the database, it is safe on
+      # network storage.
+      - type: bind
+        source: ${SAFETYGRAM_MEDIA_DIR:-./data/media}
+        target: /data/media
+        bind: { create_host_path: true }
+
+      # Drop folder for backups to import (Telegram exports, old Safetygram
+      # Mongo dumps / SQLite files). Mounted read-only: importing never changes
+      # your originals.
+      - type: bind
+        source: ${SAFETYGRAM_IMPORTS_DIR:-./imports}
+        target: /imports
+        read_only: true
+        bind: { create_host_path: true }
+
+    # tdlib must close its databases cleanly on shutdown; give it time.
+    stop_grace_period: 30s
+
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:40490/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      start_period: 30s
+      retries: 3
+
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "5" }

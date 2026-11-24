@@ -1,0 +1,59 @@
+import crypto from 'node:crypto'
+import zlib from 'node:zlib'
+
+export const now = (): number => Date.now()
+export const nowSec = (): number => Math.floor(Date.now() / 1000)
+
+export function sha256(data: string | Buffer): Buffer {
+  return crypto.createHash('sha256').update(data).digest()
+}
+
+/** Short stable hash used for snapshot change detection and fingerprints. */
+export function hash16(data: string): Buffer {
+  return sha256(data).subarray(0, 16)
+}
+
+export function packJson(value: unknown): Buffer | null {
+  if (value === undefined || value === null) return null
+  return zlib.zstdCompressSync(Buffer.from(JSON.stringify(value)))
+}
+
+export function unpackJson<T = unknown>(blob: Buffer | null | undefined): T | null {
+  if (!blob) return null
+  return JSON.parse(zlib.zstdDecompressSync(blob).toString('utf8')) as T
+}
+
+export function normalizeText(text: string | null | undefined): string {
+  return (text ?? '').normalize('NFC').replace(/\s+/g, ' ').trim()
+}
+
+export const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms))
+
+/** Telegram server message id → tdlib message id. */
+export const serverToTdMessageId = (serverId: number): number => serverId * 2 ** 20
+export const tdToServerMessageId = (tdId: number): number => Math.floor(tdId / 2 ** 20)
+
+/** tdlib chat id helpers. */
+export const TD_CHANNEL_OFFSET = -1_000_000_000_000
+export const TD_SECRET_OFFSET = -2_000_000_000_000
+export const channelIdToChatId = (channelId: number): number => TD_CHANNEL_OFFSET - channelId
+export const basicGroupIdToChatId = (groupId: number): number => -groupId
+
+export function displayName(first: string | null | undefined, last: string | null | undefined, username?: string | null): string {
+  const name = [first, last].filter((s) => s && s.trim()).join(' ').trim()
+  if (name) return name
+  if (username) return `@${username}`
+  return 'Unknown user'
+}
+
+/** Names Telegram clients render for deleted accounts; never store these as real names. */
+export function isPlaceholderName(first: string | null | undefined, last: string | null | undefined): boolean {
+  const name = [first, last].filter(Boolean).join(' ').trim().toLowerCase()
+  return name === '' || name === 'deleted account'
+}
+
+export function errMessage(e: unknown): string {
+  if (e instanceof Error) return e.message
+  if (e && typeof e === 'object' && 'message' in e) return String((e as { message: unknown }).message)
+  return String(e)
+}

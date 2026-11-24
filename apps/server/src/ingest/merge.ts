@@ -1,0 +1,566 @@
+import type { ChatKind } from '@safetygram/shared'
+import type Database from 'better-sqlite3'
+import { type DB, tx } from '../db/db.ts'
+import { hash16, isPlaceholderName, normalizeText, now, packJson, TD_CHANNEL_OFFSET, TD_SECRET_OFFSET } from '../util.ts'
+import type { ChatRecord, MediaRef, MessageRecord, UserPatch, UserType } from './types.ts'
+
+export interface UserObservation {
+  userId: number
+  isNew: boolean
+  /** The account was seen as deleted for the first time. */
+  becameDeleted: boolean
+  nameChanged: { from: string; to: string } | null
+  usernameChanged: { from: string | null; to: string | null } | null
+}
+
+export interface MessageResult {
+  rowid: number
+  inserted: boolean
+  /** A new text version was recorded (edit, or older original from an import). */
+  versionAdded: boolean
+  /** Media linked by this call (new links only). */
+  mediaIds: number[]
+}
+
+export interface MediaRegistration {
+  mediaId: number
+  isNew: boolean
+  state: string
+}
+
+interface SnapshotRow {
+  observed_at: number
+  user_type: string
+  first_name: string | null
+  last_name: string | null
+  username: string | null
+  phone: string | null
+  bio: string | null
+  photo_media_id: number | null
+  hash: Buffer
+}
+
+export function guessChatKind(chatId: number): ChatKind {
+  if (chatId > 0) return 'private'
+  if (chatId <= TD_SECRET_OFFSET) return 'secret'
+  if (chatId <= TD_CHANNEL_OFFSET) return 'supergroup'
+  return 'basic_group'
+}
+
+export function messageFingerprint(chatId: number, date: number, sender: number | null | undefined, text: string | null, kind: string): Buffer {
+  return hash16(`${chatId}|${date}|${sender ?? ''}|${normalizeText(text)}|${kind}`)
+}
+
+/** '' → null, undefined stays undefined ("unknown"). */
+const blankToNull = (v: string | null | undefined): string | null | undefined => (v === undefined ? undefined : v || null)
+
+const fullName = (first: string | null | undefined, last: string | null | undefined): string =>
+  [first, last].filter((s) => s && s.trim()).join(' ').trim()
+
+/**
+ * The single write path for all chat data. Live tdlib updates and every
+ * importer go through here, so deduplication, edit history, sticky deletion
+ * flags and provenance are handled in exactly one place.
+ */
+export class MergeEngine {
+  private readonly db: DB
+  private readonly clock: () => number
+  private stmts = new Map<string, Database.Statement>()
+
+  constructor(db: DB, clock: () => number = now) {
+    this.db = db
+    this.clock = clock
+  }
+
+  private s(sql: string): Database.Statement {
+    let st = this.stmts.get(sql)
+    if (!st) {
+      st = this.db.prepare(sql)
+      this.stmts.set(sql, st)
+    }
+    return st
+  }
+
+  // ---------------------------------------------------------------- sources
+
+  liveSource(accountId: number): number {
+    const row = this.s("SELECT id FROM sources WHERE account_id = ? AND kind = 'live'").get(accountId) as { id: number } | undefined
+    if (row) return row.id
+    return Number(
+      this.s("INSERT INTO sources (account_id, kind, label, started_at, state) VALUES (?, 'live', 'Live session', ?, 'running')").run(
+        accountId,
+        this.clock(),
+      ).lastInsertRowid,
+    )
+  }
+
+  // ------------------------------------------------------------------ media
+
+  registerMedia(accountId: number, ref: MediaRef): MediaRegistration {
+    return tx(this.db, () => {
+      let row = ref.tgUniqueId
+        ? (this.s('SELECT id, state FROM media WHERE tg_unique_id = ?').get(ref.tgUniqueId) as { id: number; state: string } | undefined)
+        : undefined
+      let isNew = false
+      if (!row) {
+        const id = Number(
+          this.s(
+            `INSERT INTO media (tg_unique_id, kind, size, mime, file_name, width, height, duration, state)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending')`,
+          ).run(
+            ref.tgUniqueId ?? null,
+            ref.kind,
+            ref.size || null,
+            ref.mime || null,
+            ref.fileName || null,
+            ref.width || null,
+            ref.height || null,
+            ref.duration || null,
+          ).lastInsertRowid,
+        )
+        row = { id, state: 'pending' }
+        isNew = true
+      } else {
+        // Fill in metadata another source may lack.
+        this.s(
+          `UPDATE media SET size = coalesce(size, ?), mime = coalesce(mime, ?), file_name = coalesce(file_name, ?),
+             width = coalesce(width, ?), height = coalesce(height, ?), duration = coalesce(duration, ?) WHERE id = ?`,
+        ).run(ref.size || null, ref.mime || null, ref.fileName || null, ref.width || null, ref.height || null, ref.duration || null, row.id)
+      }
+      if (ref.tgFileId) {
+        this.s(
+          'INSERT INTO media_tg (media_id, account_id, tg_file_id) VALUES (?, ?, ?) ON CONFLICT DO UPDATE SET tg_file_id = excluded.tg_file_id',
+        ).run(row.id, accountId, ref.tgFileId)
+      }
+      return { mediaId: row.id, isNew, state: row.state }
+    })
+  }
+
+  // ------------------------------------------------------------------ users
+
+  /**
+   * Record what a source says about a user. Fields left undefined keep their
+   * previous values. A deleted account never erases the last known identity.
+   */
+  observeUser(
+    accountId: number,
+    sourceId: number,
+    patch: UserPatch,
+    observedAt: number = this.clock(),
+    deletedHow = 'live_update',
+  ): UserObservation {
+    return tx(this.db, () => {
+      const result: UserObservation = { userId: patch.userId, isNew: false, becameDeleted: false, nameChanged: null, usernameChanged: null }
+      const existing = this.s('SELECT * FROM users WHERE user_id = ?').get(patch.userId) as Record<string, unknown> | undefined
+      if (!existing) {
+        this.s('INSERT INTO users (user_id, first_seen_at, is_bot) VALUES (?, ?, ?)').run(
+          patch.userId,
+          observedAt,
+          patch.userType === 'bot' ? 1 : 0,
+        )
+        result.isNew = true
+      }
+      if (patch.isContact !== undefined) {
+        this.s('UPDATE users SET is_contact = ? WHERE user_id = ?').run(patch.isContact ? 1 : 0, patch.userId)
+      }
+
+      const prev = this.s(
+        'SELECT * FROM user_snapshots WHERE user_id = ? AND account_id = ? AND observed_at <= ? ORDER BY observed_at DESC LIMIT 1',
+      ).get(patch.userId, accountId, observedAt) as SnapshotRow | undefined
+
+      // ---- deleted account
+      if (patch.userType === 'deleted') {
+        if (!prev || prev.user_type !== 'deleted') {
+          this.insertSnapshot(patch.userId, accountId, observedAt, sourceId, {
+            user_type: 'deleted',
+            first_name: null,
+            last_name: null,
+            username: null,
+            phone: null,
+            bio: null,
+            photo_media_id: null,
+          })
+        }
+        const u = this.s('SELECT deleted_at FROM users WHERE user_id = ?').get(patch.userId) as { deleted_at: number | null }
+        if (u.deleted_at === null) {
+          this.s('UPDATE users SET deleted_at = ?, deleted_how = ? WHERE user_id = ?').run(observedAt, deletedHow, patch.userId)
+          result.becameDeleted = true
+        } else if (observedAt < u.deleted_at) {
+          this.s('UPDATE users SET deleted_at = ? WHERE user_id = ?').run(observedAt, patch.userId)
+        }
+        return result
+      }
+
+      // ---- regular observation: overlay the patch on the last known identity
+      const base =
+        (this.s(
+          "SELECT * FROM user_snapshots WHERE user_id = ? AND account_id = ? AND observed_at <= ? AND user_type <> 'deleted' ORDER BY observed_at DESC LIMIT 1",
+        ).get(patch.userId, accountId, observedAt) as SnapshotRow | undefined) ?? null
+      const placeholder = patch.firstName !== undefined && isPlaceholderName(patch.firstName, patch.lastName)
+      const pick = <T>(v: T | undefined, b: T | null | undefined): T | null => (v === undefined ? (b ?? null) : v)
+      let photoId: number | null | undefined
+      if (patch.photo === null) photoId = null
+      else if (patch.photo) photoId = this.registerMedia(accountId, patch.photo).mediaId
+      const next = {
+        user_type: patch.userType ?? (base?.user_type as UserType | undefined) ?? 'regular',
+        first_name: placeholder ? (base?.first_name ?? null) : pick(patch.firstName, base?.first_name),
+        last_name: placeholder ? (base?.last_name ?? null) : pick(patch.lastName, base?.last_name),
+        username: pick(blankToNull(patch.username), base?.username),
+        phone: pick(blankToNull(patch.phone), base?.phone),
+        bio: pick(patch.bio, base?.bio),
+        photo_media_id: pick(photoId, base?.photo_media_id),
+      }
+      const h = this.snapshotHash(next)
+      if (!prev || !prev.hash.equals(h)) {
+        this.insertSnapshot(patch.userId, accountId, observedAt, sourceId, next)
+        if (base) {
+          const from = fullName(base.first_name, base.last_name)
+          const to = fullName(next.first_name, next.last_name)
+          if (from && to && from !== to) result.nameChanged = { from, to }
+          if ((base.username ?? null) !== (next.username ?? null)) {
+            result.usernameChanged = { from: base.username ?? null, to: next.username ?? null }
+          }
+        }
+      }
+      // The users row mirrors the newest known identity across all sources.
+      const cur = this.s('SELECT identity_at FROM users WHERE user_id = ?').get(patch.userId) as { identity_at: number | null }
+      if (cur.identity_at === null || observedAt >= cur.identity_at) {
+        this.s(
+          `UPDATE users SET first_name = ?, last_name = ?, username = ?, phone = coalesce(?, phone), bio = ?, photo_media_id = coalesce(?, photo_media_id),
+             is_bot = ?, identity_at = ? WHERE user_id = ?`,
+        ).run(
+          next.first_name,
+          next.last_name,
+          next.username,
+          next.phone,
+          next.bio,
+          next.photo_media_id,
+          next.user_type === 'bot' ? 1 : 0,
+          observedAt,
+          patch.userId,
+        )
+      }
+      return result
+    })
+  }
+
+  private snapshotHash(s: Omit<SnapshotRow, 'observed_at' | 'hash'>): Buffer {
+    return hash16(JSON.stringify([s.user_type, s.first_name, s.last_name, s.username, s.phone, s.bio, s.photo_media_id]))
+  }
+
+  private insertSnapshot(
+    userId: number,
+    accountId: number,
+    observedAt: number,
+    sourceId: number,
+    s: Omit<SnapshotRow, 'observed_at' | 'hash'>,
+  ): void {
+    let at = observedAt
+    while (this.s('SELECT 1 FROM user_snapshots WHERE user_id = ? AND account_id = ? AND observed_at = ?').get(userId, accountId, at)) at++
+    this.s(
+      `INSERT INTO user_snapshots (user_id, account_id, observed_at, user_type, first_name, last_name, username, phone, bio, photo_media_id, hash, source_id)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ).run(userId, accountId, at, s.user_type, s.first_name, s.last_name, s.username, s.phone, s.bio, s.photo_media_id, this.snapshotHash(s), sourceId)
+  }
+
+  touchUserActive(userId: number, atMs: number): void {
+    this.s('UPDATE users SET last_active_at = max(coalesce(last_active_at, 0), ?) WHERE user_id = ?').run(atMs, userId)
+  }
+
+  // ------------------------------------------------------------------ chats
+
+  observeChat(accountId: number, sourceId: number, rec: ChatRecord, observedAt: number = this.clock()): { isNew: boolean } {
+    return tx(this.db, () => {
+      const res = this.s(
+        'INSERT INTO chats (account_id, chat_id, kind, peer_user_id, first_seen_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT DO NOTHING',
+      ).run(accountId, rec.chatId, rec.kind, rec.peerUserId ?? null, observedAt)
+      const isNew = res.changes > 0
+      if (!isNew) {
+        this.s('UPDATE chats SET kind = ?, peer_user_id = coalesce(?, peer_user_id) WHERE account_id = ? AND chat_id = ?').run(
+          rec.kind,
+          rec.peerUserId ?? null,
+          accountId,
+          rec.chatId,
+        )
+      }
+      const isPersonal = rec.kind === 'private' || rec.kind === 'secret' || rec.kind === 'bot'
+      const title = rec.title && !(isPersonal && isPlaceholderName(rec.title, null)) ? rec.title : undefined
+      let photoId: number | null | undefined
+      if (rec.photo === null) photoId = null
+      else if (rec.photo) photoId = this.registerMedia(accountId, rec.photo).mediaId
+
+      if (title !== undefined) {
+        this.s('UPDATE chats SET title = ? WHERE account_id = ? AND chat_id = ?').run(title, accountId, rec.chatId)
+      }
+      if (photoId !== undefined && photoId !== null) {
+        this.s('UPDATE chats SET photo_media_id = ? WHERE account_id = ? AND chat_id = ?').run(photoId, accountId, rec.chatId)
+      }
+      // Title/photo history is only meaningful for groups and channels; personal
+      // chats take their name from the user's own snapshots.
+      if (!isPersonal && (title !== undefined || photoId !== undefined)) {
+        const prev = this.s(
+          'SELECT title, photo_media_id, hash FROM chat_snapshots WHERE account_id = ? AND chat_id = ? AND observed_at <= ? ORDER BY observed_at DESC LIMIT 1',
+        ).get(accountId, rec.chatId, observedAt) as { title: string | null; photo_media_id: number | null; hash: Buffer } | undefined
+        const nextTitle = title ?? prev?.title ?? null
+        const nextPhoto = photoId === undefined ? (prev?.photo_media_id ?? null) : photoId
+        const h = hash16(JSON.stringify([nextTitle, nextPhoto]))
+        if (!prev || !prev.hash.equals(h)) {
+          let at = observedAt
+          while (this.s('SELECT 1 FROM chat_snapshots WHERE account_id = ? AND chat_id = ? AND observed_at = ?').get(accountId, rec.chatId, at))
+            at++
+          this.s(
+            'INSERT INTO chat_snapshots (account_id, chat_id, observed_at, title, photo_media_id, hash, source_id) VALUES (?, ?, ?, ?, ?, ?, ?)',
+          ).run(accountId, rec.chatId, at, nextTitle, nextPhoto, h, sourceId)
+        }
+      }
+      return { isNew }
+    })
+  }
+
+  ensureChat(accountId: number, chatId: number): void {
+    this.s('INSERT INTO chats (account_id, chat_id, kind, first_seen_at) VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING').run(
+      accountId,
+      chatId,
+      guessChatKind(chatId),
+      this.clock(),
+    )
+  }
+
+  // --------------------------------------------------------------- messages
+
+  upsertMessage(accountId: number, sourceId: number, rec: MessageRecord, observedAt: number = this.clock()): MessageResult {
+    return tx(this.db, () => {
+      this.ensureChat(accountId, rec.chatId)
+      const sender = rec.senderUserId ?? rec.senderChatId ?? null
+      const fp = messageFingerprint(rec.chatId, rec.date, sender, rec.text, rec.kind)
+      const existing = this.findExisting(accountId, rec, sender)
+      const result: MessageResult = existing
+        ? this.mergeInto(existing, sourceId, rec)
+        : this.insertNew(accountId, sourceId, rec, fp, observedAt)
+      this.s('INSERT OR IGNORE INTO message_sources (message_rowid, source_id) VALUES (?, ?)').run(result.rowid, sourceId)
+      for (const ref of rec.media) {
+        const { mediaId } = this.registerMedia(accountId, ref)
+        const link = this.s('INSERT OR IGNORE INTO message_media (message_rowid, media_id, role) VALUES (?, ?, ?)').run(result.rowid, mediaId, ref.role)
+        if (link.changes > 0) result.mediaIds.push(mediaId)
+      }
+      if (rec.deletedAt) this.markRowsDeleted(accountId, rec.chatId, [result.rowid], rec.deletedHow ?? 'imported', rec.deletedAt)
+      return result
+    })
+  }
+
+  private findExisting(accountId: number, rec: MessageRecord, sender: number | null): { id: number; message_id: number | null } | null {
+    if (rec.messageId !== null) {
+      const row = this.s('SELECT id, message_id FROM messages WHERE account_id = ? AND chat_id = ? AND message_id = ?').get(
+        accountId,
+        rec.chatId,
+        rec.messageId,
+      ) as { id: number; message_id: number | null } | undefined
+      if (row) return row
+    }
+    // Fallback: content fingerprint, tolerating ±1 s timestamp rounding between sources.
+    const fps = [rec.date - 1, rec.date, rec.date + 1].map((d) => messageFingerprint(rec.chatId, d, sender, rec.text, rec.kind))
+    const row = this.s(
+      `SELECT id, message_id FROM messages WHERE account_id = ? AND chat_id = ? AND fingerprint IN (?, ?, ?)
+         AND (message_id IS NULL OR ? IS NULL) ORDER BY id LIMIT 1`,
+    ).get(accountId, rec.chatId, fps[0], fps[1], fps[2], rec.messageId) as { id: number; message_id: number | null } | undefined
+    return row ?? null
+  }
+
+  private insertNew(accountId: number, sourceId: number, rec: MessageRecord, fp: Buffer, observedAt: number): MessageResult {
+    const info = this.s(
+      `INSERT INTO messages (account_id, chat_id, message_id, date, sender_user_id, sender_chat_id, is_outgoing, kind, text, search_text,
+         reply_to_chat_id, reply_to_message_id, media_album_id, forward_json, extra_json, raw, edited_at, fingerprint, first_source_id, observed_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ).run(
+      accountId,
+      rec.chatId,
+      rec.messageId,
+      rec.date,
+      rec.senderUserId ?? null,
+      rec.senderChatId ?? null,
+      rec.isOutgoing ? 1 : 0,
+      rec.kind,
+      rec.text,
+      rec.text,
+      rec.replyTo?.chatId ?? null,
+      rec.replyTo?.messageId ?? null,
+      rec.albumId && rec.albumId !== '0' ? rec.albumId : null,
+      rec.forward ? JSON.stringify(rec.forward) : null,
+      rec.extra ? JSON.stringify(rec.extra) : null,
+      packJson(rec.raw),
+      rec.editDate || null,
+      fp,
+      sourceId,
+      observedAt,
+    )
+    const rowid = Number(info.lastInsertRowid)
+    this.s('INSERT INTO message_versions (message_rowid, version_at, text, source_id) VALUES (?, ?, ?, ?)').run(
+      rowid,
+      (rec.editDate || rec.date) * 1000,
+      rec.text,
+      sourceId,
+    )
+    this.s(
+      `UPDATE chats SET message_count = message_count + 1, last_message_at = max(coalesce(last_message_at, 0), ?)
+       WHERE account_id = ? AND chat_id = ?`,
+    ).run(rec.date, accountId, rec.chatId)
+    return { rowid, inserted: true, versionAdded: false, mediaIds: [] }
+  }
+
+  private mergeInto(existing: { id: number; message_id: number | null }, sourceId: number, rec: MessageRecord): MessageResult {
+    const rowid = existing.id
+    // Fill gaps only; never overwrite what is already known.
+    this.s(
+      `UPDATE messages SET
+         message_id = coalesce(message_id, ?),
+         sender_user_id = coalesce(sender_user_id, ?),
+         sender_chat_id = coalesce(sender_chat_id, ?),
+         reply_to_chat_id = coalesce(reply_to_chat_id, ?),
+         reply_to_message_id = coalesce(reply_to_message_id, ?),
+         media_album_id = coalesce(media_album_id, ?),
+         forward_json = coalesce(forward_json, ?),
+         extra_json = coalesce(extra_json, ?),
+         raw = coalesce(raw, ?)
+       WHERE id = ?`,
+    ).run(
+      rec.messageId,
+      rec.senderUserId ?? null,
+      rec.senderChatId ?? null,
+      rec.replyTo?.chatId ?? null,
+      rec.replyTo?.messageId ?? null,
+      rec.albumId && rec.albumId !== '0' ? rec.albumId : null,
+      rec.forward ? JSON.stringify(rec.forward) : null,
+      rec.extra ? JSON.stringify(rec.extra) : null,
+      packJson(rec.raw),
+      rowid,
+    )
+    const versionAdded = this.addVersion(rowid, sourceId, rec.text, rec.editDate ? rec.editDate * 1000 : rec.date * 1000, null)
+    return { rowid, inserted: false, versionAdded, mediaIds: [] }
+  }
+
+  /**
+   * Record a text version if it is new for this message. Returns true when a
+   * version was added. `versionAt` is unix ms.
+   */
+  addVersion(rowid: number, sourceId: number, text: string | null, versionAt: number, raw: unknown): boolean {
+    const versions = this.s('SELECT version_at, text FROM message_versions WHERE message_rowid = ? ORDER BY version_at').all(rowid) as {
+      version_at: number
+      text: string | null
+    }[]
+    const norm = normalizeText(text)
+    if (versions.some((v) => normalizeText(v.text) === norm)) return false
+    let at = versionAt
+    while (versions.some((v) => v.version_at === at)) at++
+    this.s('INSERT INTO message_versions (message_rowid, version_at, text, raw, source_id) VALUES (?, ?, ?, ?, ?)').run(
+      rowid,
+      at,
+      text,
+      packJson(raw),
+      sourceId,
+    )
+    versions.push({ version_at: at, text })
+    versions.sort((a, b) => a.version_at - b.version_at)
+    const latest = versions[versions.length - 1]!
+    const distinct: string[] = []
+    for (const v of [...versions].reverse()) {
+      if (v.text && !distinct.includes(v.text)) distinct.push(v.text)
+    }
+    this.s('UPDATE messages SET text = ?, search_text = ?, edit_count = ?, edited_at = ? WHERE id = ?').run(
+      latest.text,
+      distinct.length ? distinct.join('\n') : null,
+      versions.length - 1,
+      versions.length > 1 ? Math.floor(latest.version_at / 1000) : null,
+      rowid,
+    )
+    return true
+  }
+
+  /** Apply a live edit (new content for an existing message). */
+  applyEdit(accountId: number, sourceId: number, rec: MessageRecord): MessageResult | null {
+    if (rec.messageId === null) return null
+    return tx(this.db, () => {
+      const row = this.s('SELECT id FROM messages WHERE account_id = ? AND chat_id = ? AND message_id = ?').get(
+        accountId,
+        rec.chatId,
+        rec.messageId,
+      ) as { id: number } | undefined
+      if (!row) return null
+      const versionAt = rec.editDate ? rec.editDate * 1000 : this.clock()
+      const versionAdded = this.addVersion(row.id, sourceId, rec.text, versionAt, rec.raw)
+      const mediaIds: number[] = []
+      for (const ref of rec.media) {
+        const { mediaId } = this.registerMedia(accountId, ref)
+        if (this.s('INSERT OR IGNORE INTO message_media (message_rowid, media_id, role) VALUES (?, ?, ?)').run(row.id, mediaId, ref.role).changes)
+          mediaIds.push(mediaId)
+      }
+      return { rowid: row.id, inserted: false, versionAdded, mediaIds }
+    })
+  }
+
+  /** Note an edit timestamp (updateMessageEdited arrives separately from the content). */
+  noteEditDate(accountId: number, chatId: number, messageId: number, editDate: number): void {
+    this.s('UPDATE messages SET edited_at = max(coalesce(edited_at, 0), ?) WHERE account_id = ? AND chat_id = ? AND message_id = ?').run(
+      editDate,
+      accountId,
+      chatId,
+      messageId,
+    )
+  }
+
+  // -------------------------------------------------------------- deletions
+
+  /** Mark messages deleted by tdlib id. Returns the rowids newly marked. */
+  markDeleted(accountId: number, chatId: number, messageIds: number[], how: string, at: number = this.clock()): number[] {
+    if (messageIds.length === 0) return []
+    return tx(this.db, () => {
+      const rowids: number[] = []
+      const find = this.s('SELECT id FROM messages WHERE account_id = ? AND chat_id = ? AND message_id = ?')
+      for (const id of messageIds) {
+        const row = find.get(accountId, chatId, id) as { id: number } | undefined
+        if (row) rowids.push(row.id)
+      }
+      return this.markRowsDeleted(accountId, chatId, rowids, how, at)
+    })
+  }
+
+  private markRowsDeleted(accountId: number, chatId: number, rowids: number[], how: string, at: number): number[] {
+    const marked: number[] = []
+    const mark = this.s('UPDATE messages SET deleted_at = ?, deleted_how = ? WHERE id = ? AND deleted_at IS NULL')
+    const earlier = this.s('UPDATE messages SET deleted_at = ? WHERE id = ? AND deleted_at > ?')
+    for (const id of rowids) {
+      if (mark.run(at, how, id).changes > 0) marked.push(id)
+      else earlier.run(at, id, at) // sticky: keep the earliest known deletion time
+    }
+    if (marked.length) {
+      this.s('UPDATE chats SET deleted_count = deleted_count + ? WHERE account_id = ? AND chat_id = ?').run(marked.length, accountId, chatId)
+    }
+    return marked
+  }
+
+  /** A whole chat was wiped: mark every remaining message deleted. */
+  markChatWiped(accountId: number, chatId: number, how: string, at: number = this.clock()): number[] {
+    return tx(this.db, () => {
+      const rows = this.s('SELECT id FROM messages WHERE account_id = ? AND chat_id = ? AND deleted_at IS NULL').all(accountId, chatId) as {
+        id: number
+      }[]
+      const marked = this.markRowsDeleted(
+        accountId,
+        chatId,
+        rows.map((r) => r.id),
+        how,
+        at,
+      )
+      this.s('UPDATE chats SET wiped_at = ? WHERE account_id = ? AND chat_id = ?').run(at, accountId, chatId)
+      return marked
+    })
+  }
+
+  /** Counts of logged messages in a chat (used by the wipe detector). */
+  chatCounts(accountId: number, chatId: number): { total: number; alive: number } {
+    const row = this.s(
+      'SELECT count(*) AS total, sum(deleted_at IS NULL) AS alive FROM messages WHERE account_id = ? AND chat_id = ?',
+    ).get(accountId, chatId) as { total: number; alive: number | null }
+    return { total: row.total, alive: row.alive ?? 0 }
+  }
+}
+

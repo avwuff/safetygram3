@@ -1,0 +1,298 @@
+import type { ChatKind, MediaKind, MediaPolicy } from '@safetygram/shared'
+import { MEDIA_KINDS } from '@safetygram/shared'
+import type { DB } from '../db/db.ts'
+import type { Logger } from '../log.ts'
+import type { SettingsStore } from '../settings.ts'
+import { errMessage, now } from '../util.ts'
+import { type MediaStore, pickExt } from './store.ts'
+
+/** What the media service needs from a Telegram session. */
+export interface TdFileOps {
+  /** Download and return the local path, or null if unavailable. */
+  download(fileId: number, priority: number): Promise<string | null>
+  /** Free tdlib's own copy once the file is in the store. */
+  deleteLocal(fileId: number): Promise<void>
+}
+
+interface Job {
+  accountId: number
+  mediaId: number
+  fileId: number
+  priority: number
+}
+
+interface MediaRow {
+  id: number
+  kind: string
+  state: string
+  size: number | null
+  mime: string | null
+  file_name: string | null
+  sha256: Buffer | null
+  ext: string | null
+  purge_after: number | null
+  pinned: number
+}
+
+const DAY = 86_400_000
+const isMediaKind = (k: string): k is MediaKind => (MEDIA_KINDS as readonly string[]).includes(k)
+
+export interface MediaDecisionContext {
+  accountId: number
+  chatId: number
+  chatKind: ChatKind
+  /** The message's content kind (thumbnails follow their parent). */
+  messageKind: string
+  selfDestructing?: boolean
+}
+
+/**
+ * Applies media policies, runs the download queue, moves finished downloads
+ * into the content-addressed store, and purges expired media.
+ */
+export class MediaService {
+  private ops = new Map<number, TdFileOps>()
+  private queue: Job[] = []
+  private queued = new Set<number>()
+  private active = 0
+  private readonly concurrency: number
+  private sweepTimer: NodeJS.Timeout | null = null
+  private readonly db: DB
+  private readonly store: MediaStore
+  private readonly settings: SettingsStore
+  private readonly log: Logger
+  private readonly clock: () => number
+  private idleWaiters: (() => void)[] = []
+
+  constructor(db: DB, store: MediaStore, settings: SettingsStore, log: Logger, opts: { concurrency?: number; clock?: () => number } = {}) {
+    this.db = db
+    this.store = store
+    this.settings = settings
+    this.log = log
+    this.concurrency = opts.concurrency ?? 3
+    this.clock = opts.clock ?? now
+  }
+
+  attach(accountId: number, ops: TdFileOps): void {
+    this.ops.set(accountId, ops)
+    // Resume anything that was queued before a restart.
+    const rows = this.db
+      .prepare(
+        `SELECT m.id, t.tg_file_id FROM media m JOIN media_tg t ON t.media_id = m.id AND t.account_id = ?
+         WHERE m.state = 'queued'`,
+      )
+      .all(accountId) as { id: number; tg_file_id: number }[]
+    for (const r of rows) this.enqueue({ accountId, mediaId: r.id, fileId: r.tg_file_id, priority: 8 })
+  }
+
+  detach(accountId: number): void {
+    this.ops.delete(accountId)
+    this.queue = this.queue.filter((j) => j.accountId !== accountId)
+  }
+
+  private row(mediaId: number): MediaRow | undefined {
+    return this.db.prepare('SELECT * FROM media WHERE id = ?').get(mediaId) as MediaRow | undefined
+  }
+
+  private fileIdFor(mediaId: number, accountId: number): number | null {
+    const r = this.db.prepare('SELECT tg_file_id FROM media_tg WHERE media_id = ? AND account_id = ?').get(mediaId, accountId) as
+      | { tg_file_id: number }
+      | undefined
+    return r?.tg_file_id ?? null
+  }
+
+  private retentionPurgeAfter(days: number | null): number | null {
+    return days === null ? null : this.clock() + days * DAY
+  }
+
+  /** Decide what to do with media just linked to a message. */
+  handleMessageMedia(ctx: MediaDecisionContext, mediaIds: number[]): void {
+    if (mediaIds.length === 0) return
+    const policy = this.settings.resolve(ctx.accountId, ctx.chatId, ctx.chatKind).media
+    const overrides = this.settings.getGlobal().retention
+    const forced = ctx.selfDestructing && overrides.alwaysCaptureSelfDestructing
+    for (const id of mediaIds) {
+      const m = this.row(id)
+      if (!m) continue
+      const decision = forced ? 'download' : this.decide(m, ctx.messageKind, policy)
+      const purgeAfter = forced ? null : this.retentionPurgeAfter(policy.retentionDays)
+      if (m.state === 'stored') {
+        // Already have the bytes (another message/chat). Extend retention if this chat keeps longer.
+        if (decision === 'download') this.extendRetention(m, purgeAfter)
+        continue
+      }
+      if (decision === 'download') {
+        this.db.prepare("UPDATE media SET state = 'queued', purge_after = ? WHERE id = ?").run(purgeAfter, id)
+        const fileId = this.fileIdFor(id, ctx.accountId)
+        if (fileId) this.enqueue({ accountId: ctx.accountId, mediaId: id, fileId, priority: forced ? 32 : 16 })
+      } else if (m.state === 'pending') {
+        this.db.prepare('UPDATE media SET state = ? WHERE id = ?').run(decision, id)
+      }
+    }
+  }
+
+  private decide(m: MediaRow, messageKind: string, policy: MediaPolicy): 'download' | 'skipped_policy' | 'too_large' {
+    if (!policy.download) return 'skipped_policy'
+    const parentKind = m.kind === 'thumbnail' ? messageKind : m.kind
+    if (!isMediaKind(parentKind) || !policy.kinds.includes(parentKind)) return 'skipped_policy'
+    if (m.kind === 'thumbnail') return 'download' // small; useful even when the main file is too large
+    if (m.size && m.size > policy.maxSizeBytes) return 'too_large'
+    return 'download'
+  }
+
+  private extendRetention(m: MediaRow, purgeAfter: number | null): void {
+    if (m.purge_after === null) return
+    if (purgeAfter === null || purgeAfter > m.purge_after) {
+      this.db.prepare('UPDATE media SET purge_after = ? WHERE id = ?').run(purgeAfter, m.id)
+    }
+  }
+
+  /** Profile and chat photos: always kept (when enabled), pinned forever. */
+  handleIdentityPhoto(accountId: number, mediaId: number, important: boolean): void {
+    if (!important || !this.settings.getGlobal().retention.alwaysKeepProfilePhotos) return
+    const m = this.row(mediaId)
+    if (!m) return
+    this.db.prepare('UPDATE media SET pinned = 1, purge_after = NULL WHERE id = ?').run(mediaId)
+    if (m.state === 'stored' || m.state === 'queued') return
+    this.db.prepare("UPDATE media SET state = 'queued' WHERE id = ?").run(mediaId)
+    const fileId = this.fileIdFor(mediaId, accountId)
+    if (fileId) this.enqueue({ accountId, mediaId, fileId, priority: 4 })
+  }
+
+  /** Manually fetch media regardless of policy (works while it still exists on Telegram). */
+  fetchNow(mediaId: number): boolean {
+    const m = this.row(mediaId)
+    if (!m || m.state === 'stored') return false
+    const t = this.db.prepare('SELECT account_id, tg_file_id FROM media_tg WHERE media_id = ?').all(mediaId) as {
+      account_id: number
+      tg_file_id: number
+    }[]
+    const usable = t.find((r) => this.ops.has(r.account_id))
+    if (!usable) return false
+    this.db.prepare("UPDATE media SET state = 'queued', pinned = 1, purge_after = NULL, error = NULL WHERE id = ?").run(mediaId)
+    this.enqueue({ accountId: usable.account_id, mediaId, fileId: usable.tg_file_id, priority: 32 })
+    return true
+  }
+
+  // ------------------------------------------------------------------ pinning
+
+  pinForMessages(rowids: number[]): void {
+    if (!rowids.length || !this.settings.getGlobal().retention.pinDeletedMessageMedia) return
+    const st = this.db.prepare('UPDATE media SET pinned = 1, purge_after = NULL WHERE id IN (SELECT media_id FROM message_media WHERE message_rowid = ?)')
+    for (const r of rowids) st.run(r)
+  }
+
+  pinForChat(accountId: number, chatId: number): void {
+    if (!this.settings.getGlobal().retention.pinWipedChatMedia) return
+    this.db
+      .prepare(
+        `UPDATE media SET pinned = 1, purge_after = NULL WHERE id IN (
+           SELECT mm.media_id FROM message_media mm JOIN messages m ON m.id = mm.message_rowid WHERE m.account_id = ? AND m.chat_id = ?)`,
+      )
+      .run(accountId, chatId)
+  }
+
+  pinForUser(userId: number): void {
+    if (!this.settings.getGlobal().retention.pinDeletedAccountMedia) return
+    this.db
+      .prepare(
+        `UPDATE media SET pinned = 1, purge_after = NULL WHERE id IN (
+           SELECT mm.media_id FROM message_media mm JOIN messages m ON m.id = mm.message_rowid WHERE m.sender_user_id = ?
+           UNION SELECT photo_media_id FROM user_snapshots WHERE user_id = ? AND photo_media_id IS NOT NULL)`,
+      )
+      .run(userId, userId)
+  }
+
+  // -------------------------------------------------------------------- queue
+
+  private enqueue(job: Job): void {
+    if (this.queued.has(job.mediaId)) return
+    this.queued.add(job.mediaId)
+    this.queue.push(job)
+    this.queue.sort((a, b) => b.priority - a.priority)
+    this.pump()
+  }
+
+  private pump(): void {
+    while (this.active < this.concurrency && this.queue.length) {
+      const job = this.queue.shift()!
+      this.active++
+      void this.run(job).finally(() => {
+        this.active--
+        this.queued.delete(job.mediaId)
+        this.pump()
+        if (this.active === 0 && this.queue.length === 0) {
+          for (const w of this.idleWaiters.splice(0)) w()
+        }
+      })
+    }
+  }
+
+  /** Resolves when the queue is empty (tests, shutdown). */
+  idle(): Promise<void> {
+    if (this.active === 0 && this.queue.length === 0) return Promise.resolve()
+    return new Promise((r) => this.idleWaiters.push(r))
+  }
+
+  private async run(job: Job): Promise<void> {
+    const ops = this.ops.get(job.accountId)
+    const m = this.row(job.mediaId)
+    if (!ops || !m || m.state === 'stored') return
+    try {
+      const local = await ops.download(job.fileId, job.priority)
+      if (!local) {
+        this.db.prepare("UPDATE media SET state = 'unavailable' WHERE id = ?").run(job.mediaId)
+        return
+      }
+      const ext = pickExt({ fileName: m.file_name, mime: m.mime, localPath: local })
+      const stored = await this.store.putFile(local, ext)
+      this.db
+        .prepare("UPDATE media SET state = 'stored', sha256 = ?, size = ?, ext = ?, stored_at = ?, error = NULL WHERE id = ?")
+        .run(stored.sha256, stored.size, stored.ext, this.clock(), job.mediaId)
+      await ops.deleteLocal(job.fileId).catch(() => {})
+    } catch (e) {
+      const msg = errMessage(e)
+      const unavailable = /not found|FILE_REFERENCE|can't be downloaded|400/i.test(msg)
+      this.db.prepare('UPDATE media SET state = ?, error = ? WHERE id = ?').run(unavailable ? 'unavailable' : 'failed', msg, job.mediaId)
+      this.log.warn({ mediaId: job.mediaId, err: msg }, 'media download failed')
+    }
+  }
+
+  // -------------------------------------------------------------------- sweep
+
+  /** Delete bytes of expired, unpinned media. Metadata stays ("media not retained"). */
+  async sweep(): Promise<number> {
+    const rows = this.db
+      .prepare("SELECT id, sha256, ext FROM media WHERE state = 'stored' AND pinned = 0 AND purge_after IS NOT NULL AND purge_after < ? LIMIT 1000")
+      .all(this.clock()) as { id: number; sha256: Buffer; ext: string }[]
+    let purged = 0
+    for (const r of rows) {
+      // Same bytes may back another media row that must be kept.
+      const shared = this.db
+        .prepare("SELECT count(*) AS c FROM media WHERE sha256 = ? AND id <> ? AND state = 'stored'")
+        .get(r.sha256, r.id) as { c: number }
+      if (shared.c === 0) await this.store.remove(r.sha256, r.ext)
+      this.db.prepare("UPDATE media SET state = 'purged', stored_at = NULL WHERE id = ?").run(r.id)
+      purged++
+    }
+    if (purged) this.log.info({ purged }, 'media retention sweep')
+    return purged
+  }
+
+  startSweeper(intervalMs = 3_600_000): void {
+    this.stopSweeper()
+    this.sweepTimer = setInterval(() => void this.sweep().catch((e) => this.log.error(e, 'sweep failed')), intervalMs)
+    this.sweepTimer.unref()
+  }
+
+  stopSweeper(): void {
+    if (this.sweepTimer) clearInterval(this.sweepTimer)
+    this.sweepTimer = null
+  }
+
+  filePath(mediaId: number): { path: string; mime: string | null; fileName: string | null } | null {
+    const m = this.row(mediaId)
+    if (!m || m.state !== 'stored' || !m.sha256 || !m.ext) return null
+    return { path: this.store.pathFor(m.sha256, m.ext), mime: m.mime, fileName: m.file_name }
+  }
+}
