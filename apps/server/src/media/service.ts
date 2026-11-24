@@ -35,6 +35,8 @@ interface MediaRow {
 }
 
 const DAY = 86_400_000
+/** Jobs at or below this priority are background (profile/chat photos). */
+const LOW_PRIORITY = 4
 const isMediaKind = (k: string): k is MediaKind => (MEDIA_KINDS as readonly string[]).includes(k)
 
 export interface MediaDecisionContext {
@@ -55,6 +57,7 @@ export class MediaService {
   private queue: Job[] = []
   private queued = new Set<number>()
   private active = 0
+  private activeLow = 0
   private readonly concurrency: number
   private sweepTimer: NodeJS.Timeout | null = null
   private readonly db: DB
@@ -156,7 +159,7 @@ export class MediaService {
     if (m.state === 'stored' || m.state === 'queued') return
     this.db.prepare("UPDATE media SET state = 'queued' WHERE id = ?").run(mediaId)
     const fileId = this.fileIdFor(mediaId, accountId)
-    if (fileId) this.enqueue({ accountId, mediaId, fileId, priority: 4 })
+    if (fileId) this.enqueue({ accountId, mediaId, fileId, priority: 2 })
   }
 
   /** Manually fetch media regardless of policy (works while it still exists on Telegram). */
@@ -215,10 +218,17 @@ export class MediaService {
 
   private pump(): void {
     while (this.active < this.concurrency && this.queue.length) {
-      const job = this.queue.shift()!
+      // Background jobs (profile photos) may hold at most one slot, so a
+      // flood-wait pause on them never blocks message media.
+      const idx = this.activeLow >= 1 ? this.queue.findIndex((j) => j.priority > LOW_PRIORITY) : 0
+      if (idx === -1) return
+      const job = this.queue.splice(idx, 1)[0]!
+      const low = job.priority <= LOW_PRIORITY
       this.active++
+      if (low) this.activeLow++
       void this.run(job).finally(() => {
         this.active--
+        if (low) this.activeLow--
         this.queued.delete(job.mediaId)
         this.pump()
         if (this.active === 0 && this.queue.length === 0) {
@@ -252,6 +262,7 @@ export class MediaService {
       await ops.deleteLocal(job.fileId).catch(() => {})
     } catch (e) {
       const msg = errMessage(e)
+      if (msg === 'Telegram session stopped') return // stays 'queued'; resumed on next start
       const unavailable = /not found|FILE_REFERENCE|can't be downloaded|400/i.test(msg)
       this.db.prepare('UPDATE media SET state = ?, error = ? WHERE id = ?').run(unavailable ? 'unavailable' : 'failed', msg, job.mediaId)
       this.log.warn({ mediaId: job.mediaId, err: msg }, 'media download failed')

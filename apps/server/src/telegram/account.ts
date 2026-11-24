@@ -9,6 +9,7 @@ import type { Logger } from '../log.ts'
 import type { Services } from '../services.ts'
 import { errMessage, now, sleep } from '../util.ts'
 import { normalizeChat, normalizeContent, normalizeMessage, normalizeUser, statusSeenAt } from './normalize.ts'
+import { createLanes, type Lanes, stopLanes } from './ratelimit.ts'
 import { createTdClient } from './tdl.ts'
 
 export interface AccountRow {
@@ -42,6 +43,7 @@ export class AccountRuntime {
   private log: Logger
   private timers: NodeJS.Timeout[] = []
   private abort = new AbortController()
+  private lanes: Lanes | null = null
   private chatKinds = new Map<number, ChatKind>()
   private botUsers = new Set<number>()
   readonly backfills = new Map<number, BackfillStatus>()
@@ -79,6 +81,7 @@ export class AccountRuntime {
     const dir = this.row().tdlib_dir
     fs.mkdirSync(dir, { recursive: true })
     this.abort = new AbortController()
+    this.lanes = createLanes(this.log)
     const key = crypto.createHmac('sha256', cfg.secret).update(`tdlib:${this.id}`).digest('base64')
     this.log.info({ tdlibDir: dir }, 'opening tdlib session')
     this.client = createTdClient({
@@ -108,6 +111,7 @@ export class AccountRuntime {
 
   async stop(): Promise<void> {
     this.abort.abort()
+    if (this.lanes) stopLanes(this.lanes)
     for (const t of this.timers) clearInterval(t)
     this.timers = []
     this.detector?.stop()
@@ -127,6 +131,12 @@ export class AccountRuntime {
   private invoke<T extends Td.$Function>(q: T): Promise<Td.$FunctionResultByName[T['_']]> {
     if (!this.client) return Promise.reject(new Error('Telegram session is not running'))
     return this.client.invoke(q as never) as Promise<Td.$FunctionResultByName[T['_']]>
+  }
+
+  /** Background call, paced and flood-wait aware (see ratelimit.ts). */
+  private bg<T extends Td.$Function>(lane: keyof Lanes, q: T, priority = 0): Promise<Td.$FunctionResultByName[T['_']]> {
+    if (!this.lanes) return Promise.reject(new Error('Telegram session is not running'))
+    return this.lanes[lane].run(() => this.invoke(q), { priority, label: q._ })
   }
 
   // ----------------------------------------------------------------- auth
@@ -231,7 +241,10 @@ export class AccountRuntime {
     this.onChange()
     this.svc.media.attach(this.id, {
       download: async (fileId, priority) => {
-        const f = await this.invoke({ _: 'downloadFile', file_id: fileId, priority: Math.max(1, Math.min(32, priority)), offset: 0, limit: 0, synchronous: true })
+        // Profile/chat photos (low priority) trickle through their own slow lane.
+        const lane = priority <= 4 ? 'photos' : 'media'
+        const q = { _: 'downloadFile', file_id: fileId, priority: Math.max(1, Math.min(32, priority)), offset: 0, limit: 0, synchronous: true } as const
+        const f = await this.bg(lane, q, priority)
         return f.local.is_downloading_completed ? f.local.path : null
       },
       deleteLocal: async (fileId) => {
@@ -242,9 +255,11 @@ export class AccountRuntime {
     for (const list of [{ _: 'chatListMain' } as const, { _: 'chatListArchive' } as const]) {
       for (let i = 0; i < 50 && !this.abort.signal.aborted; i++) {
         try {
-          await this.invoke({ _: 'loadChats', chat_list: list, limit: 200 })
-        } catch {
-          break // 404 = everything loaded
+          await this.bg('history', { _: 'loadChats', chat_list: list, limit: 200 }, 10)
+        } catch (e) {
+          // 404 = everything loaded; anything else: stop and rely on live updates.
+          if ((e as { code?: number }).code !== 404) this.log.warn({ list: list._, err: errMessage(e) }, 'loading chat list failed')
+          break
         }
       }
     }
@@ -256,16 +271,31 @@ export class AccountRuntime {
     const det = this.svc.settings.getGlobal().detection
     const reconcile = () =>
       void this.detector?.reconcile(this.abort.signal).catch((e) => this.log.warn({ err: errMessage(e) }, 'reconcile failed'))
-    const sweep = () =>
-      void this.svc.watcher
-        .sweep(this.id, (uid) => this.refreshUser(uid), { signal: this.abort.signal })
-        .catch((e) => this.log.warn({ err: errMessage(e) }, 'account sweep failed'))
-    const t1 = setTimeout(reconcile, 60_000)
-    const t2 = setTimeout(sweep, 5 * 60_000)
+    const t1 = setTimeout(reconcile, 2 * 60_000)
     const i1 = setInterval(reconcile, det.reconcileIntervalHours * 3_600_000)
-    const i2 = setInterval(sweep, det.accountSweepIntervalHours * 3_600_000)
-    for (const t of [t1, t2, i1, i2]) t.unref()
-    this.timers.push(t1, t2, i1, i2)
+    for (const t of [t1, i1]) t.unref()
+    this.timers.push(t1, i1)
+    void this.refreshLoop().catch((e) => {
+      if (!this.abort.signal.aborted) this.log.warn({ err: errMessage(e) }, 'user refresh loop stopped')
+    })
+  }
+
+  /**
+   * Keeps info about the people we care about current (and notices deleted
+   * accounts) with a slow, continuous trickle instead of bursts: each user is
+   * re-checked about once per `accountSweepIntervalHours`, one request at a
+   * time through the flood-aware users lane.
+   */
+  private async refreshLoop(): Promise<void> {
+    const signal = this.abort.signal
+    await sleep(5 * 60_000, signal) // let login-time sync settle first
+    while (!signal.aborted) {
+      const cycleMs = this.svc.settings.getGlobal().detection.accountSweepIntervalHours * 3_600_000
+      const n = await this.svc.watcher.sweep(this.id, (uid) => this.refreshUser(uid), { staleBefore: now() - cycleMs, limit: 25, delayMs: 0, signal })
+      if (n > 0) this.log.debug({ refreshed: n }, 'user refresh batch done')
+      // Nothing stale: look again in 10 minutes.
+      await sleep(n === 0 ? 10 * 60_000 : 1000, signal)
+    }
   }
 
   // -------------------------------------------------------------- updates
@@ -329,11 +359,11 @@ export class AccountRuntime {
     }
   }
 
-  private handleUser(user: Td.user): void {
+  private handleUser(user: Td.user, how: 'live_update' | 'refresh_sweep' = 'live_update'): void {
     if (user.type._ === 'userTypeBot') this.botUsers.add(user.id)
     const patch = normalizeUser(user)
-    const obs = this.svc.merge.observeUser(this.id, this.sourceId, patch)
-    this.svc.watcher.onObservation(this.id, obs, 'live_update')
+    const obs = this.svc.merge.observeUser(this.id, this.sourceId, patch, now(), how === 'refresh_sweep' ? 'refresh_sweep' : undefined)
+    this.svc.watcher.onObservation(this.id, obs, how)
     if (patch.photo) {
       const photoId = this.svc.db.prepare('SELECT photo_media_id FROM users WHERE user_id = ?').get(user.id) as { photo_media_id: number | null }
       const important = user.is_contact || this.hasPersonalChat(user.id)
@@ -401,13 +431,13 @@ export class AccountRuntime {
   /** Confirm with Telegram that a chat has no messages at all. */
   private async historyIsEmpty(chatId: number): Promise<boolean> {
     try {
-      const chat = await this.invoke({ _: 'getChat', chat_id: chatId })
+      const chat = await this.bg('history', { _: 'getChat', chat_id: chatId }, 20)
       if (chat.last_message) return false
     } catch {
       return false // chat unknown/inaccessible: not proof of a wipe
     }
     for (let attempt = 0; attempt < 2; attempt++) {
-      const h = await this.invoke({ _: 'getChatHistory', chat_id: chatId, from_message_id: 0, offset: 0, limit: 10, only_local: false })
+      const h = await this.bg('history', { _: 'getChatHistory', chat_id: chatId, from_message_id: 0, offset: 0, limit: 10, only_local: false }, 20)
       if (h.messages.some(Boolean)) return false
       await sleep(1500)
     }
@@ -416,13 +446,14 @@ export class AccountRuntime {
 
   /** Re-fetch a user from Telegram (deleted-account sweep). */
   private async refreshUser(userId: number): Promise<void> {
-    const user = await this.invoke({ _: 'getUser', user_id: userId })
-    const full = await this.invoke({ _: 'getUserFullInfo', user_id: userId }).catch(() => null)
-    const obs = this.svc.merge.observeUser(this.id, this.sourceId, normalizeUser(user), now(), 'refresh_sweep')
-    this.svc.watcher.onObservation(this.id, obs, 'refresh_sweep')
-    if (full && user.type._ !== 'userTypeDeleted') {
-      this.svc.merge.observeUser(this.id, this.sourceId, { userId, bio: full.bio?.text ?? null })
-    }
+    const user = await this.bg('users', { _: 'getUser', user_id: userId })
+    this.handleUser(user, 'refresh_sweep') // identity, deletion check, profile photo
+    if (user.type._ === 'userTypeDeleted') return
+    const full = await this.bg('users', { _: 'getUserFullInfo', user_id: userId }).catch((e: unknown) => {
+      this.log.debug({ userId, err: errMessage(e) }, 'getUserFullInfo failed')
+      return null
+    })
+    if (full) this.svc.merge.observeUser(this.id, this.sourceId, { userId, bio: full.bio?.text ?? null })
   }
 
   /** Pull a chat's server history into the log (for chats that predate Safetygram). */
@@ -440,7 +471,7 @@ export class AccountRuntime {
             status.state = 'cancelled'
             return
           }
-          const h = await this.invoke({ _: 'getChatHistory', chat_id: chatId, from_message_id: from, offset: 0, limit: 100, only_local: false })
+          const h = await this.bg('history', { _: 'getChatHistory', chat_id: chatId, from_message_id: from, offset: 0, limit: 100, only_local: false }, 5)
           const msgs = h.messages.filter((m): m is Td.message => Boolean(m))
           if (!msgs.length) break
           for (const m of msgs) {
@@ -452,7 +483,6 @@ export class AccountRuntime {
             status.oldestDate = m.date
             from = m.id
           }
-          await sleep(300)
         }
         status.state = 'done'
         this.svc.bus.emit({ type: 'message', accountId: this.id, chatId })

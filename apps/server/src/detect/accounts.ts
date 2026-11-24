@@ -124,12 +124,21 @@ export class AccountWatcher {
    * Periodic refresh: re-fetch people we care about, least-recently refreshed
    * first, so deletions Telegram didn't push still get noticed.
    */
-  async sweep(accountId: number, refresh: RefreshUser, opts: { limit?: number; delayMs?: number; signal?: AbortSignal } = {}): Promise<number> {
+  /**
+   * Refresh the people whose deletion we'd alert on (chat partners, contacts,
+   * watched-group members), least recently refreshed first. With `staleBefore`,
+   * only users not refreshed since then.
+   */
+  async sweep(
+    accountId: number,
+    refresh: RefreshUser,
+    opts: { limit?: number; delayMs?: number; signal?: AbortSignal; staleBefore?: number } = {},
+  ): Promise<number> {
     const scope = this.settings.getGlobal().alerts.accountDeletion
     const rows = this.db
       .prepare(
         `SELECT u.user_id FROM users u
-         WHERE u.deleted_at IS NULL AND u.is_bot = 0 AND (
+         WHERE u.deleted_at IS NULL AND u.is_bot = 0 AND coalesce(u.last_refreshed_at, 0) < ? AND (
            EXISTS (SELECT 1 FROM chats c WHERE c.account_id = ? AND c.peer_user_id = u.user_id AND c.message_count > 0)
            OR (? AND u.is_contact = 1)
            OR EXISTS (SELECT 1 FROM chat_policies p JOIN chats c ON c.account_id = p.account_id AND c.chat_id = p.chat_id
@@ -137,18 +146,19 @@ export class AccountWatcher {
          ORDER BY coalesce(u.last_refreshed_at, 0), coalesce(u.last_active_at, 0)
          LIMIT ?`,
       )
-      .all(accountId, scope.contacts ? 1 : 0, accountId, opts.limit ?? 200) as { user_id: number }[]
+      .all(opts.staleBefore ?? Number.MAX_SAFE_INTEGER, accountId, scope.contacts ? 1 : 0, accountId, opts.limit ?? 200) as { user_id: number }[]
     let done = 0
     for (const r of rows) {
       if (opts.signal?.aborted) break
       try {
         await refresh(r.user_id)
       } catch (e) {
+        if (opts.signal?.aborted) break // session stopping: don't mark as refreshed
         this.log.debug({ userId: r.user_id, err: errMessage(e) }, 'user refresh failed')
       }
       this.db.prepare('UPDATE users SET last_refreshed_at = ? WHERE user_id = ?').run(this.clock(), r.user_id)
       done++
-      if (opts.delayMs ?? 2000) await sleep(opts.delayMs ?? 2000)
+      if (opts.delayMs ?? 2000) await sleep(opts.delayMs ?? 2000, opts.signal)
     }
     return done
   }
