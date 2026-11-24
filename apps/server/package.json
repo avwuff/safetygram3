@@ -16,9 +16,13 @@
     "@node-rs/argon2": "^2.2.2",
     "@safetygram/shared": "workspace:*",
     "better-sqlite3": "^13.2.0",
+    "bson": "^7.3.4",
     "fastify": "^5.12.8",
+    "mongodb": "^7.9.1",
+    "node-html-parser": "^9.0.7",
     "pino": "^10",
     "prebuilt-tdlib": "0.1008071.0",
+    "stream-json": "^3.9.0",
     "tdl": "^8.1.0",
     "zod": "^4.6.7"
   },

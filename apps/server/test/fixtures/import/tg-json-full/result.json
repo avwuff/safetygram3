@@ -1,0 +1,54 @@
+{
+ "about": "Synthetic test export. All names and ids are made up.",
+ "personal_information": {
+  "user_id": 1001,
+  "first_name": "Alice",
+  "last_name": "Tester",
+  "phone_number": "+1 555 0100",
+  "username": "@alice_test",
+  "bio": "Test account"
+ },
+ "contacts": {
+  "about": "contacts",
+  "list": [
+   { "user_id": 2002, "first_name": "Bob", "last_name": "Builder", "phone_number": "+1 555 0200", "date": "2020-06-01T00:00:00", "date_unixtime": "1590969600" }
+  ]
+ },
+ "chats": {
+  "about": "chats",
+  "list": [
+   {
+    "name": "Bob Builder",
+    "type": "personal_chat",
+    "id": 2002,
+    "messages": [
+     { "id": 1, "type": "message", "date": "2021-01-01T10:00:00", "date_unixtime": "1609495200", "from": "Bob Builder", "from_id": "user2002", "text": "Hello Alice", "text_entities": [] },
+     { "id": 2, "type": "message", "date": "2021-01-01T10:01:00", "date_unixtime": "1609495260", "edited": "2021-01-01T10:05:00", "edited_unixtime": "1609495500", "from": "Alice Tester", "from_id": "user1001", "reply_to_message_id": 1, "text": ["Hi ", { "type": "bold", "text": "Bob" }, "!"], "text_entities": [] },
+     { "id": 3, "type": "message", "date": "2021-01-01T10:02:00", "date_unixtime": "1609495320", "from": "Bob Builder", "from_id": "user2002", "photo": "photos/photo_1@01-01-2021_10-00-00.jpg", "width": 800, "height": 600, "text": "a photo" },
+     { "id": 4, "type": "message", "date": "2021-01-01T10:03:00", "date_unixtime": "1609495380", "from": "Bob Builder", "from_id": "user2002", "photo": "(File not included. Change data exporting settings to download.)", "width": 640, "height": 480, "text": "" },
+     { "id": 5, "type": "message", "date": "2021-01-01T10:04:00", "date_unixtime": "1609495440", "from": "Alice Tester", "from_id": "user1001", "file": "stickers/sticker.webp", "thumbnail": "stickers/sticker.webp_thumb.jpg", "media_type": "sticker", "sticker_emoji": "😀", "width": 512, "height": 512, "text": "" },
+     { "id": 6, "type": "message", "date": "2021-01-01T10:06:00", "date_unixtime": "1609495560", "from": "Bob Builder", "from_id": "user2002", "forwarded_from": "Carol Channel", "text": "forwarded text" },
+     { "id": 7, "type": "service", "date": "2021-01-01T10:07:00", "date_unixtime": "1609495620", "actor": "Alice Tester", "actor_id": "user1001", "action": "phone_call", "duration_seconds": 42, "discard_reason": "hangup", "text": "" }
+    ]
+   },
+   {
+    "name": "Test Group",
+    "type": "private_group",
+    "id": 3003,
+    "messages": [
+     { "id": 10, "type": "service", "date": "2021-01-02T08:00:00", "date_unixtime": "1609574400", "actor": "Alice Tester", "actor_id": "user1001", "action": "create_group", "title": "Test Group", "members": ["Alice Tester", "Dan Gone"], "text": "" },
+     { "id": 11, "type": "message", "date": "2021-01-02T08:01:00", "date_unixtime": "1609574460", "from": "Deleted Account", "from_id": "user4004", "text": "I will vanish" },
+     { "id": 12, "type": "message", "date": "2021-01-02T08:02:00", "date_unixtime": "1609574520", "from": "Bob Builder", "from_id": "user2002", "file": "(File not included. Change data exporting settings to download.)", "file_name": "report.pdf", "mime_type": "application/pdf", "text": "the report" }
+    ]
+   },
+   {
+    "name": "News Channel",
+    "type": "public_channel",
+    "id": 5005,
+    "messages": [
+     { "id": 100, "type": "message", "date": "2021-01-03T12:00:00", "date_unixtime": "1609675200", "from": "News Channel", "from_id": "channel5005", "text": "Breaking: tests pass" }
+    ]
+   }
+  ]
+ }
+}

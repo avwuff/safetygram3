@@ -20,6 +20,10 @@ export interface MessageResult {
   versionAdded: boolean
   /** Media linked by this call (new links only). */
   mediaIds: number[]
+  /** The media row each of the record's refs resolved to (in order). */
+  links: { mediaId: number; ref: MediaRef }[]
+  /** The record's `deletedAt` newly marked the message deleted. */
+  deletedNow?: boolean
 }
 
 export interface MediaRegistration {
@@ -299,10 +303,14 @@ export class MergeEngine {
       if (rec.photo === null) photoId = null
       else if (rec.photo) photoId = this.registerMedia(accountId, rec.photo).mediaId
 
-      if (title !== undefined) {
+      // An older observation (from an import) must not overwrite a newer current title/photo.
+      const stale = Boolean(
+        this.s('SELECT 1 FROM chat_snapshots WHERE account_id = ? AND chat_id = ? AND observed_at > ? LIMIT 1').get(accountId, rec.chatId, observedAt),
+      )
+      if (title !== undefined && !stale) {
         this.s('UPDATE chats SET title = ? WHERE account_id = ? AND chat_id = ?').run(title, accountId, rec.chatId)
       }
-      if (photoId !== undefined && photoId !== null) {
+      if (photoId !== undefined && photoId !== null && !stale) {
         this.s('UPDATE chats SET photo_media_id = ? WHERE account_id = ? AND chat_id = ?').run(photoId, accountId, rec.chatId)
       }
       // Title/photo history is only meaningful for groups and channels; personal
@@ -348,12 +356,28 @@ export class MergeEngine {
         ? this.mergeInto(existing, sourceId, rec)
         : this.insertNew(accountId, sourceId, rec, fp, observedAt)
       this.s('INSERT OR IGNORE INTO message_sources (message_rowid, source_id) VALUES (?, ?)').run(result.rowid, sourceId)
+      const used = new Set<number>()
       for (const ref of rec.media) {
-        const { mediaId } = this.registerMedia(accountId, ref)
+        // Files without a Telegram unique id (exports, old backups) can't be matched
+        // globally: reuse what the message already has in the same role/kind.
+        const known = ref.tgUniqueId
+          ? undefined
+          : (
+              this.s(
+                `SELECT mm.media_id AS id FROM message_media mm JOIN media m ON m.id = mm.media_id
+                 WHERE mm.message_rowid = ? AND mm.role = ? AND m.kind = ? ORDER BY mm.media_id`,
+              ).all(result.rowid, ref.role, ref.kind) as { id: number }[]
+            ).find((r) => !used.has(r.id))
+        const mediaId = known ? known.id : this.registerMedia(accountId, ref).mediaId
+        used.add(mediaId)
+        result.links.push({ mediaId, ref })
+        if (known) continue
         const link = this.s('INSERT OR IGNORE INTO message_media (message_rowid, media_id, role) VALUES (?, ?, ?)').run(result.rowid, mediaId, ref.role)
         if (link.changes > 0) result.mediaIds.push(mediaId)
       }
-      if (rec.deletedAt) this.markRowsDeleted(accountId, rec.chatId, [result.rowid], rec.deletedHow ?? 'imported', rec.deletedAt)
+      if (rec.deletedAt) {
+        result.deletedNow = this.markRowsDeleted(accountId, rec.chatId, [result.rowid], rec.deletedHow ?? 'imported', rec.deletedAt).length > 0
+      }
       return result
     })
   }
@@ -414,7 +438,7 @@ export class MergeEngine {
       `UPDATE chats SET message_count = message_count + 1, last_message_at = max(coalesce(last_message_at, 0), ?)
        WHERE account_id = ? AND chat_id = ?`,
     ).run(rec.date, accountId, rec.chatId)
-    return { rowid, inserted: true, versionAdded: false, mediaIds: [] }
+    return { rowid, inserted: true, versionAdded: false, mediaIds: [], links: [] }
   }
 
   private mergeInto(existing: { id: number; message_id: number | null }, sourceId: number, rec: MessageRecord): MessageResult {
@@ -444,8 +468,12 @@ export class MergeEngine {
       packJson(rec.raw),
       rowid,
     )
-    const versionAdded = this.addVersion(rowid, sourceId, rec.text, rec.editDate ? rec.editDate * 1000 : rec.date * 1000, null)
-    return { rowid, inserted: false, versionAdded, mediaIds: [] }
+    // A source without the text (media-only export entry, made-up service text) is not an edit.
+    const versionAdded =
+      rec.versionless || !normalizeText(rec.text)
+      ? false
+      : this.addVersion(rowid, sourceId, rec.text, rec.editDate ? rec.editDate * 1000 : rec.date * 1000, null)
+    return { rowid, inserted: false, versionAdded, mediaIds: [], links: [] }
   }
 
   /**
@@ -503,7 +531,7 @@ export class MergeEngine {
         if (this.s('INSERT OR IGNORE INTO message_media (message_rowid, media_id, role) VALUES (?, ?, ?)').run(row.id, mediaId, ref.role).changes)
           mediaIds.push(mediaId)
       }
-      return { rowid: row.id, inserted: false, versionAdded, mediaIds }
+      return { rowid: row.id, inserted: false, versionAdded, mediaIds, links: [] }
     })
   }
 

@@ -70,4 +70,9 @@ export interface MessageRecord {
   /** Imports may already know the message was deleted (unix ms). */
   deletedAt?: number | null
   deletedHow?: string | null
+  /**
+   * The text is a description made up by the source (e.g. an export's service
+   * message), not Telegram's own: never record it as a new text version.
+   */
+  versionless?: boolean
 }

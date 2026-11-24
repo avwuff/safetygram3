@@ -1,0 +1,413 @@
+import crypto from 'node:crypto'
+import fs from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { describe, expect, it } from 'vitest'
+import { detectFormat } from '../src/import/detect.ts'
+import { ImportManager, type StartImport } from '../src/import/manager.ts'
+import { v2Content } from '../src/import/sgv2.ts'
+import { parseHtmlDate, parseHtmlPage } from '../src/import/tghtml.ts'
+import { convertExportMessage, mapExportChat, parsePeerId } from '../src/import/tgjson.ts'
+import { SYNTHETIC_USER_BASE } from '../src/import/util.ts'
+import { serverToTdMessageId } from '../src/util.ts'
+import { V1_STICKER_REMOTE, V2_PHOTO_BYTES, writeV1Backup, writeV2Dump } from './fixtures/legacy.ts'
+import { tempDir, testServices } from './helpers.ts'
+
+const FIXTURES = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixtures', 'import')
+const td = serverToTdMessageId
+
+function treeHash(dir: string): string {
+  const h = crypto.createHash('sha256')
+  const walk = (d: string) => {
+    for (const n of fs.readdirSync(d).sort()) {
+      const p = path.join(d, n)
+      const st = fs.statSync(p)
+      if (st.isDirectory()) walk(p)
+      else h.update(`${path.relative(dir, p)}|${st.mtimeMs}|`).update(fs.readFileSync(p))
+    }
+  }
+  walk(dir)
+  return h.digest('hex')
+}
+
+function setup(opts: { loggedIn?: boolean } = {}) {
+  const base = testServices()
+  const importsDir = tempDir('sg-imports-')
+  fs.cpSync(FIXTURES, importsDir, { recursive: true })
+  writeV1Backup(path.join(importsDir, 'sg-v1'))
+  writeV2Dump(path.join(importsDir, 'sg-v2-dump'))
+  writeV2Dump(path.join(importsDir, 'sg-v2-gz'), { gzip: true })
+  const svc = { ...base, cfg: { ...base.cfg, importsDir } }
+  if (opts.loggedIn !== false) {
+    svc.db.prepare('UPDATE accounts SET tg_user_id = 1001 WHERE account_id = 1').run()
+    svc.merge.observeUser(1, svc.merge.liveSource(1), { userId: 1001, firstName: 'Alice', lastName: 'Tester' }, 1_600_000_000_000)
+  }
+  const mgr = new ImportManager(svc)
+  const run = async (req: Omit<StartImport, 'accountId'> & { accountId?: number }) => {
+    const job = await mgr.start({ accountId: 1, ...req })
+    await mgr.idle()
+    return mgr.get(job.id)!
+  }
+  const msg = (chatId: number, serverId: number) =>
+    svc.db.prepare('SELECT * FROM messages WHERE account_id = 1 AND chat_id = ? AND message_id = ?').get(chatId, td(serverId)) as
+      | Record<string, unknown>
+      | undefined
+  const count = (sql: string, ...a: unknown[]) => (svc.db.prepare(sql).get(...a) as { c: number }).c
+  return { svc, mgr, run, importsDir, msg, count }
+}
+
+describe('format detection', () => {
+  it('recognizes every fixture format', () => {
+    const { importsDir, mgr } = setup()
+    expect(detectFormat(path.join(importsDir, 'tg-json-full'))).toBe('tg_export_json')
+    expect(detectFormat(path.join(importsDir, 'tg-json-single', 'result.json'))).toBe('tg_export_json')
+    expect(detectFormat(path.join(importsDir, 'tg-html-chat'))).toBe('tg_export_html')
+    expect(detectFormat(path.join(importsDir, 'sg-v1'))).toBe('sg_v1')
+    expect(detectFormat(path.join(importsDir, 'sg-v2-dump'))).toBe('sg_v2')
+    expect(detectFormat(path.join(importsDir, 'sg-v2-gz'))).toBe('sg_v2')
+    const found = mgr.candidates().map((c) => `${c.path}:${c.format}`)
+    expect(found).toEqual(
+      expect.arrayContaining([
+        'sg-v1:sg_v1',
+        'sg-v2-dump:sg_v2',
+        'sg-v2-gz:sg_v2',
+        'tg-html-chat:tg_export_html',
+        'tg-json-full:tg_export_json',
+        'tg-json-single:tg_export_json',
+      ]),
+    )
+  })
+
+  it('refuses paths outside the imports directory', async () => {
+    const { mgr } = setup()
+    await expect(mgr.start({ accountId: 1, path: '../../etc' })).rejects.toThrow()
+    await expect(mgr.start({ accountId: 1, path: FIXTURES })).rejects.toThrow(/inside the imports directory/)
+  })
+})
+
+describe('Telegram JSON export', () => {
+  it('maps ids, peers and chat types', () => {
+    expect(parsePeerId('user123')).toEqual({ userId: 123 })
+    expect(parsePeerId('channel456')).toEqual({ chatId: -1_000_000_000_456 })
+    expect(mapExportChat('personal_chat', 5, 1)).toEqual({ chatId: 5, kind: 'private', peerUserId: 5 })
+    expect(mapExportChat('private_group', 3003, 1)).toEqual({ chatId: -3003, kind: 'basic_group', peerUserId: null })
+    expect(mapExportChat('public_supergroup', 77, 1)?.chatId).toBe(-1_000_000_000_077)
+    expect(mapExportChat('private_channel', 77, 1)?.kind).toBe('channel')
+    const m = convertExportMessage(
+      { id: 9, type: 'message', date_unixtime: '100', from: 'X', from_id: 'user7', text: ['a', { type: 'bold', text: 'b' }], reply_to_message_id: 8 },
+      7,
+      1,
+      '/nonexistent',
+    )!
+    expect(m.rec).toMatchObject({ messageId: td(9), date: 100, senderUserId: 7, text: 'ab', replyTo: { chatId: 7, messageId: td(8) }, isOutgoing: false })
+  })
+
+  it('imports a full export: chats, messages, media, deleted accounts', async () => {
+    const { svc, run, msg, count, importsDir } = setup()
+    const before = treeHash(importsDir)
+    const job = await run({ path: 'tg-json-full' })
+    expect(job.state).toBe('done')
+    expect(job.format).toBe('tg_export_json')
+    const c = job.progress!.counts
+    expect(c.messagesNew).toBe(11)
+    expect(c.mediaCopied).toBe(3) // photo, sticker, sticker thumbnail
+    expect(c.mediaMissing).toBe(2) // "File not included" photo and PDF
+    expect(c.errors, job.progress!.lastErrors.join(' | ')).toBe(0)
+
+    const chats = svc.db.prepare('SELECT chat_id, kind, title FROM chats WHERE account_id = 1 ORDER BY chat_id').all()
+    expect(chats).toEqual([
+      { chat_id: -1_000_000_005_005, kind: 'channel', title: 'News Channel' },
+      { chat_id: -3003, kind: 'basic_group', title: 'Test Group' },
+      { chat_id: 2002, kind: 'private', title: 'Bob Builder' },
+    ])
+    expect(msg(2002, 1)).toMatchObject({ text: 'Hello Alice', sender_user_id: 2002, is_outgoing: 0, date: 1609495200 })
+    expect(msg(2002, 2)).toMatchObject({ text: 'Hi Bob!', is_outgoing: 1, edited_at: 1609495500, reply_to_message_id: td(1) })
+    expect(JSON.parse(String(msg(2002, 6)!.forward_json))).toMatchObject({ name: 'Carol Channel' })
+    expect(msg(2002, 7)).toMatchObject({ kind: 'call' })
+    expect(msg(2002, 5)).toMatchObject({ kind: 'sticker', text: '😀' })
+    expect(msg(-1_000_000_005_005, 100)).toMatchObject({ sender_chat_id: -1_000_000_005_005 })
+
+    // The photo's bytes were copied into the store and marked verified.
+    const photo = svc.db
+      .prepare('SELECT m.* FROM media m JOIN message_media mm ON mm.media_id = m.id WHERE mm.message_rowid = ?')
+      .get(msg(2002, 3)!.id) as Record<string, unknown>
+    expect(photo).toMatchObject({ state: 'stored', verified: 1, kind: 'photo', width: 800 })
+    expect(fs.readFileSync(svc.media.filePath(photo.id as number)!.path, 'utf8')).toBe('synthetic-photo-1')
+
+    // Identities: self from personal_information, contact, deleted account noted silently.
+    expect(svc.db.prepare('SELECT username, phone FROM users WHERE user_id = 1001').get()).toEqual({ username: 'alice_test', phone: '15550100' })
+    expect(svc.db.prepare('SELECT first_name, last_name, is_contact FROM users WHERE user_id = 2002').get()).toEqual({
+      first_name: 'Bob',
+      last_name: 'Builder',
+      is_contact: 1,
+    })
+    expect(svc.db.prepare('SELECT deleted_how FROM users WHERE user_id = 4004').get()).toEqual({ deleted_how: 'imported' })
+    const ev = svc.db.prepare("SELECT silent FROM events WHERE kind = 'account_deleted' AND user_id = 4004").get() as { silent: number }
+    expect(ev.silent).toBe(1)
+    expect(svc.sent).toHaveLength(0)
+
+    // Provenance and the read-only originals.
+    expect(count('SELECT count(*) AS c FROM message_sources WHERE source_id = ?', job.id)).toBe(11)
+    expect(treeHash(importsDir)).toBe(before)
+  })
+
+  it('is idempotent and dedups overlapping exports', async () => {
+    const { svc, run, msg, count } = setup()
+    const first = await run({ path: 'tg-json-full' })
+    const mediaRows = count('SELECT count(*) AS c FROM media')
+    const again = await run({ path: 'tg-json-full' })
+    expect(again.id).toBe(first.id) // same backup → same source row
+    expect(again.progress!.counts).toMatchObject({ messagesNew: 0, messagesMerged: 0, messagesDuplicate: 11, mediaCopied: 0 })
+    expect(count('SELECT count(*) AS c FROM media')).toBe(mediaRows)
+    expect(count('SELECT count(*) AS c FROM sources')).toBe(2) // live + this import
+
+    const single = await run({ path: 'tg-json-single' })
+    expect(single.id).not.toBe(first.id)
+    expect(single.progress!.counts).toMatchObject({ messagesNew: 1, messagesDuplicate: 2 })
+    expect(msg(2002, 8)).toMatchObject({ text: 'a later message, edited', edited_at: 1609500600 })
+    expect(count('SELECT count(*) AS c FROM messages')).toBe(12)
+    expect(count('SELECT count(*) AS c FROM message_versions mv JOIN messages m ON m.id = mv.message_rowid WHERE m.message_id = ?', td(7))).toBe(1)
+    void svc
+  })
+
+  it('merges into messages already logged live', async () => {
+    const { svc, run, msg } = setup()
+    const live = svc.merge.liveSource(1)
+    svc.merge.upsertMessage(1, live, {
+      chatId: 2002,
+      messageId: td(1),
+      date: 1609495200,
+      senderUserId: 2002,
+      isOutgoing: false,
+      kind: 'text',
+      text: 'Hello Alice',
+      media: [],
+    })
+    // Logged live after an edit the export doesn't know about.
+    svc.merge.upsertMessage(1, live, {
+      chatId: 2002,
+      messageId: td(2),
+      date: 1609495260,
+      senderUserId: 1001,
+      isOutgoing: true,
+      kind: 'text',
+      text: 'Hi Bob!!! (edited again)',
+      editDate: 1609499000,
+      media: [],
+    })
+    svc.merge.markDeleted(1, 2002, [td(1)], 'live_update', 1_700_000_000_000)
+    const job = await run({ path: 'tg-json-full' })
+    expect(job.progress!.counts).toMatchObject({ messagesNew: 9, messagesMerged: 1, messagesDuplicate: 1 })
+    expect(msg(2002, 1)).toMatchObject({ deleted_how: 'live_update', deleted_at: 1_700_000_000_000 })
+    const versions = svc.db
+      .prepare('SELECT text FROM message_versions WHERE message_rowid = ? ORDER BY version_at')
+      .all(msg(2002, 2)!.id as number)
+      .map((v) => (v as { text: string }).text)
+    expect(versions).toEqual(['Hi Bob!', 'Hi Bob!!! (edited again)'])
+    expect(msg(2002, 2)!.text).toBe('Hi Bob!!! (edited again)')
+  })
+
+  it('refuses an export of a different account', async () => {
+    const { svc, run } = setup()
+    svc.db.prepare('UPDATE accounts SET tg_user_id = 9999 WHERE account_id = 1').run()
+    const job = await run({ path: 'tg-json-full' })
+    expect(job.state).toBe('failed')
+    expect(job.error).toMatch(/belongs to Telegram user 1001/)
+  })
+})
+
+describe('Telegram HTML export', () => {
+  it('parses pages: senders, joined messages, dates, media, service', () => {
+    expect(parseHtmlDate('01.01.2021 11:01:00 UTC+01:00')).toBe(1609495260)
+    const dir = path.join(FIXTURES, 'tg-html-chat')
+    const p = parseHtmlPage(fs.readFileSync(path.join(dir, 'messages.html'), 'utf8'), dir)
+    expect(p.title).toBe('Bob Builder')
+    const byId = new Map(p.messages.map((m) => [m.serverId, m]))
+    expect([...byId.keys()]).toEqual([1, 2, 9, 20, 21, 22, 24])
+    expect(byId.get(2)).toMatchObject({ from: 'Alice Tester', text: 'Hi Bob!', replyTo: 1, date: 1609495260 })
+    expect(byId.get(9)).toMatchObject({ kind: 'photo', text: 'new photo & caption\nsecond line' })
+    expect(byId.get(9)!.media[0]!.localPath).toMatch(/photo_9/)
+    expect(byId.get(20)).toMatchObject({ from: 'Bob Builder', text: 'joined message from Bob' })
+    expect(byId.get(21)).toMatchObject({ service: true, text: 'Alice Tester pinned a message' })
+    expect(byId.get(22)).toMatchObject({ from: 'Alice Tester', forwardedFrom: 'Carol Channel', text: 'forwarded via html' })
+    expect(byId.get(24)!.kind).toBe('video')
+    expect(byId.get(24)!.media[0]!.localPath).toBeNull()
+    const p2 = parseHtmlPage(fs.readFileSync(path.join(dir, 'messages2.html'), 'utf8'), dir, p.lastFrom)
+    expect(p2.messages[0]).toMatchObject({ serverId: 25, from: 'Bob Builder', replyTo: 20 })
+  })
+
+  it('attaches to the chat already imported from JSON and dedups by id', async () => {
+    const { run, msg, count } = setup()
+    await run({ path: 'tg-json-full' })
+    const job = await run({ path: 'tg-html-chat' })
+    expect(job.state).toBe('done')
+    expect(job.progress!.counts).toMatchObject({ messagesNew: 6, messagesDuplicate: 2, mediaCopied: 1, mediaMissing: 1 })
+    expect(msg(2002, 20)).toMatchObject({ sender_user_id: 2002, is_outgoing: 0 })
+    expect(msg(2002, 22)).toMatchObject({ sender_user_id: 1001, is_outgoing: 1 })
+    expect(msg(2002, 25)).toMatchObject({ sender_user_id: 2002, text: 'continues on page two' })
+    expect(count('SELECT count(*) AS c FROM chats')).toBe(3)
+  })
+
+  it('creates a placeholder chat and identity when nothing matches', async () => {
+    const { svc, run, count } = setup({ loggedIn: false })
+    const job = await run({ path: 'tg-html-chat' })
+    expect(job.state).toBe('done')
+    expect(job.progress!.warnings.join(' ')).toMatch(/not logged in/)
+    const chat = svc.db.prepare('SELECT chat_id, kind, peer_user_id FROM chats').get() as { chat_id: number; kind: string; peer_user_id: number }
+    expect(chat.kind).toBe('private')
+    expect(chat.chat_id).toBeGreaterThanOrEqual(SYNTHETIC_USER_BASE)
+    expect(svc.db.prepare('SELECT first_name, last_name FROM users WHERE user_id = ?').get(chat.peer_user_id)).toEqual({
+      first_name: 'Bob',
+      last_name: 'Builder',
+    })
+    expect(count('SELECT count(*) AS c FROM messages')).toBe(8)
+    // The other speaker in a two-person chat is the account owner.
+    expect(count('SELECT count(*) AS c FROM messages WHERE is_outgoing = 1')).toBe(2)
+  })
+})
+
+describe('Safetygram v1 (SQLite)', () => {
+  it('imports users, name history, messages, edits, deletions and cached stickers', async () => {
+    const { svc, run, msg } = setup()
+    const job = await run({ path: 'sg-v1' })
+    expect(job.state).toBe('done')
+    expect(job.format).toBe('sg_v1')
+    expect(job.progress!.counts).toMatchObject({ messagesNew: 5, deletions: 1, mediaCopied: 1, mediaMissing: 1, errors: 0 })
+    expect(job.progress!.warnings.join(' ')).toMatch(/1 files in thumbnails/)
+    expect(msg(2002, 1)).toMatchObject({ text: 'v1 hello (edited)', edit_count: 1, date: 1565438460 })
+    expect(msg(2002, 2)).toMatchObject({ kind: 'sticker', is_outgoing: 1, sender_user_id: 1001, reply_to_message_id: td(1) })
+    expect(msg(2002, 3)).toMatchObject({ kind: 'photo', text: 'v1 caption', deleted_how: 'imported', deleted_at: Date.parse('2019-08-11T00:00:00Z') })
+    expect(JSON.parse(String(msg(2002, 4)!.forward_json))).toMatchObject({ type: 'hidden_user', name: 'Hidden Person' })
+    expect(msg(2002, 5)).toMatchObject({ kind: 'video' })
+    const sticker = svc.db
+      .prepare('SELECT m.id, m.state FROM media m JOIN message_media mm ON mm.media_id = m.id WHERE mm.message_rowid = ?')
+      .get(msg(2002, 2)!.id) as { id: number; state: string }
+    expect(sticker.state).toBe('stored')
+    expect(fs.readFileSync(svc.media.filePath(sticker.id)!.path, 'utf8')).toBe('v1-sticker-bytes')
+    void V1_STICKER_REMOTE
+    // Name history: both names as snapshots, the newer one current.
+    const snaps = svc.db.prepare('SELECT first_name FROM user_snapshots WHERE user_id = 2002 ORDER BY observed_at').all()
+    expect(snaps.map((s) => (s as { first_name: string }).first_name)).toEqual(['Bobby', 'Bob'])
+    expect(svc.db.prepare('SELECT username, bio, phone FROM users WHERE user_id = 2002').get()).toEqual({ username: 'bob_b', bio: 'builder of things', phone: '15550200' })
+
+    const again = await run({ path: 'sg-v1' })
+    expect(again.progress!.counts).toMatchObject({ messagesNew: 0, messagesMerged: 0, deletions: 0, mediaCopied: 0 })
+  })
+})
+
+describe('Safetygram v2 (mongodump)', () => {
+  it('converts airgram content', () => {
+    const c = v2Content({ _: 'messageText', text: { _: 'formattedText', text: 'hi', entities: [] } })
+    expect(c).toMatchObject({ kind: 'text', text: 'hi' })
+    const s = v2Content({ _: 'messageSticker', sticker: { _: 'sticker', emoji: 'x', width: 1, height: 1, isAnimated: true, sticker: { _: 'remoteFile', id: 'r', uniqueId: 'u' } } })
+    expect(s.kind).toBe('sticker')
+    expect(s.media[0]).toMatchObject({ tgUniqueId: 'u', tgRemoteId: 'r', tgFileId: null, mime: 'application/x-tgsticker' })
+  })
+
+  for (const variant of ['sg-v2-dump', 'sg-v2-gz']) {
+    it(`imports ${variant}: chats, history, GridFS media, edits, deletions`, async () => {
+      const { svc, run, msg } = setup()
+      const job = await run({ path: variant })
+      expect(job.state).toBe('done')
+      expect(job.error).toBeNull()
+      expect(job.progress!.counts).toMatchObject({ messagesNew: 5, deletions: 1, mediaCopied: 1, errors: 0 })
+      expect(msg(2002, 1)).toMatchObject({ text: 'v2 edited', edit_count: 1, sender_user_id: 2002 })
+      expect(msg(2002, 2)).toMatchObject({ kind: 'photo', text: 'v2 photo', is_outgoing: 1, sender_user_id: 1001, reply_to_message_id: td(1) })
+      expect(msg(2002, 3)).toMatchObject({ deleted_how: 'imported', deleted_at: Date.parse('2020-04-02T00:00:00Z') })
+      expect(msg(-1_000_000_000_777, 4)).toMatchObject({ sender_user_id: 2002, text: 'group hello' })
+      expect(msg(2002, 5)).toMatchObject({ kind: 'sticker', text: '🎉' })
+      // GridFS chunks were reassembled in order; the unique id is kept for live dedup.
+      const photo = svc.db
+        .prepare("SELECT m.* FROM media m JOIN message_media mm ON mm.media_id = m.id WHERE mm.message_rowid = ? AND mm.role = 'main'")
+        .get(msg(2002, 2)!.id) as Record<string, unknown>
+      expect(photo).toMatchObject({ tg_unique_id: 'AQAD-big', state: 'stored', verified: 1 })
+      expect(fs.readFileSync(svc.media.filePath(photo.id as number)!.path).equals(V2_PHOTO_BYTES)).toBe(true)
+      // Group title history.
+      const titles = svc.db.prepare('SELECT title FROM chat_snapshots WHERE chat_id = ? ORDER BY observed_at').all(-1_000_000_000_777)
+      expect(titles.map((t) => (t as { title: string }).title)).toEqual(['Old Group Name', 'New Group Name'])
+      expect(svc.db.prepare('SELECT title FROM chats WHERE chat_id = ?').get(-1_000_000_000_777)).toEqual({ title: 'New Group Name' })
+
+      const again = await run({ path: variant })
+      expect(again.id).toBe(job.id)
+      expect(again.progress!.counts).toMatchObject({ messagesNew: 0, messagesMerged: 0, deletions: 0, mediaCopied: 0, mediaAlreadyStored: 1 })
+    })
+  }
+
+  it('dedups v2 against the same messages from a JSON export', async () => {
+    const { run, count } = setup()
+    await run({ path: 'sg-v2-dump' })
+    await run({ path: 'tg-json-full' }) // different message ids: no overlap expected, nothing breaks
+    expect(count('SELECT count(*) AS c FROM chats WHERE chat_id = 2002')).toBe(1)
+  })
+})
+
+describe('job control', () => {
+  it('can be cancelled and resumed, and is interrupted by a restart', async () => {
+    const { svc, mgr, count } = setup()
+    const job = await mgr.start({ accountId: 1, path: 'tg-json-full' })
+    expect(mgr.cancel(job.id)).toBe(true)
+    await mgr.idle()
+    expect(mgr.get(job.id)!.state).toBe('cancelled')
+    await expect(mgr.start({ accountId: 1, path: 'tg-json-single' })).resolves.toBeTruthy()
+    await mgr.idle()
+    const resumed = await mgr.resume(job.id)
+    expect(resumed.id).toBe(job.id)
+    await mgr.idle()
+    expect(mgr.get(job.id)!.state).toBe('done')
+    expect(count('SELECT count(*) AS c FROM messages')).toBe(12)
+
+    // A job left "running" by a crash becomes interrupted at startup; resuming skips what was applied.
+    svc.db.prepare("UPDATE sources SET state = 'running' WHERE id = ?").run(job.id)
+    new ImportManager(svc).recover()
+    expect(mgr.get(job.id)!.state).toBe('interrupted')
+    const r = await mgr.resume(job.id)
+    await mgr.idle()
+    const done = mgr.get(r.id)!
+    expect(done.state).toBe('done')
+    expect(done.progress!.counts.messagesNew).toBe(9) // carried over from the earlier run, nothing re-applied
+  })
+
+  it('reports progress on the event bus', async () => {
+    const { svc, run } = setup()
+    const seen: string[] = []
+    svc.bus.subscribe((e) => {
+      if (e.type === 'import') seen.push(`${e.job.state}:${e.job.progress?.phase}`)
+    })
+    await run({ path: 'tg-json-full' })
+    expect(seen[0]).toMatch(/^running:/)
+    expect(seen.at(-1)).toBe('done:Finished')
+    expect(seen.some((s) => s.includes('Chat: Test Group'))).toBe(true)
+  })
+})
+
+describe('import API', () => {
+  it('lists candidates, starts a job, reports it, rejects bad requests', async () => {
+    const { svc, mgr } = setup()
+    const { buildServer } = await import('../src/api/server.ts')
+    const { AccountManager } = await import('../src/telegram/manager.ts')
+    const app = await buildServer({ svc, accounts: new AccountManager(svc), imports: mgr })
+    const setupRes = await app.inject({ method: 'POST', url: '/api/setup', payload: { password: 'long enough pw' } })
+    const cookie = String(setupRes.headers['set-cookie']).split(';')[0]!
+    const get = (url: string) => app.inject({ url, headers: { cookie } })
+    const post = (url: string, payload: unknown) => app.inject({ method: 'POST', url, headers: { cookie }, payload: payload as object })
+
+    expect((await app.inject('/api/imports')).statusCode).toBe(401)
+    const cands = (await get('/api/imports/candidates')).json() as { path: string }[]
+    expect(cands.map((c) => c.path)).toContain('tg-json-single')
+    expect((await post('/api/imports', { accountId: 1, path: '../outside' })).statusCode).toBe(400)
+    expect((await post('/api/imports', { accountId: 1, uri: 'http://nope' })).statusCode).toBe(400)
+    const started = await post('/api/imports', { accountId: 1, path: 'tg-json-single' })
+    expect(started.statusCode).toBe(200)
+    const job = started.json() as { id: number; state: string }
+    expect(job.state).toBe('running')
+    expect((await post('/api/imports', { accountId: 1, path: 'tg-json-full' })).statusCode).toBe(409)
+    await mgr.idle()
+    const done = (await get(`/api/imports/${job.id}`)).json() as { state: string; progress: { counts: { messagesNew: number } } }
+    expect(done.state).toBe('done')
+    expect(done.progress.counts.messagesNew).toBe(3)
+    const list = (await get('/api/imports')).json() as { jobs: { id: number }[] }
+    expect(list.jobs.map((j) => j.id)).toEqual([job.id])
+    expect((await get('/api/imports/99999')).statusCode).toBe(404)
+    await app.close()
+  })
+})

@@ -6,6 +6,7 @@ import { loadConfig } from './config.ts'
 import { openDb } from './db/db.ts'
 import { AccountWatcher } from './detect/accounts.ts'
 import { Directory } from './directory.ts'
+import { ImportManager } from './import/manager.ts'
 import { MergeEngine } from './ingest/merge.ts'
 import { createLogger } from './log.ts'
 import { runPreflight } from './preflight.ts'
@@ -35,7 +36,9 @@ async function main(): Promise<void> {
 
   const accounts = new AccountManager(svc)
   configureTdlib(log.level, log.child({ mod: 'tdlib' }))
-  const app = await buildServer({ svc, accounts })
+  const imports = new ImportManager(svc)
+  imports.recover()
+  const app = await buildServer({ svc, accounts, imports })
   await app.listen({ host: cfg.listenHost, port: cfg.listenPort })
   log.info(`web UI listening on http://${cfg.listenHost}:${cfg.listenPort}`)
 
@@ -51,6 +54,7 @@ async function main(): Promise<void> {
     const force = setTimeout(() => process.exit(1), 25_000)
     force.unref()
     try {
+      await imports.stop() // the job is marked interrupted and can be resumed
       await app.close()
       media.stopSweeper()
       events.stop()

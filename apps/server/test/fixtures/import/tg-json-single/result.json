@@ -1,0 +1,10 @@
+{
+ "name": "Bob Builder",
+ "type": "personal_chat",
+ "id": 2002,
+ "messages": [
+  { "id": 6, "type": "message", "date": "2021-01-01T10:06:00", "date_unixtime": "1609495560", "from": "Bob Builder", "from_id": "user2002", "forwarded_from": "Carol Channel", "text": "forwarded text" },
+  { "id": 7, "type": "service", "date": "2021-01-01T10:07:00", "date_unixtime": "1609495620", "actor": "Alice Tester", "actor_id": "user1001", "action": "phone_call", "duration_seconds": 42, "discard_reason": "hangup", "text": "" },
+  { "id": 8, "type": "message", "date": "2021-01-01T11:00:00", "date_unixtime": "1609498800", "edited": "2021-01-01T11:30:00", "edited_unixtime": "1609500600", "from": "Bob Builder", "from_id": "user2002", "text": "a later message, edited" }
+ ]
+}
