@@ -42,7 +42,9 @@ export interface ServerDeps {
 
 export async function buildServer({ svc, accounts }: ServerDeps): Promise<FastifyInstance> {
   // Child logger at 'warn' suppresses per-request info logs.
-  const app = Fastify({ loggerInstance: svc.log.child({ mod: 'http' }, { level: 'warn' }) as FastifyBaseLogger, trustProxy: true })
+  // Request logs only at debug/trace; otherwise just warnings and errors.
+  const httpLevel = svc.log.isLevelEnabled('debug') ? svc.log.level : 'warn'
+  const app = Fastify({ loggerInstance: svc.log.child({ mod: 'http' }, { level: httpLevel }) as FastifyBaseLogger, trustProxy: true })
   const auth = new Auth(svc.db, svc.settings)
   const q = new Queries(svc.db, svc.dir, svc.settings)
   const authTimer = setInterval(() => auth.purgeExpired(), 3_600_000)
@@ -72,7 +74,10 @@ export async function buildServer({ svc, accounts }: ServerDeps): Promise<Fastif
     const e = err as { code?: unknown; statusCode?: number }
     if (typeof e.statusCode === 'number' && e.statusCode < 500) return reply.code(e.statusCode).send({ error: errMessage(err) })
     // tdlib errors have a numeric code and are usually user errors (bad code, etc.)
-    if (typeof e.code === 'number') return reply.code(400).send({ error: errMessage(err) })
+    if (typeof e.code === 'number') {
+      req.log.warn({ url: req.url, tdlibCode: e.code, err: errMessage(err) }, 'Telegram rejected the request')
+      return reply.code(400).send({ error: errMessage(err) })
+    }
     req.log.error({ err }, 'request failed')
     return reply.code(500).send({ error: 'Internal error' })
   })
@@ -156,7 +161,7 @@ export async function buildServer({ svc, accounts }: ServerDeps): Promise<Fastif
   })
 
   app.post('/api/accounts/:id/auth/:step', async (req) => {
-    const p = z.object({ id, step: z.enum(['phone', 'code', 'password', 'qr', 'email', 'email_code']) }).parse(req.params)
+    const p = z.object({ id, step: z.enum(['phone', 'code', 'password', 'qr', 'resend', 'email', 'email_code']) }).parse(req.params)
     const body = z.object({ value: z.string().trim().default('') }).parse(req.body ?? {})
     const rt = accounts.get(p.id)
     if (!rt.isRunning) await rt.start()
@@ -172,6 +177,9 @@ export async function buildServer({ svc, accounts }: ServerDeps): Promise<Fastif
         break
       case 'qr':
         await rt.requestQr()
+        break
+      case 'resend':
+        await rt.resendCode()
         break
       case 'email':
         await rt.submitEmail(body.value)

@@ -1,7 +1,7 @@
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
-import type { AuthStep, ChatKind } from '@safetygram/shared'
+import type { AuthStep, ChatKind, CodeDelivery } from '@safetygram/shared'
 import type * as Td from 'tdlib-types'
 import type { Client } from 'tdl'
 import { WipeDetector } from '../detect/wipe.ts'
@@ -80,6 +80,7 @@ export class AccountRuntime {
     fs.mkdirSync(dir, { recursive: true })
     this.abort = new AbortController()
     const key = crypto.createHmac('sha256', cfg.secret).update(`tdlib:${this.id}`).digest('base64')
+    this.log.info({ tdlibDir: dir }, 'opening tdlib session')
     this.client = createTdClient({
       apiId: cfg.tgApiId,
       apiHash: cfg.tgApiHash,
@@ -98,6 +99,7 @@ export class AccountRuntime {
       }
     })
     this.client.on('close', () => {
+      this.log.info('tdlib session closed')
       this.client = null
       if (this.auth.step !== 'error') this.setAuth({ step: 'closed' })
     })
@@ -129,26 +131,52 @@ export class AccountRuntime {
 
   // ----------------------------------------------------------------- auth
 
+  /** Run an auth call with logging; tdlib's error message is passed on to the UI. */
+  private async authCall(what: string, q: Td.$Function, meta: Record<string, unknown> = {}): Promise<void> {
+    this.log.info({ ...meta, step: this.auth.step }, `auth: ${what}`)
+    try {
+      await this.invoke(q as never)
+      this.log.debug(`auth: ${what} accepted`)
+    } catch (e) {
+      const err = e as { code?: number; message?: string }
+      this.log.warn({ code: err.code, err: errMessage(e) }, `auth: ${what} failed`)
+      throw e
+    }
+  }
+
   async submitPhone(phone: string): Promise<void> {
-    await this.invoke({ _: 'setAuthenticationPhoneNumber', phone_number: phone })
+    const cleaned = phone.replace(/[^\d+]/g, '')
+    await this.authCall('submitting phone number', { _: 'setAuthenticationPhoneNumber', phone_number: cleaned }, { phone: maskPhone(cleaned) })
   }
   async requestQr(): Promise<void> {
-    await this.invoke({ _: 'requestQrCodeAuthentication', other_user_ids: [] })
+    await this.authCall('requesting QR code login', { _: 'requestQrCodeAuthentication', other_user_ids: [] })
+  }
+  async resendCode(): Promise<void> {
+    await this.authCall('requesting a new code', { _: 'resendAuthenticationCode' })
   }
   async submitCode(code: string): Promise<void> {
-    await this.invoke({ _: 'checkAuthenticationCode', code })
+    await this.authCall('checking login code', { _: 'checkAuthenticationCode', code: code.replace(/\s/g, '') }, { length: code.length })
   }
   async submitPassword(password: string): Promise<void> {
-    await this.invoke({ _: 'checkAuthenticationPassword', password })
+    await this.authCall('checking 2FA password', { _: 'checkAuthenticationPassword', password })
   }
   async submitEmail(email: string): Promise<void> {
-    await this.invoke({ _: 'setAuthenticationEmailAddress', email_address: email })
+    await this.authCall('submitting login email', { _: 'setAuthenticationEmailAddress', email_address: email })
   }
   async submitEmailCode(code: string): Promise<void> {
-    await this.invoke({ _: 'checkAuthenticationEmailCode', code: { _: 'emailAddressAuthenticationCode', code } })
+    await this.authCall('checking email code', { _: 'checkAuthenticationEmailCode', code: { _: 'emailAddressAuthenticationCode', code } })
   }
 
   private onAuthState(s: Td.AuthorizationState): void {
+    if (s._ === 'authorizationStateWaitCode') {
+      const ci = s.code_info
+      this.log.info(
+        { state: s._, delivery: codeTypeName(ci.type), next: ci.next_type ? codeTypeName(ci.next_type) : null, resendInSec: ci.timeout },
+        `auth: waiting for login code (${describeDelivery(ci.type)})`,
+      )
+    } else {
+      this.log.info({ state: s._ }, 'auth: state changed')
+    }
     switch (s._) {
       case 'authorizationStateWaitTdlibParameters':
         return this.setAuth({ step: 'starting' })
@@ -157,7 +185,13 @@ export class AccountRuntime {
       case 'authorizationStateWaitOtherDeviceConfirmation':
         return this.setAuth({ step: 'qr', link: s.link })
       case 'authorizationStateWaitCode':
-        return this.setAuth({ step: 'code', codeType: s.code_info.type._, phone: s.code_info.phone_number })
+        return this.setAuth({
+          step: 'code',
+          phone: s.code_info.phone_number,
+          delivery: codeDelivery(s.code_info.type),
+          next: s.code_info.next_type ? codeDelivery(s.code_info.next_type) : null,
+          resendAt: Date.now() + s.code_info.timeout * 1000,
+        })
       case 'authorizationStateWaitPassword':
         return this.setAuth({ step: 'password', hint: s.password_hint })
       case 'authorizationStateWaitEmailAddress':
@@ -166,6 +200,13 @@ export class AccountRuntime {
         return this.setAuth({ step: 'email_code' })
       case 'authorizationStateWaitRegistration':
         return this.setAuth({ step: 'error', message: 'This phone number has no Telegram account. Sign up in an official app first.' })
+      case 'authorizationStateWaitPremiumPurchase':
+        this.log.warn({ state: s._ }, 'auth: Telegram requires a Premium purchase to log in with this number via SMS')
+        return this.setAuth({
+          step: 'error',
+          message:
+            'Telegram will only send an SMS code to this number after a Telegram Premium purchase. Sign in with a QR code instead (scan it from a phone where you are already logged in).',
+        })
       case 'authorizationStateReady':
         this.setAuth({ step: 'ready' })
         void this.onReady().catch((e) => this.log.error({ err: errMessage(e) }, 'post-login setup failed'))
@@ -175,12 +216,14 @@ export class AccountRuntime {
       case 'authorizationStateClosed':
         return this.setAuth({ step: 'closed' })
       default:
-        return
+        this.log.warn({ state: (s as { _: string })._ }, 'auth: unsupported authorization state')
+        return this.setAuth({ step: 'error', message: `Telegram asked for an unsupported login step (${(s as { _: string })._}). Try signing in with a QR code.` })
     }
   }
 
   private async onReady(): Promise<void> {
     const me = await this.invoke({ _: 'getMe' })
+    this.log.info({ tgUserId: me.id }, 'signed in to Telegram; logging started')
     this.svc.db
       .prepare("UPDATE accounts SET tg_user_id = ?, phone = ?, state = 'active' WHERE account_id = ?")
       .run(me.id, me.phone_number || null, this.id)
@@ -205,6 +248,7 @@ export class AccountRuntime {
         }
       }
     }
+    this.log.info({ chats: this.chatKinds.size }, 'chat list loaded')
     this.scheduleBackgroundJobs()
   }
 
@@ -227,6 +271,7 @@ export class AccountRuntime {
   // -------------------------------------------------------------- updates
 
   private onUpdate(u: Td.Update): void {
+    if (this.log.isLevelEnabled('trace')) this.log.trace({ update: u._ }, 'tdlib update')
     switch (u._) {
       case 'updateAuthorizationState':
         return this.onAuthState(u.authorization_state)
@@ -266,6 +311,7 @@ export class AccountRuntime {
         // Only permanent deletions count; cache evictions are not deletions.
         if (!u.is_permanent || u.from_cache) return
         const rowids = this.svc.merge.markDeleted(this.id, u.chat_id, u.message_ids, 'live_event')
+        this.log.debug({ chatId: u.chat_id, count: u.message_ids.length, known: rowids.length }, 'messages deleted')
         if (rowids.length) {
           this.svc.media.pinForMessages(rowids)
           this.detector?.onDeleted(u.chat_id, rowids)
@@ -335,7 +381,10 @@ export class AccountRuntime {
       { accountId: this.id, chatId: m.chat_id, chatKind: kind, messageKind: rec.kind, selfDestructing: rec.selfDestructing },
       res.mediaIds,
     )
-    if (res.inserted) this.svc.bus.emit({ type: 'message', accountId: this.id, chatId: m.chat_id })
+    if (res.inserted) {
+      this.log.debug({ chatId: m.chat_id, messageId: m.id, kind: rec.kind }, 'message logged')
+      this.svc.bus.emit({ type: 'message', accountId: this.id, chatId: m.chat_id })
+    }
   }
 
   private handleEdit(chatId: number, messageId: number, content: Td.MessageContent): void {
@@ -419,4 +468,44 @@ export class AccountRuntime {
     const s = this.backfills.get(chatId)
     if (s?.state === 'running') s.state = 'cancelled'
   }
+}
+
+// ------------------------------------------------------------ auth helpers
+
+function codeTypeName(t: Td.AuthenticationCodeType): string {
+  return t._.replace('authenticationCodeType', '')
+}
+
+function codeDelivery(t: Td.AuthenticationCodeType): CodeDelivery {
+  const d: CodeDelivery = { type: codeTypeName(t), length: 'length' in t ? t.length : 0 }
+  if (t._ === 'authenticationCodeTypeMissedCall') d.phonePrefix = t.phone_number_prefix
+  if (t._ === 'authenticationCodeTypeFragment') d.url = t.url
+  if (t._ === 'authenticationCodeTypeSmsWord') d.firstLetters = t.first_letter
+  if (t._ === 'authenticationCodeTypeSmsPhrase') d.firstLetters = t.first_word
+  return d
+}
+
+function describeDelivery(t: Td.AuthenticationCodeType): string {
+  switch (t._) {
+    case 'authenticationCodeTypeTelegramMessage':
+      return 'sent as a Telegram message to your other logged-in devices, not by SMS'
+    case 'authenticationCodeTypeSms':
+    case 'authenticationCodeTypeSmsWord':
+    case 'authenticationCodeTypeSmsPhrase':
+      return 'sent by SMS'
+    case 'authenticationCodeTypeCall':
+      return 'by phone call'
+    case 'authenticationCodeTypeFlashCall':
+    case 'authenticationCodeTypeMissedCall':
+      return 'by missed call'
+    case 'authenticationCodeTypeFragment':
+      return 'via fragment.com'
+    default:
+      return `via ${codeTypeName(t)} (official apps only; resend to get another method)`
+  }
+}
+
+/** For logs: keep the country/prefix and the last two digits. */
+function maskPhone(p: string): string {
+  return p.length <= 6 ? '***' : `${p.slice(0, 3)}***${p.slice(-2)}`
 }

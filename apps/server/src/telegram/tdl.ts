@@ -1,8 +1,32 @@
 import os from 'node:os'
 import * as tdl from 'tdl'
 import { getTdjson } from 'prebuilt-tdlib'
+import type { Logger } from '../log.ts'
 
 let configured = false
+
+/**
+ * Route tdlib's internal log into ours. Verbosity follows SAFETYGRAM_LOG_LEVEL
+ * (errors at info, warnings at debug, tdlib info at trace) unless
+ * SAFETYGRAM_TDLIB_VERBOSITY (0-5) overrides it.
+ */
+export function configureTdlib(logLevel: string, log: Logger): void {
+  if (configured) return
+  const override = process.env.SAFETYGRAM_TDLIB_VERBOSITY
+  const verbosity = override !== undefined && override !== '' ? Number(override) : logLevel === 'trace' ? 3 : logLevel === 'debug' ? 2 : 1
+  tdl.configure({ tdjson: getTdjson(), verbosityLevel: verbosity })
+  // Send tdlib's log only through the callback below (not raw to stderr).
+  tdl.execute({ _: 'setLogStream', log_stream: { _: 'logStreamEmpty' } })
+  tdl.setLogMessageCallback(verbosity, (level, message) => {
+    const msg = message.trim()
+    // tdlib's "warnings" (2) are mostly routine connection chatter.
+    if (level === 0) log.error({ tdlibLevel: level }, msg)
+    else if (level === 1) log.warn({ tdlibLevel: level }, msg)
+    else log.debug({ tdlibLevel: level }, msg)
+  })
+  configured = true
+  log.debug({ verbosity }, 'tdlib configured')
+}
 
 export interface TdClientOptions {
   apiId: number

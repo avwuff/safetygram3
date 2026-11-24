@@ -1,8 +1,8 @@
-import type { AccountDTO, AuthStep } from '@safetygram/shared'
+import type { AccountDTO, AuthStep, CodeDelivery } from '@safetygram/shared'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { Pause, Pencil, Play, Plus, QrCode, UserRound } from 'lucide-react'
 import QRCode from 'qrcode'
-import { type FormEvent, useEffect, useState } from 'react'
+import { type FormEvent, type ReactNode, useEffect, useState } from 'react'
 import { Badge, Button, Card, Empty, ErrorBox, Field, Input, Modal, PageHeader, Spinner } from '../components/ui'
 import { api } from '../lib/api'
 import { fmtFull } from '../lib/format'
@@ -25,8 +25,86 @@ function QrImage({ link }: { link: string }) {
   return src ? <img src={src} alt="Login QR code" className="mx-auto size-60 rounded-lg bg-white p-2" /> : <Spinner />
 }
 
+function deliveryText(d: CodeDelivery, phone: string): ReactNode {
+  switch (d.type) {
+    case 'TelegramMessage':
+      return (
+        <>
+          Telegram sent the code <b>as a message inside the Telegram app</b> on your other devices (phone or desktop), not by SMS. Look for a chat from{' '}
+          <b>Telegram</b> (blue check mark) in your chat list.
+        </>
+      )
+    case 'Sms':
+      return <>Telegram sent the code by SMS to {phone}.</>
+    case 'SmsWord':
+      return <>Telegram sent an SMS to {phone} with a word{d.firstLetters ? ` starting with “${d.firstLetters}”` : ''}. Enter that word.</>
+    case 'SmsPhrase':
+      return <>Telegram sent an SMS to {phone} with a phrase{d.firstLetters ? ` starting with “${d.firstLetters}”` : ''}. Enter that phrase.</>
+    case 'Call':
+      return <>Telegram is calling {phone} and will read the code out.</>
+    case 'FlashCall':
+    case 'MissedCall':
+      return (
+        <>
+          Telegram will give {phone} a missed call. Enter the last {d.length || 'few'} digits of the number that called
+          {d.phonePrefix ? ` (it starts with ${d.phonePrefix})` : ''}.
+        </>
+      )
+    case 'Fragment':
+      return (
+        <>
+          The code was sent through Fragment.{' '}
+          {d.url && (
+            <a href={d.url} target="_blank" rel="noreferrer" className="underline">
+              Open Fragment
+            </a>
+          )}
+        </>
+      )
+    default:
+      return (
+        <>
+          Telegram chose a delivery method ({d.type}) that only works in the official mobile apps. Click <b>Resend code</b> to get it another way, or use a QR code.
+        </>
+      )
+  }
+}
+
+function CodeHelp({ phone, delivery }: { phone: string; delivery: CodeDelivery }) {
+  return <p className="text-sm text-zinc-600 dark:text-zinc-400">{deliveryText(delivery, phone)}</p>
+}
+
+const NEXT_LABEL: Record<string, string> = {
+  Sms: 'Send by SMS',
+  SmsWord: 'Send by SMS',
+  SmsPhrase: 'Send by SMS',
+  Call: 'Call me',
+  FlashCall: 'Call me',
+  MissedCall: 'Call me',
+  Fragment: 'Send via Fragment',
+  TelegramMessage: 'Resend in Telegram',
+}
+
+function ResendButton({ next, resendAt, busy, onClick }: { next: CodeDelivery | null; resendAt: number; busy: boolean; onClick: () => void }) {
+  const [nowMs, setNowMs] = useState(Date.now())
+  useEffect(() => {
+    if (nowMs >= resendAt) return
+    const t = setInterval(() => setNowMs(Date.now()), 1000)
+    return () => clearInterval(t)
+  }, [nowMs, resendAt])
+  if (!next) return null
+  const wait = Math.ceil((resendAt - nowMs) / 1000)
+  return (
+    <Button type="button" busy={busy} disabled={wait > 0} onClick={onClick}>
+      {NEXT_LABEL[next.type] ?? 'Resend code'}
+      {wait > 0 ? ` (${wait}s)` : ''}
+    </Button>
+  )
+}
+
 function AuthFlow({ account }: { account: AccountDTO }) {
   const [value, setValue] = useState('')
+  const [changingNumber, setChangingNumber] = useState(false)
   const submit = useMutation({
     mutationFn: (v: { step: string; value: string }) => api.post(`/api/accounts/${account.id}/auth/${v.step}`, { value: v.value }),
     onSuccess: () => setValue(''),
@@ -37,7 +115,7 @@ function AuthFlow({ account }: { account: AccountDTO }) {
     submit.mutate({ step, value })
   }
 
-  let body: React.ReactNode
+  let body: ReactNode
   switch (auth.step) {
     case 'starting':
       body = (
@@ -72,14 +150,64 @@ function AuthFlow({ account }: { account: AccountDTO }) {
       )
       break
     case 'code':
-      body = (
-        <form onSubmit={send('code')} className="space-y-3">
-          <Field label="Login code" hint={`Sent to ${auth.phone} (${auth.codeType.replace('authenticationCodeType', '')}).`}>
-            <Input autoFocus value={value} onChange={(e) => setValue(e.target.value)} inputMode="numeric" autoComplete="one-time-code" />
+      body = changingNumber ? (
+        <form
+          onSubmit={(e) => {
+            e.preventDefault()
+            submit.mutate({ step: 'phone', value }, { onSuccess: () => setChangingNumber(false) })
+          }}
+          className="space-y-3"
+        >
+          <Field label="Phone number" hint="International format, e.g. +1 555 123 4567.">
+            <Input autoFocus value={value} onChange={(e) => setValue(e.target.value)} placeholder="+1…" inputMode="tel" />
           </Field>
-          <Button type="submit" variant="primary" busy={submit.isPending} disabled={!value.trim()}>
-            Sign in
-          </Button>
+          <div className="flex gap-2">
+            <Button type="submit" variant="primary" busy={submit.isPending} disabled={!value.trim()}>
+              Send code
+            </Button>
+            <Button type="button" variant="ghost" onClick={() => setChangingNumber(false)}>
+              Back
+            </Button>
+          </div>
+        </form>
+      ) : (
+        <form onSubmit={send('code')} className="space-y-3">
+          <CodeHelp phone={auth.phone} delivery={auth.delivery} />
+          <Field label={auth.delivery.type === 'SmsWord' ? 'Word from the SMS' : auth.delivery.type === 'SmsPhrase' ? 'Phrase from the SMS' : 'Login code'}>
+            <Input
+              autoFocus
+              value={value}
+              onChange={(e) => setValue(e.target.value)}
+              inputMode={auth.delivery.type.startsWith('SmsW') || auth.delivery.type === 'SmsPhrase' ? 'text' : 'numeric'}
+              autoComplete="one-time-code"
+              maxLength={auth.delivery.length || undefined}
+              placeholder={auth.delivery.length ? '•'.repeat(auth.delivery.length) : undefined}
+            />
+          </Field>
+          <div className="flex flex-wrap gap-2">
+            <Button type="submit" variant="primary" busy={submit.isPending && submit.variables?.step === 'code'} disabled={!value.trim()}>
+              Sign in
+            </Button>
+            <ResendButton
+              next={auth.next}
+              resendAt={auth.resendAt}
+              busy={submit.isPending && submit.variables?.step === 'resend'}
+              onClick={() => submit.mutate({ step: 'resend', value: '' })}
+            />
+            <Button type="button" variant="ghost" onClick={() => submit.mutate({ step: 'qr', value: '' })}>
+              <QrCode className="size-4" /> Use a QR code
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              onClick={() => {
+                setValue('')
+                setChangingNumber(true)
+              }}
+            >
+              Change number
+            </Button>
+          </div>
         </form>
       )
       break

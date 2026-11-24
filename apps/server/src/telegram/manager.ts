@@ -35,12 +35,17 @@ export class AccountManager {
   }
 
   async startAll(): Promise<void> {
-    for (const row of this.rows()) {
-      if (row.state === 'active' || row.state === 'setup') {
-        await this.runtimeFor(row)
-          .start()
-          .catch((e) => this.svc.log.error({ account: row.account_id, err: errMessage(e) }, 'failed to start account'))
+    const rows = this.rows()
+    if (rows.length === 0) this.svc.log.info('no Telegram accounts yet: add one under Accounts in the web UI')
+    for (const row of rows) {
+      if (row.state !== 'active' && row.state !== 'setup') {
+        this.svc.log.info({ account: row.account_id, state: row.state }, 'account not started (paused or signed out)')
+        continue
       }
+      this.svc.log.info({ account: row.account_id, label: row.label }, 'starting Telegram session')
+      await this.runtimeFor(row)
+        .start()
+        .catch((e) => this.svc.log.error({ account: row.account_id, err: errMessage(e) }, 'failed to start account'))
     }
   }
 

@@ -40,6 +40,7 @@ services:
       # opened without it.
       SAFETYGRAM_SECRET: ${SAFETYGRAM_SECRET:?set SAFETYGRAM_SECRET in .env}
       SAFETYGRAM_LOG_LEVEL: ${SAFETYGRAM_LOG_LEVEL:-info}
+      SAFETYGRAM_TDLIB_VERBOSITY: ${SAFETYGRAM_TDLIB_VERBOSITY:-}
 
     volumes:
       # Main data: SQLite database, tdlib sessions (one folder per account), backups.

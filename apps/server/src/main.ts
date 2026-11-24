@@ -13,11 +13,13 @@ import { MediaStore } from './media/store.ts'
 import type { Services } from './services.ts'
 import { SettingsStore } from './settings.ts'
 import { AccountManager } from './telegram/manager.ts'
+import { configureTdlib } from './telegram/tdl.ts'
 
 async function main(): Promise<void> {
   const cfg = loadConfig()
   const log = createLogger(cfg.logLevel)
-  log.info({ dataDir: cfg.dataDir, mediaDir: cfg.mediaDir }, 'starting Safetygram')
+  log.info({ dataDir: cfg.dataDir, mediaDir: cfg.mediaDir, logLevel: log.level }, 'starting Safetygram')
+  if (!cfg.tgApiId || !cfg.tgApiHash) log.warn('TG_API_ID / TG_API_HASH are not set: Telegram accounts cannot connect')
 
   const db = openDb(cfg.dbFile)
   const settings = new SettingsStore(db)
@@ -30,8 +32,10 @@ async function main(): Promise<void> {
   const svc: Services = { cfg, db, log, settings, merge, media, events, dir, bus, watcher }
 
   const accounts = new AccountManager(svc)
+  configureTdlib(log.level, log.child({ mod: 'tdlib' }))
   const app = await buildServer({ svc, accounts })
   await app.listen({ host: cfg.listenHost, port: cfg.listenPort })
+  log.info(`web UI listening on http://${cfg.listenHost}:${cfg.listenPort}`)
 
   media.startSweeper()
   events.startDigest()

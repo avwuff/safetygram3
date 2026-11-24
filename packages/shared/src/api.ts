@@ -6,7 +6,16 @@ export type AccountState = 'setup' | 'active' | 'paused' | 'logged_out'
 export type AuthStep =
   | { step: 'starting' }
   | { step: 'phone' }
-  | { step: 'code'; codeType: string; phone: string }
+  | {
+      step: 'code'
+      phone: string
+      /** How this code was delivered. */
+      delivery: CodeDelivery
+      /** How a resent code would be delivered, if resending is possible. */
+      next: CodeDelivery | null
+      /** Epoch ms after which "resend" is allowed. */
+      resendAt: number
+    }
   | { step: 'password'; hint: string }
   | { step: 'qr'; link: string }
   | { step: 'email'; pattern?: string }
@@ -15,6 +24,19 @@ export type AuthStep =
   | { step: 'ready' }
   | { step: 'closed' }
   | { step: 'error'; message: string }
+
+export interface CodeDelivery {
+  /** tdlib type without the `authenticationCodeType` prefix, e.g. 'TelegramMessage', 'Sms'. */
+  type: string
+  /** Expected code length, 0 if unknown. */
+  length: number
+  /** Missed call: the calling number starts with this prefix; enter the remaining digits. */
+  phonePrefix?: string
+  /** Fragment: where to read the code. */
+  url?: string
+  /** SMS word/phrase: first letter(s) hint. */
+  firstLetters?: string
+}
 
 export interface AccountDTO {
   id: number
