@@ -1,7 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
-import type { TdFileOps } from '../src/media/service.ts'
+import { FileMismatchError, StaleFileRefError, type TdFileOps } from '../src/media/service.ts'
 import { serverToTdMessageId } from '../src/util.ts'
 import { fakeClock, tempDir, testServices } from './helpers.ts'
 
@@ -10,12 +10,12 @@ function fakeOps(contents: Record<number, string>) {
   const deleted: number[] = []
   const downloaded: number[] = []
   const ops: TdFileOps = {
-    async download(fileId) {
+    async download({ fileId }) {
       downloaded.push(fileId)
       if (!(fileId in contents)) return null
       const p = path.join(dir, `f${fileId}`)
       fs.writeFileSync(p, contents[fileId]!)
-      return p
+      return { path: p, fileId }
     },
     async deleteLocal(fileId) {
       deleted.push(fileId)
@@ -143,5 +143,61 @@ describe('MediaService', () => {
     svc.media.handleMessageMedia({ accountId: 1, chatId: 10, chatKind: 'private', messageKind: 'photo' }, r.mediaIds)
     await svc.media.idle()
     expect(svc.db.prepare('SELECT state FROM media').get()).toEqual({ state: 'unavailable' })
+  })
+
+  it('re-checks files stored before verification and replaces a wrong one', async () => {
+    const { svc, live } = setup()
+    const { ops } = fakeOps({ 1: 'MESSAGE-PHOTO', 2: 'REAL-AVATAR' })
+    svc.media.attach(1, ops)
+    // A message photo, downloaded correctly.
+    const r = svc.merge.upsertMessage(1, live, { chatId: 10, messageId: 1, date: 1, isOutgoing: false, kind: 'photo', text: null, media: [photo(1, 'msg')] })
+    svc.media.handleMessageMedia({ accountId: 1, chatId: 10, chatKind: 'private', messageKind: 'photo' }, r.mediaIds)
+    await svc.media.idle()
+    // A profile photo that (before this fix) got the message photo's bytes.
+    svc.merge.observeUser(1, live, { userId: 10, userType: 'regular', firstName: 'A', photo: { role: 'main', kind: 'profile_photo', tgUniqueId: 'avatar', tgFileId: 2 } })
+    const avatarId = (svc.db.prepare('SELECT photo_media_id id FROM users WHERE user_id = 10').get() as { id: number }).id
+    const msgSha = (svc.db.prepare('SELECT sha256 FROM media WHERE id = ?').get(r.mediaIds[0]) as { sha256: Buffer }).sha256
+    svc.db.prepare("UPDATE media SET state = 'stored', sha256 = ?, ext = 'jpg', verified = 0 WHERE id = ?").run(msgSha, avatarId)
+
+    svc.media.handleIdentityPhoto(1, avatarId, true)
+    await svc.media.idle()
+    const fixed = svc.db.prepare('SELECT verified FROM media WHERE id = ?').get(avatarId)
+    expect(fixed).toEqual({ verified: 1 })
+    expect(fs.readFileSync(svc.media.filePath(avatarId)!.path, 'utf8')).toBe('REAL-AVATAR')
+    // The message photo's file (shared bytes) is untouched.
+    expect(fs.readFileSync(svc.media.filePath(r.mediaIds[0]!)!.path, 'utf8')).toBe('MESSAGE-PHOTO')
+  })
+
+  it('a mismatched download is rejected, a stale reference waits', async () => {
+    const { svc, live } = setup()
+    let mode: 'mismatch' | 'stale' = 'mismatch'
+    svc.media.attach(1, {
+      async download(ref) {
+        if (mode === 'mismatch') throw new FileMismatchError(ref.uniqueId ?? '', 'someone-else')
+        throw new StaleFileRefError(ref.mediaId)
+      },
+      async deleteLocal() {},
+    })
+    const add = (i: number) => {
+      const r = svc.merge.upsertMessage(1, live, { chatId: 10, messageId: i, date: i, isOutgoing: false, kind: 'photo', text: null, media: [photo(i, `u${i}`)] })
+      svc.media.handleMessageMedia({ accountId: 1, chatId: 10, chatKind: 'private', messageKind: 'photo' }, r.mediaIds)
+      return r.mediaIds[0]!
+    }
+    const a = add(1)
+    await svc.media.idle()
+    mode = 'stale'
+    const b = add(2)
+    await svc.media.idle()
+    const st = (id: number) => (svc.db.prepare('SELECT state FROM media WHERE id = ?').get(id) as { state: string }).state
+    expect(st(a)).toBe('failed')
+    expect(st(b)).toBe('pending')
+    expect(svc.media.filePath(a)).toBeNull()
+  })
+
+  it('records which tdlib session issued a file id', () => {
+    const { svc, live } = setup()
+    svc.merge.setFileSession(1, 'session-A')
+    svc.merge.upsertMessage(1, live, { chatId: 10, messageId: 1, date: 1, isOutgoing: false, kind: 'photo', text: null, media: [{ ...photo(5, 'x'), tgRemoteId: 'REMOTE' }] })
+    expect(svc.db.prepare('SELECT tg_file_id, session_id, tg_remote_id FROM media_tg').get()).toEqual({ tg_file_id: 5, session_id: 'session-A', tg_remote_id: 'REMOTE' })
   })
 })

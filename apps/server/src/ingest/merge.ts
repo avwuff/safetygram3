@@ -83,6 +83,14 @@ export class MergeEngine {
 
   // ---------------------------------------------------------------- sources
 
+  /** tdlib session that currently issues file ids for each account. */
+  private readonly fileSessions = new Map<number, string>()
+
+  /** Called when an account's tdlib client starts: file ids from now on belong to `sessionId`. */
+  setFileSession(accountId: number, sessionId: string): void {
+    this.fileSessions.set(accountId, sessionId)
+  }
+
   liveSource(accountId: number): number {
     const row = this.s("SELECT id FROM sources WHERE account_id = ? AND kind = 'live'").get(accountId) as { id: number } | undefined
     if (row) return row.id
@@ -129,8 +137,10 @@ export class MergeEngine {
       }
       if (ref.tgFileId) {
         this.s(
-          'INSERT INTO media_tg (media_id, account_id, tg_file_id) VALUES (?, ?, ?) ON CONFLICT DO UPDATE SET tg_file_id = excluded.tg_file_id',
-        ).run(row.id, accountId, ref.tgFileId)
+          `INSERT INTO media_tg (media_id, account_id, tg_file_id, tg_remote_id, session_id) VALUES (?, ?, ?, ?, ?)
+           ON CONFLICT DO UPDATE SET tg_file_id = excluded.tg_file_id, session_id = excluded.session_id,
+             tg_remote_id = coalesce(excluded.tg_remote_id, tg_remote_id)`,
+        ).run(row.id, accountId, ref.tgFileId, ref.tgRemoteId ?? null, this.fileSessions.get(accountId) ?? null)
       }
       return { mediaId: row.id, isNew, state: row.state }
     })
