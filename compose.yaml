@@ -19,9 +19,6 @@ services:
     restart: unless-stopped
     init: true
 
-    # Files are written as this host user, so the host folders stay owned by you.
-    user: "${PUID:-1000}:${PGID:-1000}"
-
     ports:
       # Local only by default. Put a reverse proxy with TLS in front of it
       # if it should be reachable from other machines.
@@ -29,6 +26,12 @@ services:
 
     environment:
       TZ: ${TZ:-UTC}
+      # Safetygram runs as this host user/group, so files in the host folders
+      # stay owned by you. The container starts as root only long enough to fix
+      # ownership of the data folders (Docker creates missing ones as root),
+      # then drops to this user.
+      PUID: ${PUID:-1000}
+      PGID: ${PGID:-1000}
       # Your own app credentials from https://my.telegram.org (required).
       TG_API_ID: ${TG_API_ID:?set TG_API_ID in .env}
       TG_API_HASH: ${TG_API_HASH:?set TG_API_HASH in .env}

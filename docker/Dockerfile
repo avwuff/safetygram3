@@ -56,9 +56,13 @@ ENV NODE_ENV=production \
     SAFETYGRAM_IMPORTS_DIR=/imports \
     SAFETYGRAM_WEB_DIR=/app/apps/web/dist
 
-# Runs as whatever user compose.yaml sets (PUID:PGID); make the default dirs
-# usable for any uid in case no bind mounts are given.
-RUN mkdir -p /data/media /imports && chmod 0777 /data /data/media
+RUN mkdir -p /data/media /imports
+
+# Starts as root, fixes ownership of /data and /data/media, then drops to
+# PUID:PGID (see entrypoint.sh). The sed strips CRLFs from Windows checkouts.
+COPY docker/entrypoint.sh /usr/local/bin/safetygram-entrypoint
+RUN sed -i 's/\r$//' /usr/local/bin/safetygram-entrypoint && chmod 0755 /usr/local/bin/safetygram-entrypoint
+ENTRYPOINT ["/usr/local/bin/safetygram-entrypoint"]
 
 VOLUME ["/data"]
 EXPOSE 40490
