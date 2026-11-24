@@ -11,6 +11,11 @@ export type ImportItem =
   | { t: 'self'; userId: number; name?: string | null }
   /** Start of a new phase (for progress display). Not counted. */
   | { t: 'phase'; phase: string; total?: number | null }
+  /**
+   * Move the messages only this import knows from one chat to another (an
+   * earlier run of it placed the chat elsewhere). Idempotent. Not counted.
+   */
+  | { t: 'relocate'; fromChatId: number; toChatId: number }
   /** `at` is unix ms: when the backup saw this identity. */
   | { t: 'user'; patch: UserPatch; at: number }
   | { t: 'chat'; rec: ChatRecord; at: number }
@@ -35,6 +40,8 @@ export interface ImportTarget {
 
 export interface ImportContext {
   accountId: number
+  /** This import's `sources` row. */
+  sourceId: number
   /** The target account's own Telegram user id, if it is logged in. */
   accountUserId: number | null
   /** The target account's own display name, if known (HTML exports match senders by name). */

@@ -324,6 +324,7 @@ export class ImportManager {
     }
     const ctx: ImportContext = {
       accountId,
+      sourceId: id,
       accountUserId,
       accountName,
       db,
@@ -362,7 +363,7 @@ export class ImportManager {
                 const rec = item.rec
                 if (item.tempFiles) temps.push(...item.tempFiles)
                 const res = merge.upsertMessage(accountId, id, rec, rec.date * 1000)
-                let changed = res.versionAdded || res.mediaIds.length > 0
+                let changed = res.versionAdded || res.mediaIds.length > 0 || !!res.reattributed
                 for (const v of item.versions ?? []) if (normalizeText(v.text) && merge.addVersion(res.rowid, id, v.text, v.at, null)) changed = true
                 if (res.deletedNow) {
                   c.deletions++
@@ -431,6 +432,12 @@ export class ImportManager {
           progress.total = item.total ?? null
           save()
           this.emit(id, true)
+          continue
+        }
+        if (item.t === 'relocate') {
+          await flush()
+          const r = merge.relocateSourceMessages(accountId, id, item.fromChatId, item.toChatId)
+          if (r.moved || r.dropped) this.log.info({ id, ...item, ...r }, 'moved messages placed elsewhere by an earlier run of this import')
           continue
         }
         if (item.t === 'self') {
