@@ -8,6 +8,7 @@ import { AccountWatcher } from './detect/accounts.ts'
 import { Directory } from './directory.ts'
 import { MergeEngine } from './ingest/merge.ts'
 import { createLogger } from './log.ts'
+import { runPreflight } from './preflight.ts'
 import { MediaService } from './media/service.ts'
 import { MediaStore } from './media/store.ts'
 import type { Services } from './services.ts'
@@ -20,6 +21,7 @@ async function main(): Promise<void> {
   const log = createLogger(cfg.logLevel)
   log.info({ dataDir: cfg.dataDir, mediaDir: cfg.mediaDir, logLevel: log.level }, 'starting Safetygram')
   if (!cfg.tgApiId || !cfg.tgApiHash) log.warn('TG_API_ID / TG_API_HASH are not set: Telegram accounts cannot connect')
+  runPreflight(cfg, log)
 
   const db = openDb(cfg.dbFile)
   const settings = new SettingsStore(db)
