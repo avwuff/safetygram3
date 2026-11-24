@@ -1,4 +1,4 @@
-import type { AccountDTO, EventDTO, StreamEvent } from '@safetygram/shared'
+import type { AccountDTO, EventDTO, ImportJobDTO, StreamEvent } from '@safetygram/shared'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { createContext, type ReactNode, useContext, useEffect, useState } from 'react'
 import { api } from './api'
@@ -47,6 +47,17 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
             void qc.invalidateQueries({ queryKey: ['messages'] })
             void qc.invalidateQueries({ queryKey: ['deleted'] })
             setToasts((t) => [e.event, ...t].slice(0, 4))
+          }
+          break
+        case 'import':
+          qc.setQueryData<{ jobs: ImportJobDTO[]; importsDir: string }>(['imports'], (d) =>
+            d ? { ...d, jobs: d.jobs.some((j) => j.id === e.job.id) ? d.jobs.map((j) => (j.id === e.job.id ? e.job : j)) : [e.job, ...d.jobs] } : d,
+          )
+          if (e.job.state !== 'running') {
+            void qc.invalidateQueries({ queryKey: ['imports'] })
+            void qc.invalidateQueries({ queryKey: ['chats'] })
+            void qc.invalidateQueries({ queryKey: ['stats'] })
+            void qc.invalidateQueries({ queryKey: ['users'] })
           }
           break
         case 'account':

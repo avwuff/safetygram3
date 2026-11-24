@@ -341,6 +341,26 @@ export class MediaService {
     }
   }
 
+  /**
+   * Copy an imported file into the store for `mediaId`. Imports ignore media
+   * policies (the bytes are kept), and the original file is never modified.
+   * Returns 'copied', or 'exists' when the media already has its bytes.
+   */
+  async storeImported(mediaId: number, localPath: string): Promise<'copied' | 'exists'> {
+    const m = this.row(mediaId)
+    if (!m) throw new Error(`media ${mediaId} not found`)
+    if (m.state === 'stored' && m.sha256 && m.ext && this.store.exists(m.sha256, m.ext)) return 'exists'
+    const ext = pickExt({ fileName: m.file_name, mime: m.mime, localPath })
+    const stored = await this.store.putFile(localPath, ext)
+    this.db
+      .prepare(
+        `UPDATE media SET state = 'stored', sha256 = ?, size = ?, ext = ?, stored_at = ?, error = NULL, verified = 1, purge_after = NULL
+         WHERE id = ?`,
+      )
+      .run(stored.sha256, stored.size, stored.ext, this.clock(), mediaId)
+    return 'copied'
+  }
+
   /** Delete a stored file unless another stored media row uses the same bytes. */
   private async removeIfUnused(sha: Buffer, ext: string, exceptId: number): Promise<void> {
     const shared = this.db.prepare("SELECT count(*) AS c FROM media WHERE sha256 = ? AND id <> ? AND state = 'stored'").get(sha, exceptId) as { c: number }

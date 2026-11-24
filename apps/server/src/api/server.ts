@@ -7,11 +7,14 @@ import {
   CHAT_KINDS,
   ChatPolicySchema,
   GlobalSettingsSchema,
+  IMPORT_FORMATS,
   type SessionDTO,
   type StreamEvent,
 } from '@safetygram/shared'
 import Fastify, { type FastifyBaseLogger, type FastifyInstance, type FastifyReply, type FastifyRequest } from 'fastify'
 import { z, ZodError } from 'zod'
+import { ImportConflictError, ImportManager } from '../import/manager.ts'
+import { ImportFormatError } from '../import/types.ts'
 import type { Services } from '../services.ts'
 import { NotFoundError, type AccountManager } from '../telegram/manager.ts'
 import { errMessage } from '../util.ts'
@@ -38,9 +41,10 @@ const flag = z
 export interface ServerDeps {
   svc: Services
   accounts: AccountManager
+  imports?: ImportManager
 }
 
-export async function buildServer({ svc, accounts }: ServerDeps): Promise<FastifyInstance> {
+export async function buildServer({ svc, accounts, imports = new ImportManager(svc) }: ServerDeps): Promise<FastifyInstance> {
   // Child logger at 'warn' suppresses per-request info logs.
   // Request logs only at debug/trace; otherwise just warnings and errors.
   const httpLevel = svc.log.isLevelEnabled('debug') ? svc.log.level : 'warn'
@@ -71,6 +75,8 @@ export async function buildServer({ svc, accounts }: ServerDeps): Promise<Fastif
     }
     if (err instanceof NotFoundError) return reply.code(404).send({ error: err.message })
     if (err instanceof HttpError) return reply.code(err.status).send({ error: err.message })
+    if (err instanceof ImportFormatError) return reply.code(400).send({ error: err.message })
+    if (err instanceof ImportConflictError) return reply.code(409).send({ error: err.message })
     const e = err as { code?: unknown; statusCode?: number }
     if (typeof e.statusCode === 'number' && e.statusCode < 500) return reply.code(e.statusCode).send({ error: errMessage(err) })
     // tdlib errors have a numeric code and are usually user errors (bad code, etc.)
@@ -346,6 +352,34 @@ export async function buildServer({ svc, accounts }: ServerDeps): Promise<Fastif
     const f = svc.media.filePath(z.object({ id }).parse(req.params).id)
     if (!f) throw new NotFoundError('media not stored')
     return sendFileWithRange(req, reply, f.path, f.mime, f.fileName)
+  })
+
+  // ----------------------------------------------------------------- imports
+
+  app.get('/api/imports', async () => ({ jobs: imports.list(), importsDir: svc.cfg.importsDir }))
+  app.get('/api/imports/candidates', async () => imports.candidates())
+  app.get('/api/imports/:id', async (req) => {
+    const job = imports.get(z.object({ id }).parse(req.params).id)
+    if (!job) throw new NotFoundError('import not found')
+    return job
+  })
+  app.post('/api/imports', async (req) => {
+    const body = z
+      .object({
+        accountId: z.number().int(),
+        path: z.string().min(1).optional(),
+        uri: z.string().min(1).optional(),
+        database: z.string().min(1).optional(),
+        format: z.enum(IMPORT_FORMATS).optional(),
+        restart: z.boolean().optional(),
+      })
+      .parse(req.body)
+    return imports.start(body)
+  })
+  app.post('/api/imports/:id/cancel', async (req) => ({ cancelled: imports.cancel(z.object({ id }).parse(req.params).id) }))
+  app.post('/api/imports/:id/resume', async (req) => {
+    const { restart } = z.object({ restart: z.boolean().optional() }).parse(req.body ?? {})
+    return imports.resume(z.object({ id }).parse(req.params).id, restart)
   })
 
   // -------------------------------------------------------------------- live

@@ -370,6 +370,8 @@ Who triggers alerts is configurable: **private-chat partners and contacts** (def
 
 ## 6. Import & deduplication (designed now, built in phase 5)
 
+> **Status (2026-11-24): built** in `apps/server/src/import/` (one reader per format, a job runner in `manager.ts`), the Import page in the web UI, and `test/import.test.ts` with synthetic fixtures. Not built yet: the dry run, the CLI, the "check against live Telegram" pass, zipped HTML exports, and creating a paused account from a backup. Readers stream their input (JSON token stream, BSON documents, SQLite iterator, HTML page by page) on the main thread with chunked transactions, not in a worker thread. Records without a Telegram unique id reuse the media a message already has in the same role. HTML exports carry message ids but no chat or user ids, so chats and senders are matched by display name, with placeholders (synthetic ids outside Telegram's ranges) when nothing matches.
+
 Every import is **attached to one account**. Where the source identifies it, the account is detected automatically: a full Telegram export's `personal_information.user_id`, or the v2 `self.id` option. Otherwise the import wizard asks. If the source's owner doesn't match the chosen account, the wizard warns before importing. Old backups can also create a *paused* account for a Telegram account you no longer log in to, so its history is still browsable.
 
 Every importer is a small adapter that **yields normalized records** (`ChatRecord`, `UserSnapshot`, `MessageRecord`, `MediaRef` pointing to a local file). It never writes to the database itself. The shared `MergeEngine` does the writing:
@@ -447,7 +449,7 @@ Tooling: pnpm workspaces, Vitest, ESLint and Prettier, and a GitHub Actions buil
 | 2 | **Media** | Policy engine, download queue, media store, retention sweeper, per-chat policy UI, "fetch now". |
 | 3 | **Detection + alerts** | Wipe classifier with replay tests, offline reconcile, deleted-account detection and sweep, bot/webhook/in-app alerts. |
 | 4 | **UI completeness** | Search, deleted feed, people history, settings, setup wizard, storage stats. |
-| 5 | **Importers** | v2 Mongo → Telegram JSON export → v1 SQLite → Telegram HTML export, each with dry runs and dedup tests built from overlapping sample data. |
+| 5 | **Importers** ✅ | v2 Mongo → Telegram JSON export → v1 SQLite → Telegram HTML export, each with dry runs and dedup tests built from overlapping sample data. |
 | 6 | **Hardening** | Backups, health checks, metrics, multi-arch image, docs. |
 
 ## 10. Open questions

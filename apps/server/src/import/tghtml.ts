@@ -1,0 +1,310 @@
+import fs from 'node:fs'
+import path from 'node:path'
+import type { ChatKind, ForwardDTO } from '@safetygram/shared'
+import { type HTMLElement, parse } from 'node-html-parser'
+import type { MediaRef, MessageRecord } from '../ingest/types.ts'
+import { serverToTdMessageId } from '../util.ts'
+import { isHtmlExportDir } from './detect.ts'
+import { type ImportContext, ImportFormatError, type ImportItem, type ImportReader, type ImportTarget } from './types.ts'
+import { filesFingerprint, isDir, isFile, namePatch, resolveExportFile, splitName, syntheticChatId, syntheticUserId } from './util.ts'
+
+/* Telegram Desktop export in HTML: chats/chat_NNN/messages*.html (or one chat folder). */
+
+export interface HtmlMessage {
+  serverId: number
+  service: boolean
+  /** Sender display name (inherited from the previous message for "joined" ones). */
+  from: string | null
+  /** unix seconds */
+  date: number | null
+  text: string | null
+  kind: string
+  media: MediaRef[]
+  replyTo: number | null
+  forwardedFrom: string | null
+  extra: Record<string, unknown> | null
+}
+
+/** "15.03.2021 12:34:56 UTC+01:00" (zone optional: then local time) → unix seconds. */
+export function parseHtmlDate(title: string | undefined | null): number | null {
+  const m = title ? /(\d{2})\.(\d{2})\.(\d{4}) (\d{2}):(\d{2}):(\d{2})(?: UTC([+-])(\d{2}):?(\d{2}))?/.exec(title) : null
+  if (!m) return null
+  const [, d, mo, y, h, mi, s, sign, oh, om] = m
+  if (sign) {
+    const utc = Date.UTC(+y!, +mo! - 1, +d!, +h!, +mi!, +s!)
+    const off = (+oh! * 60 + +om!) * 60_000 * (sign === '+' ? 1 : -1)
+    return Math.floor((utc - off) / 1000)
+  }
+  return Math.floor(new Date(+y!, +mo! - 1, +d!, +h!, +mi!, +s!).getTime() / 1000)
+}
+
+const children = (el: HTMLElement | null | undefined): HTMLElement[] =>
+  el ? (el.childNodes.filter((n) => (n as HTMLElement).tagName !== undefined && (n as HTMLElement).tagName !== null) as HTMLElement[]) : []
+const child = (el: HTMLElement | null | undefined, cls: string): HTMLElement | null => children(el).find((c) => c.classList.contains(cls)) ?? null
+const has = (el: HTMLElement, ...cls: string[]) => cls.every((c) => el.classList.contains(c))
+
+/** Text of an element with <br> as newlines and entities decoded. */
+function richText(el: HTMLElement | null): string | null {
+  if (!el) return null
+  const t = parse(el.innerHTML.replace(/<br\s*\/?>/gi, '\n')).text.replace(/^\s+|\s+$/g, '')
+  return t || null
+}
+
+const MEDIA_CLASSES: [RegExp, string][] = [
+  [/voice/, 'voice'],
+  [/audio/, 'audio'],
+  [/video_message|round/, 'video_note'],
+  [/animated|gif/, 'animation'],
+  [/video/, 'video'],
+  [/sticker/, 'sticker'],
+  [/photo/, 'photo'],
+  [/contact/, 'contact'],
+  [/location|venue/, 'location'],
+  [/poll/, 'poll'],
+  [/call/, 'call'],
+  [/game|invoice/, 'other'],
+  [/file/, 'document'],
+]
+
+function mediaKindOf(el: HTMLElement): string | null {
+  const cls = el.classList.toString()
+  for (const [re, k] of MEDIA_CLASSES) if (re.test(cls)) return k
+  return null
+}
+
+/** Parse one messages*.html page. `prevFrom` carries the sender across pages for joined messages. */
+export function parseHtmlPage(html: string, baseDir: string, prevFrom: string | null = null): { title: string | null; messages: HtmlMessage[]; lastFrom: string | null } {
+  const root = parse(html, { blockTextElements: { script: false, style: false } })
+  const title = root.querySelector('.page_header .text.bold')?.text.trim() || null
+  const out: HtmlMessage[] = []
+  let lastFrom = prevFrom
+  let lastDate: number | null = null
+  for (const el of root.querySelectorAll('div.message')) {
+    const idm = /^message(-?\d+)$/.exec(el.id ?? '')
+    if (!idm) continue
+    const serverId = Number(idm[1])
+    if (serverId <= 0) continue // date separators
+    if (has(el, 'service')) {
+      const text = richText(el.querySelector('.body.details') ?? el.querySelector('.body'))
+      out.push({ serverId, service: true, from: null, date: lastDate, text, kind: 'service', media: [], replyTo: null, forwardedFrom: null, extra: null })
+      continue
+    }
+    const body = child(el, 'body')
+    if (!body) continue
+    const dateEl = children(body).find((c) => has(c, 'date', 'details'))
+    const date = parseHtmlDate(dateEl?.getAttribute('title'))
+    if (date !== null) lastDate = date
+    const fromEl = child(body, 'from_name')
+    if (fromEl) lastFrom = richText(fromEl)
+    else if (!has(el, 'joined')) lastFrom = null
+    let content: HTMLElement = body
+    let forwardedFrom: string | null = null
+    const fwd = children(body).find((c) => has(c, 'forwarded', 'body'))
+    if (fwd) {
+      const fn = child(fwd, 'from_name')
+      forwardedFrom = fn ? (fn.childNodes.find((n) => (n as HTMLElement).tagName === undefined || (n as HTMLElement).tagName === null)?.text.trim() ?? richText(fn)) : null
+      content = fwd
+    }
+    const replyA = child(body, 'reply_to')?.querySelector('a')
+    const replyM = replyA ? /go_to_message(\d+)/.exec(replyA.getAttribute('href') ?? '') ?? /GoToMessage\((\d+)\)/.exec(replyA.getAttribute('onclick') ?? '') : null
+    let text = richText(child(content, 'text'))
+    let kind = 'text'
+    const media: MediaRef[] = []
+    let extra: Record<string, unknown> | null = null
+    const wrap = child(content, 'media_wrap')
+    if (wrap) {
+      const a = wrap.querySelector('a[href]')
+      const box = a ?? wrap.querySelector('.media') ?? children(wrap)[0] ?? null
+      const k = box ? mediaKindOf(box) ?? (box.querySelector('.media') ? mediaKindOf(box.querySelector('.media')!) : null) : null
+      if (k) {
+        kind = k
+        if (['contact', 'location', 'poll', 'call', 'other'].includes(k)) {
+          const desc = richText(wrap.querySelector('.description')) ?? richText(wrap.querySelector('.title'))
+          if (!text) text = desc
+          extra = { type: k }
+        } else {
+          const href = a?.getAttribute('href') ?? null
+          const img = a?.querySelector('img')
+          const style = img?.getAttribute('style') ?? ''
+          const w = /width:\s*(\d+)px/.exec(style)
+          const h = /height:\s*(\d+)px/.exec(style)
+          media.push({
+            role: 'main',
+            kind: k,
+            localPath: href && !/^https?:/i.test(href) ? resolveExportFile(baseDir, href) : null,
+            fileName: k === 'document' || k === 'audio' ? (richText(wrap.querySelector('.title')) ?? null) : null,
+            width: w ? Number(w[1]) : null,
+            height: h ? Number(h[1]) : null,
+          })
+        }
+      }
+    }
+    out.push({
+      serverId,
+      service: false,
+      from: lastFrom,
+      date,
+      text,
+      kind,
+      media,
+      replyTo: replyM ? Number(replyM[1]) : null,
+      forwardedFrom,
+      extra,
+    })
+  }
+  return { title, messages: out, lastFrom }
+}
+
+/** Chat folders in an export (each holds messages.html, messages2.html, ...). */
+function chatDirs(root: string): string[] {
+  if (isFile(path.join(root, 'messages.html'))) return [root]
+  const chats = path.join(root, 'chats')
+  if (!isDir(chats)) return []
+  return fs
+    .readdirSync(chats)
+    .map((n) => path.join(chats, n))
+    .filter((d) => isFile(path.join(d, 'messages.html')))
+    .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }))
+}
+
+function pages(dir: string): string[] {
+  return fs
+    .readdirSync(dir)
+    .filter((n) => /^messages\d*\.html$/.test(n))
+    .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }))
+    .map((n) => path.join(dir, n))
+}
+
+const fullNameSql = "trim(coalesce(u.first_name, '') || ' ' || coalesce(u.last_name, ''))"
+
+export async function openTgHtml(target: ImportTarget): Promise<ImportReader> {
+  if (!target.path) throw new ImportFormatError('A Telegram export is imported from a path')
+  const root = isFile(target.path) ? path.dirname(target.path) : target.path
+  if (!isHtmlExportDir(root)) throw new ImportFormatError('No messages.html or export_results.html found')
+  const dirs = chatDirs(root)
+  if (dirs.length === 0) throw new ImportFormatError('The export contains no chats')
+  const files = dirs.flatMap(pages)
+  const fingerprint = await filesFingerprint('tg_export_html', files)
+  const exportedAt = Math.floor(fs.statSync(files[0]!).mtimeMs)
+  const firstTitle = parseHtmlPage(fs.readFileSync(files[0]!, 'utf8').slice(0, 200_000), root).title
+  const label = dirs.length > 1 ? `Full account export (${dirs.length} chats)` : `Chat: ${firstTitle ?? path.basename(root)}`
+
+  return {
+    format: 'tg_export_html',
+    label,
+    fingerprint,
+    async *items(ctx: ImportContext): AsyncGenerator<ImportItem> {
+      const db = ctx.db
+      const selfId = ctx.accountUserId
+      const selfName = ctx.accountName
+      if (!selfId || !selfName) ctx.warn('The account is not logged in, so your own messages cannot be recognized in an HTML export')
+      for (const dir of dirs) {
+        if (ctx.signal.aborted) return
+        const dirPages = pages(dir)
+        // Pass 1: chat name and who speaks in it (to tell private chats from groups).
+        let title: string | null = null
+        const names = new Set<string>()
+        let carry: string | null = null
+        for (const f of dirPages) {
+          const p = parseHtmlPage(fs.readFileSync(f, 'utf8'), dir, carry)
+          carry = p.lastFrom
+          title = title ?? p.title
+          for (const m of p.messages) if (m.from) names.add(m.from)
+        }
+        const name = title ?? path.basename(dir)
+        // Not logged in: in a two-person chat named after one of them, the other one is us.
+        let me = selfName
+        if (!me && names.size === 2 && names.has(name)) me = [...names].find((n) => n !== name) ?? null
+        const others = [...names].filter((n) => n !== me)
+        yield { t: 'phase', phase: `Chat: ${name}`, total: null }
+
+        // Which chat is this? Prefer one already known by name, else a synthetic one.
+        let chatId: number
+        let kind: ChatKind
+        let peerUserId: number | null = null
+        const groupMatch = db
+          .prepare("SELECT chat_id, kind FROM chats WHERE account_id = ? AND title = ? AND kind NOT IN ('private', 'secret', 'bot')")
+          .all(ctx.accountId, name) as { chat_id: number; kind: ChatKind }[]
+        const privateMatch = db
+          .prepare(`SELECT c.chat_id, c.kind, c.peer_user_id FROM chats c JOIN users u ON u.user_id = c.peer_user_id
+                    WHERE c.account_id = ? AND c.kind IN ('private', 'bot') AND ${fullNameSql} = ?`)
+          .all(ctx.accountId, name) as { chat_id: number; kind: ChatKind; peer_user_id: number }[]
+        const looksPrivate = others.length <= 1 && (others.length === 0 || others[0] === name)
+        if (looksPrivate && privateMatch.length === 1) {
+          chatId = privateMatch[0]!.chat_id
+          kind = privateMatch[0]!.kind
+          peerUserId = privateMatch[0]!.peer_user_id
+        } else if (!looksPrivate && groupMatch.length === 1) {
+          chatId = groupMatch[0]!.chat_id
+          kind = groupMatch[0]!.kind
+        } else {
+          if (groupMatch.length + privateMatch.length > 1) ctx.warn(`Several known chats are called «${name}»; imported it as a separate chat`)
+          if (looksPrivate) {
+            peerUserId = syntheticUserId(`html|${name}`)
+            chatId = peerUserId
+            kind = 'private'
+          } else {
+            chatId = syntheticChatId(`html|${name}`)
+            kind = 'basic_group'
+          }
+        }
+        if (peerUserId && peerUserId >= 8_000_000_000_000) {
+          yield { t: 'user', at: exportedAt, patch: { userId: peerUserId, userType: 'unknown', ...splitName(name) } }
+        }
+        yield { t: 'chat', at: exportedAt, rec: { chatId, kind, peerUserId, title: kind === 'private' || kind === 'bot' ? undefined : name } }
+
+        // Senders by display name.
+        const senders = new Map<string, number | null>()
+        if (me) senders.set(me, selfId)
+        if (peerUserId) senders.set(name, peerUserId)
+        const resolve = function* (n: string): Generator<ImportItem, number | null> {
+          const known = senders.get(n)
+          if (known !== undefined) return known
+          const inChat = db
+            .prepare(`SELECT DISTINCT m.sender_user_id AS id FROM messages m JOIN users u ON u.user_id = m.sender_user_id
+                      WHERE m.account_id = ? AND m.chat_id = ? AND ${fullNameSql} = ? LIMIT 2`)
+            .all(ctx.accountId, chatId, n) as { id: number }[]
+          let id: number
+          if (inChat.length === 1) id = inChat[0]!.id
+          else {
+            id = syntheticUserId(`html|${chatId}|${n}`)
+            yield { t: 'user', at: exportedAt, patch: { userId: id, userType: 'unknown', ...namePatch(db, id, n) } }
+          }
+          senders.set(n, id)
+          return id
+        }
+
+        carry = null
+        for (const f of dirPages) {
+          if (ctx.signal.aborted) return
+          const p = parseHtmlPage(fs.readFileSync(f, 'utf8'), dir, carry)
+          carry = p.lastFrom
+          for (const m of p.messages) {
+            if (m.date === null) {
+              ctx.warn('Skipped messages without a date')
+              continue
+            }
+            const senderUserId = m.from ? yield* resolve(m.from) : null
+            const outgoing = m.from !== null && m.from === me
+            const forward: ForwardDTO | null = m.forwardedFrom !== null ? { type: 'unknown', name: m.forwardedFrom, date: 0 } : null
+            const rec: MessageRecord = {
+              chatId,
+              messageId: serverToTdMessageId(m.serverId),
+              date: m.date,
+              senderUserId,
+              isOutgoing: outgoing,
+              kind: m.kind,
+              text: m.text,
+              replyTo: m.replyTo ? { chatId, messageId: serverToTdMessageId(m.replyTo) } : null,
+              forward,
+              extra: m.extra,
+              media: m.media,
+              versionless: m.service,
+            }
+            yield { t: 'message', rec }
+          }
+        }
+      }
+    },
+  }
+}

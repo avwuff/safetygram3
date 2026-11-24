@@ -27,7 +27,7 @@ Open <http://127.0.0.1:40490>, choose an admin password, then go to **Accounts �
 |--------------------------|---------------|----------|
 | `SAFETYGRAM_DATA_DIR`    | `/data`       | `safetygram.db` (SQLite), `tdlib/<account>/` sessions. **Must be a local filesystem.** |
 | `SAFETYGRAM_MEDIA_DIR`   | `/data/media` | Media files, content-addressed (`ab/cd/<sha256>.<ext>`). Can sit on a different disk or a NAS share. |
-| `SAFETYGRAM_IMPORTS_DIR` | `/imports`    | Read-only drop folder for backups to import (coming later). |
+| `SAFETYGRAM_IMPORTS_DIR` | `/imports`    | Read-only drop folder for backups to import (see [Importing backups](#importing-backups)). |
 
 **Back up `SAFETYGRAM_SECRET`** with your data. It encrypts the tdlib sessions; without it you'd have to sign in to Telegram again. The archive itself stays readable without it.
 
@@ -42,6 +42,41 @@ Under **Settings → Alerts** you can send alerts to:
 - a **webhook**
 
 Deleted chats always alert immediately. Single deleted messages alert immediately, as an hourly summary, or not at all. Deleted accounts alert for chat partners and contacts by default, and for group members per group if you opt in.
+
+### Importing backups
+
+Put each backup in its own folder inside `SAFETYGRAM_IMPORTS_DIR` (mounted read-only at `/imports`), then open **Import** in the web UI. Backups are detected automatically. Pick the account they belong to and start the import. Each import runs in the background with live progress, and you can cancel it. If it stops part-way (cancelled, or the container restarted) it resumes from its last checkpoint.
+
+| Format | What to copy in |
+|---|---|
+| Telegram Desktop, JSON | The export folder with `result.json` (full-account export or a single chat) plus its `photos/`, `files/`, ... folders. |
+| Telegram Desktop, HTML | The export folder with `export_results.html` and `chats/chat_*/messages*.html`, or a single chat's folder with `messages.html`. |
+| Safetygram v1 (SQLite) | A folder with the `.db` file and its `thumbnails/` folder. |
+| Safetygram v2 (MongoDB) | A `mongodump` output folder (`<db>/messages.bson` etc., `.bson.gz` works too). Alternatively use **From MongoDB…** and give a `mongodb://` URI of a running instance. |
+
+Importing never changes the originals. Messages already logged (live or from another backup) are matched by Telegram id, so overlapping backups merge instead of duplicating, and importing the same backup again is a no-op. Text that differs from what's logged becomes an edit in the message's history, so an old backup can supply the original text of a message that was edited later. Messages a Safetygram backup marked deleted stay deleted ("deleted (from backup)"). Media found in a backup is copied into the media store and kept regardless of media policy. Deleted accounts seen in a backup are recorded without sending alerts.
+
+Limitations:
+
+- **HTML exports** have no chat or user ids. Chats and senders are matched to what's already known by display name (import the JSON export first if you have both). Anything unmatched gets a placeholder chat or person. Your own messages are recognized by your account's name, so sign the account in first.
+- **Exports** without `date_unixtime` (very old Telegram Desktop versions) and HTML dates without a UTC offset are read as the server's local time.
+- **Telegram Desktop exports** don't contain deleted messages or edit history, only the latest text and an edit time.
+- **Safetygram v1** only logged private chats. Its photos were never stored, only cached stickers in `thumbnails/`.
+- **Safetygram v2 dumps**: GridFS media is extracted into `SAFETYGRAM_DATA_DIR/import-tmp` during the import, so you need free space roughly the size of `files.chunks.bson`.
+
+#### Turning a raw MongoDB data directory into a dump
+
+If you only have the old `mongod` data folder (for example the v2 `mongo` volume), start a throwaway MongoDB on a copy of it and run `mongodump`:
+
+```sh
+cp -a /path/to/old/mongo-data /tmp/sg2-data         # work on a copy
+docker run -d --name sg2-mongo -v /tmp/sg2-data:/data/db mongo:4.4
+docker exec sg2-mongo mongodump --db safetygram --gzip --out /dump
+docker cp sg2-mongo:/dump ./imports/safetygram-v2    # → imports/safetygram-v2/safetygram/*.bson.gz
+docker rm -f sg2-mongo
+```
+
+Use the MongoDB version the data was written with, or the next major version (Safetygram v2 used `mongo:latest`, so 4.x for data from 2020). If `mongod` refuses to start, check its log for the feature-compatibility version and try a different image tag.
 
 ### Media
 
@@ -77,5 +112,6 @@ Done:
 - Full-text search
 - Web UI, alerts, multiple accounts
 - On-demand history backfill per chat
+- Importers for Telegram Desktop exports (JSON and HTML), Safetygram v2 (MongoDB dump or live URI) and v1 (SQLite), with deduplication, resume and progress
 
-Planned: importers for Telegram Desktop exports (JSON/HTML), Safetygram v2 (MongoDB) and v1 (SQLite). They will deduplicate against what's already logged.
+Planned: an optional check of imported history against live Telegram (marking messages deleted before logging began), import dry runs and a CLI.

@@ -11,6 +11,7 @@ import { AlertsPage } from './pages/Alerts'
 import { ChatsPage } from './pages/Chats'
 import { DashboardPage } from './pages/Dashboard'
 import { DeletedPage } from './pages/Deleted'
+import { ImportPage } from './pages/Import'
 import { LoginPage, SetupPage } from './pages/Login'
 import { PeoplePage, PersonPage } from './pages/People'
 import { SearchPage } from './pages/Search'
@@ -39,6 +40,7 @@ export function App() {
           <Route path="people/:id" element={<PersonPage />} />
           <Route path="settings" element={<SettingsPage />} />
           <Route path="accounts" element={<AccountsPage />} />
+          <Route path="import" element={<ImportPage />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Route>
       </Routes>

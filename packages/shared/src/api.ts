@@ -226,3 +226,68 @@ export type StreamEvent =
   | { type: 'message'; accountId: number; chatId: number }
   | { type: 'event'; event: EventDTO }
   | { type: 'account'; account: AccountDTO }
+  | { type: 'import'; job: ImportJobDTO }
+
+// ---------------------------------------------------------------- imports
+
+export const IMPORT_FORMATS = ['sg_v1', 'sg_v2', 'tg_export_json', 'tg_export_html'] as const
+export type ImportFormat = (typeof IMPORT_FORMATS)[number]
+
+export const IMPORT_FORMAT_LABELS: Record<ImportFormat, string> = {
+  sg_v1: 'Safetygram v1 (SQLite)',
+  sg_v2: 'Safetygram v2 (MongoDB)',
+  tg_export_json: 'Telegram Desktop export (JSON)',
+  tg_export_html: 'Telegram Desktop export (HTML)',
+}
+
+export type ImportState = 'pending' | 'running' | 'done' | 'failed' | 'cancelled' | 'interrupted'
+
+export interface ImportCounts {
+  chats: number
+  chatsNew: number
+  users: number
+  messages: number
+  messagesNew: number
+  messagesMerged: number
+  messagesDuplicate: number
+  deletions: number
+  mediaCopied: number
+  mediaAlreadyStored: number
+  mediaMissing: number
+  errors: number
+}
+
+export interface ImportProgress {
+  phase: string
+  /** Items (messages, users, ...) processed so far; also the resume checkpoint. */
+  processed: number
+  /** Estimated total for the current phase, if known. */
+  total: number | null
+  counts: ImportCounts
+  warnings: string[]
+  lastErrors: string[]
+}
+
+export interface ImportJobDTO {
+  id: number
+  accountId: number
+  format: ImportFormat
+  label: string | null
+  path: string | null
+  state: ImportState
+  startedAt: number | null
+  finishedAt: number | null
+  progress: ImportProgress | null
+  error: string | null
+}
+
+export interface ImportCandidateDTO {
+  /** Path relative to the imports directory. */
+  path: string
+  format: ImportFormat
+  label: string
+  size: number | null
+  modifiedAt: number | null
+  /** Latest import job for this backup, if any. */
+  lastJob: { id: number; accountId: number; state: ImportState } | null
+}
