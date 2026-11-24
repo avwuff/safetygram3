@@ -33,8 +33,10 @@ export interface MediaRef {
   kind: string
   /** Telegram's stable cross-account file id (remote.unique_id). */
   tgUniqueId?: string | null
-  /** tdlib's per-session file id. */
+  /** tdlib's per-session file id (only valid in the tdlib session that issued it). */
   tgFileId?: number | null
+  /** Telegram's persistent remote file id (works across tdlib restarts via getRemoteFile). */
+  tgRemoteId?: string | null
   size?: number | null
   mime?: string | null
   fileName?: string | null

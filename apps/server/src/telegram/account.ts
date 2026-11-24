@@ -9,6 +9,7 @@ import type { Logger } from '../log.ts'
 import type { Services } from '../services.ts'
 import { errMessage, now, sleep } from '../util.ts'
 import { normalizeChat, normalizeContent, normalizeMessage, normalizeUser, statusSeenAt } from './normalize.ts'
+import { type FileLookup, FileMismatchError, StaleFileRefError } from '../media/service.ts'
 import { createLanes, type Lanes, stopLanes } from './ratelimit.ts'
 import { createTdClient } from './tdl.ts'
 
@@ -44,6 +45,7 @@ export class AccountRuntime {
   private timers: NodeJS.Timeout[] = []
   private abort = new AbortController()
   private lanes: Lanes | null = null
+  private fileSession = ''
   private chatKinds = new Map<number, ChatKind>()
   private botUsers = new Set<number>()
   readonly backfills = new Map<number, BackfillStatus>()
@@ -82,6 +84,9 @@ export class AccountRuntime {
     fs.mkdirSync(dir, { recursive: true })
     this.abort = new AbortController()
     this.lanes = createLanes(this.log)
+    // tdlib file ids are only meaningful within this tdlib instance.
+    this.fileSession = crypto.randomUUID()
+    this.svc.merge.setFileSession(this.id, this.fileSession)
     const key = crypto.createHmac('sha256', cfg.secret).update(`tdlib:${this.id}`).digest('base64')
     this.log.info({ tdlibDir: dir }, 'opening tdlib session')
     this.client = createTdClient({
@@ -240,13 +245,7 @@ export class AccountRuntime {
     this.handleUser(me)
     this.onChange()
     this.svc.media.attach(this.id, {
-      download: async (fileId, priority) => {
-        // Profile/chat photos (low priority) trickle through their own slow lane.
-        const lane = priority <= 4 ? 'photos' : 'media'
-        const q = { _: 'downloadFile', file_id: fileId, priority: Math.max(1, Math.min(32, priority)), offset: 0, limit: 0, synchronous: true } as const
-        const f = await this.bg(lane, q, priority)
-        return f.local.is_downloading_completed ? f.local.path : null
-      },
+      download: (ref, priority) => this.downloadVerified(ref, priority),
       deleteLocal: async (fileId) => {
         await this.invoke({ _: 'deleteFile', file_id: fileId })
       },
@@ -427,6 +426,97 @@ export class AccountRuntime {
   }
 
   // --------------------------------------------------------- tdlib queries
+
+  // ---------------------------------------------------------------- files
+
+  /**
+   * Download a media file, making sure it is the right one. tdlib file ids
+   * are only valid within one tdlib session (after a restart the same number
+   * can mean a different file), so a reference from an earlier session is
+   * re-resolved first: via the persistent remote id, the message it belongs
+   * to, or the user/chat whose photo it is. The result is checked against the
+   * file's unique id before it is accepted.
+   */
+  private async downloadVerified(ref: FileLookup, priority: number): Promise<{ path: string; fileId: number } | null> {
+    const fileId = await this.currentFileId(ref)
+    if (fileId === null) return null
+    // Profile/chat photos and re-checks (low priority) trickle through their own slow lane.
+    const lane = priority <= 4 ? 'photos' : 'media'
+    const q = { _: 'downloadFile', file_id: fileId, priority: Math.max(1, Math.min(32, priority)), offset: 0, limit: 0, synchronous: true } as const
+    const f = await this.bg(lane, q, priority)
+    const got = f.remote?.unique_id || ''
+    if (ref.uniqueId && got && got !== ref.uniqueId) throw new FileMismatchError(ref.uniqueId, got)
+    return f.local.is_downloading_completed ? { path: f.local.path, fileId } : null
+  }
+
+  /** A tdlib file id for `ref` that is valid in this session; null if the file is gone; throws if unresolvable now. */
+  private async currentFileId(ref: FileLookup): Promise<number | null> {
+    if (ref.sessionId === this.fileSession) return ref.fileId
+    const remember = (fileId: number, remoteId?: string | null) => {
+      this.svc.db
+        .prepare('UPDATE media_tg SET tg_file_id = ?, session_id = ?, tg_remote_id = coalesce(?, tg_remote_id) WHERE media_id = ? AND account_id = ?')
+        .run(fileId, this.fileSession, remoteId ?? null, ref.mediaId, this.id)
+      return fileId
+    }
+    const matches = (f: Td.file | undefined | null) => Boolean(f && (!ref.uniqueId || f.remote?.unique_id === ref.uniqueId))
+    // A lookup that failed for a reason other than "not found" means we can't be sure the file is gone.
+    let uncertain = false
+    const note = (e: unknown) => {
+      const code = (e as { code?: number }).code
+      if (code !== 400 && code !== 404) uncertain = true
+    }
+
+    // 1. Persistent remote id.
+    if (ref.remoteId) {
+      try {
+        const f = await this.invoke({ _: 'getRemoteFile', remote_file_id: ref.remoteId })
+        if (matches(f)) return remember(f.id)
+      } catch {
+        // expired or unknown: try the other ways
+      }
+    }
+    // 2. The message(s) it was attached to.
+    const msgs = this.svc.db
+      .prepare(
+        `SELECT m.chat_id, m.message_id FROM message_media mm JOIN messages m ON m.id = mm.message_rowid
+         WHERE mm.media_id = ? AND m.account_id = ? AND m.message_id IS NOT NULL AND m.deleted_at IS NULL LIMIT 3`,
+      )
+      .all(ref.mediaId, this.id) as { chat_id: number; message_id: number }[]
+    for (const m of msgs) {
+      try {
+        const msg = await this.bg('history', { _: 'getMessage', chat_id: m.chat_id, message_id: m.message_id }, 1)
+        const r = normalizeMessage(msg).media.find((x) => x.tgUniqueId === ref.uniqueId)
+        if (r?.tgFileId) return remember(r.tgFileId, r.tgRemoteId)
+      } catch (e) {
+        note(e) // 404 = message gone
+      }
+    }
+    // 3. A user's or chat's current photo.
+    const user = this.svc.db.prepare('SELECT user_id FROM users WHERE photo_media_id = ? LIMIT 1').get(ref.mediaId) as { user_id: number } | undefined
+    if (user) {
+      try {
+        const u = await this.bg('users', { _: 'getUser', user_id: user.user_id }, 1)
+        if (matches(u.profile_photo?.big)) return remember(u.profile_photo!.big.id, u.profile_photo!.big.remote.id)
+      } catch (e) {
+        note(e)
+      }
+    }
+    const chat = this.svc.db.prepare('SELECT chat_id FROM chats WHERE account_id = ? AND photo_media_id = ? LIMIT 1').get(this.id, ref.mediaId) as
+      | { chat_id: number }
+      | undefined
+    if (chat) {
+      try {
+        const c = await this.bg('history', { _: 'getChat', chat_id: chat.chat_id }, 1)
+        if (matches(c.photo?.big)) return remember(c.photo!.big.id, c.photo!.big.remote.id)
+      } catch (e) {
+        note(e)
+      }
+    }
+    // Everything that referenced it answered, and none has this file any more
+    // (e.g. an old profile photo that has since been replaced): it's gone.
+    if (!uncertain) return null
+    throw new StaleFileRefError(ref.mediaId)
+  }
 
   /** Confirm with Telegram that a chat has no messages at all. */
   private async historyIsEmpty(chatId: number): Promise<boolean> {

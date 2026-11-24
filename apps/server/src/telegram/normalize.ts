@@ -11,6 +11,7 @@ export function fileRef(file: Td.file | undefined | null, kind: string, role: Me
     kind,
     tgUniqueId: file.remote?.unique_id || null,
     tgFileId: file.id,
+    tgRemoteId: file.remote?.id || null,
     size: file.size || file.expected_size || null,
     localPath: file.local?.is_downloading_completed ? file.local.path : null,
     ...meta,

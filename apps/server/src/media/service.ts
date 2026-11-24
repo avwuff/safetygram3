@@ -6,19 +6,51 @@ import type { SettingsStore } from '../settings.ts'
 import { errMessage, now } from '../util.ts'
 import { type MediaStore, pickExt } from './store.ts'
 
+/** Everything known about where a media file lives on Telegram, for one account. */
+export interface FileLookup {
+  mediaId: number
+  /** Telegram's stable id for the file contents; downloads are checked against it. */
+  uniqueId: string | null
+  /** tdlib file id, valid only in tdlib session `sessionId`. */
+  fileId: number
+  sessionId: string | null
+  /** Persistent remote id (getRemoteFile), if known. */
+  remoteId: string | null
+}
+
 /** What the media service needs from a Telegram session. */
 export interface TdFileOps {
-  /** Download and return the local path, or null if unavailable. */
-  download(fileId: number, priority: number): Promise<string | null>
+  /**
+   * Download the file. Resolves to the local path and the (current) tdlib file
+   * id, or null if the file no longer exists on Telegram. Throws
+   * StaleFileRefError if no valid reference can be found right now, and
+   * FileMismatchError if Telegram returned a different file.
+   */
+  download(ref: FileLookup, priority: number): Promise<{ path: string; fileId: number } | null>
   /** Free tdlib's own copy once the file is in the store. */
   deleteLocal(fileId: number): Promise<void>
+}
+
+/** No usable file reference in the current tdlib session (yet). */
+export class StaleFileRefError extends Error {
+  constructor(mediaId: number) {
+    super(`no current Telegram reference for media ${mediaId}; will retry when it is seen again`)
+  }
+}
+
+/** Telegram handed back a different file than the one we asked for. */
+export class FileMismatchError extends Error {
+  constructor(expected: string, got: string) {
+    super(`downloaded file does not match (expected ${expected}, got ${got})`)
+  }
 }
 
 interface Job {
   accountId: number
   mediaId: number
-  fileId: number
   priority: number
+  /** Re-download a stored file to check it is the right one (stored before verification existed). */
+  verify?: boolean
 }
 
 interface MediaRow {
@@ -32,9 +64,12 @@ interface MediaRow {
   ext: string | null
   purge_after: number | null
   pinned: number
+  verified: number
+  tg_unique_id: string | null
 }
 
 const DAY = 86_400_000
+const IDENTITY_KINDS = new Set(['profile_photo', 'chat_photo'])
 /** Jobs at or below this priority are background (profile/chat photos). */
 const LOW_PRIORITY = 4
 const isMediaKind = (k: string): k is MediaKind => (MEDIA_KINDS as readonly string[]).includes(k)
@@ -78,14 +113,17 @@ export class MediaService {
 
   attach(accountId: number, ops: TdFileOps): void {
     this.ops.set(accountId, ops)
-    // Resume anything that was queued before a restart.
+    // Resume anything queued before a restart (file refs are re-resolved on download).
     const rows = this.db
-      .prepare(
-        `SELECT m.id, t.tg_file_id FROM media m JOIN media_tg t ON t.media_id = m.id AND t.account_id = ?
-         WHERE m.state = 'queued'`,
-      )
-      .all(accountId) as { id: number; tg_file_id: number }[]
-    for (const r of rows) this.enqueue({ accountId, mediaId: r.id, fileId: r.tg_file_id, priority: 8 })
+      .prepare(`SELECT m.id FROM media m JOIN media_tg t ON t.media_id = m.id AND t.account_id = ? WHERE m.state = 'queued'`)
+      .all(accountId) as { id: number }[]
+    for (const r of rows) this.enqueue({ accountId, mediaId: r.id, priority: 8 })
+    // Re-check files stored before downloads were verified, slowly in the background.
+    const unverified = this.db
+      .prepare(`SELECT m.id FROM media m JOIN media_tg t ON t.media_id = m.id AND t.account_id = ? WHERE m.state = 'stored' AND m.verified = 0`)
+      .all(accountId) as { id: number }[]
+    for (const r of unverified) this.enqueue({ accountId, mediaId: r.id, priority: 1, verify: true })
+    if (unverified.length) this.log.info({ accountId, count: unverified.length }, 're-checking media saved before download verification')
   }
 
   detach(accountId: number): void {
@@ -97,11 +135,19 @@ export class MediaService {
     return this.db.prepare('SELECT * FROM media WHERE id = ?').get(mediaId) as MediaRow | undefined
   }
 
-  private fileIdFor(mediaId: number, accountId: number): number | null {
-    const r = this.db.prepare('SELECT tg_file_id FROM media_tg WHERE media_id = ? AND account_id = ?').get(mediaId, accountId) as
-      | { tg_file_id: number }
-      | undefined
-    return r?.tg_file_id ?? null
+  private lookup(mediaId: number, accountId: number): FileLookup | null {
+    const r = this.db
+      .prepare(
+        `SELECT t.tg_file_id, t.tg_remote_id, t.session_id, m.tg_unique_id FROM media_tg t JOIN media m ON m.id = t.media_id
+         WHERE t.media_id = ? AND t.account_id = ?`,
+      )
+      .get(mediaId, accountId) as { tg_file_id: number; tg_remote_id: string | null; session_id: string | null; tg_unique_id: string | null } | undefined
+    if (!r) return null
+    return { mediaId, uniqueId: r.tg_unique_id, fileId: r.tg_file_id, sessionId: r.session_id, remoteId: r.tg_remote_id }
+  }
+
+  private hasRef(mediaId: number, accountId: number): boolean {
+    return Boolean(this.db.prepare('SELECT 1 FROM media_tg WHERE media_id = ? AND account_id = ?').get(mediaId, accountId))
   }
 
   private retentionPurgeAfter(days: number | null): number | null {
@@ -122,12 +168,12 @@ export class MediaService {
       if (m.state === 'stored') {
         // Already have the bytes (another message/chat). Extend retention if this chat keeps longer.
         if (decision === 'download') this.extendRetention(m, purgeAfter)
+        if (m.verified === 0 && this.hasRef(id, ctx.accountId)) this.enqueue({ accountId: ctx.accountId, mediaId: id, priority: 1, verify: true })
         continue
       }
       if (decision === 'download') {
         this.db.prepare("UPDATE media SET state = 'queued', purge_after = ? WHERE id = ?").run(purgeAfter, id)
-        const fileId = this.fileIdFor(id, ctx.accountId)
-        if (fileId) this.enqueue({ accountId: ctx.accountId, mediaId: id, fileId, priority: forced ? 32 : 16 })
+        if (this.hasRef(id, ctx.accountId)) this.enqueue({ accountId: ctx.accountId, mediaId: id, priority: forced ? 32 : 16 })
       } else if (m.state === 'pending') {
         this.db.prepare('UPDATE media SET state = ? WHERE id = ?').run(decision, id)
       }
@@ -156,10 +202,13 @@ export class MediaService {
     const m = this.row(mediaId)
     if (!m) return
     this.db.prepare('UPDATE media SET pinned = 1, purge_after = NULL WHERE id = ?').run(mediaId)
-    if (m.state === 'stored' || m.state === 'queued') return
+    if (m.state === 'stored') {
+      if (m.verified === 0 && this.hasRef(mediaId, accountId)) this.enqueue({ accountId, mediaId, priority: 1, verify: true })
+      return
+    }
+    if (m.state === 'queued' && this.queued.has(mediaId)) return
     this.db.prepare("UPDATE media SET state = 'queued' WHERE id = ?").run(mediaId)
-    const fileId = this.fileIdFor(mediaId, accountId)
-    if (fileId) this.enqueue({ accountId, mediaId, fileId, priority: 2 })
+    if (this.hasRef(mediaId, accountId)) this.enqueue({ accountId, mediaId, priority: 2 })
   }
 
   /** Manually fetch media regardless of policy (works while it still exists on Telegram). */
@@ -173,7 +222,7 @@ export class MediaService {
     const usable = t.find((r) => this.ops.has(r.account_id))
     if (!usable) return false
     this.db.prepare("UPDATE media SET state = 'queued', pinned = 1, purge_after = NULL, error = NULL WHERE id = ?").run(mediaId)
-    this.enqueue({ accountId: usable.account_id, mediaId, fileId: usable.tg_file_id, priority: 32 })
+    this.enqueue({ accountId: usable.account_id, mediaId, priority: 32 })
     return true
   }
 
@@ -247,26 +296,55 @@ export class MediaService {
   private async run(job: Job): Promise<void> {
     const ops = this.ops.get(job.accountId)
     const m = this.row(job.mediaId)
-    if (!ops || !m || m.state === 'stored') return
+    const ref = this.lookup(job.mediaId, job.accountId)
+    if (!ops || !m || !ref) return
+    if (job.verify ? m.state !== 'stored' || m.verified !== 0 : m.state === 'stored') return
     try {
-      const local = await ops.download(job.fileId, job.priority)
-      if (!local) {
-        this.db.prepare("UPDATE media SET state = 'unavailable' WHERE id = ?").run(job.mediaId)
+      const got = await ops.download(ref, job.priority)
+      if (!got) {
+        if (job.verify && IDENTITY_KINDS.has(m.kind) && m.sha256 && m.ext) {
+          // An avatar we can't re-check may be someone else's picture: initials beat a wrong face.
+          await this.removeIfUnused(m.sha256, m.ext, job.mediaId)
+          this.db.prepare("UPDATE media SET state = 'unavailable', sha256 = NULL, stored_at = NULL, verified = 2 WHERE id = ?").run(job.mediaId)
+          this.log.info({ mediaId: job.mediaId }, 'dropped an old profile photo that could not be re-checked')
+        } else if (job.verify) this.db.prepare('UPDATE media SET verified = 2 WHERE id = ?').run(job.mediaId)
+        else this.db.prepare("UPDATE media SET state = 'unavailable' WHERE id = ?").run(job.mediaId)
         return
       }
-      const ext = pickExt({ fileName: m.file_name, mime: m.mime, localPath: local })
-      const stored = await this.store.putFile(local, ext)
+      const ext = pickExt({ fileName: m.file_name, mime: m.mime, localPath: got.path })
+      const stored = await this.store.putFile(got.path, ext)
+      if (job.verify && m.sha256 && m.ext && !m.sha256.equals(stored.sha256)) {
+        this.log.warn({ mediaId: job.mediaId, kind: m.kind }, 'replaced a wrongly downloaded media file with the correct one')
+        await this.removeIfUnused(m.sha256, m.ext, job.mediaId)
+      }
       this.db
-        .prepare("UPDATE media SET state = 'stored', sha256 = ?, size = ?, ext = ?, stored_at = ?, error = NULL WHERE id = ?")
+        .prepare("UPDATE media SET state = 'stored', sha256 = ?, size = ?, ext = ?, stored_at = ?, error = NULL, verified = 1 WHERE id = ?")
         .run(stored.sha256, stored.size, stored.ext, this.clock(), job.mediaId)
-      await ops.deleteLocal(job.fileId).catch(() => {})
+      await ops.deleteLocal(got.fileId).catch(() => {})
     } catch (e) {
       const msg = errMessage(e)
-      if (msg === 'Telegram session stopped') return // stays 'queued'; resumed on next start
+      if (msg === 'Telegram session stopped') return // stays as is; resumed on next start
+      if (e instanceof StaleFileRefError) {
+        // Not an error: wait until Telegram gives us a fresh reference (message/profile seen again).
+        if (!job.verify) this.db.prepare("UPDATE media SET state = 'pending', error = ? WHERE id = ?").run(msg, job.mediaId)
+        this.log.debug({ mediaId: job.mediaId }, msg)
+        return
+      }
+      if (job.verify) {
+        this.db.prepare('UPDATE media SET verified = 2 WHERE id = ?').run(job.mediaId)
+        this.log.debug({ mediaId: job.mediaId, err: msg }, 'could not re-check stored media')
+        return
+      }
       const unavailable = /not found|FILE_REFERENCE|can't be downloaded|400/i.test(msg)
       this.db.prepare('UPDATE media SET state = ?, error = ? WHERE id = ?').run(unavailable ? 'unavailable' : 'failed', msg, job.mediaId)
       this.log.warn({ mediaId: job.mediaId, err: msg }, 'media download failed')
     }
+  }
+
+  /** Delete a stored file unless another stored media row uses the same bytes. */
+  private async removeIfUnused(sha: Buffer, ext: string, exceptId: number): Promise<void> {
+    const shared = this.db.prepare("SELECT count(*) AS c FROM media WHERE sha256 = ? AND id <> ? AND state = 'stored'").get(sha, exceptId) as { c: number }
+    if (shared.c === 0) await this.store.remove(sha, ext)
   }
 
   // -------------------------------------------------------------------- sweep
