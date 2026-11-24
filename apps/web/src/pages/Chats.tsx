@@ -1,10 +1,11 @@
 import type { ChatDTO, MessageDTO, MessagePage } from '@safetygram/shared'
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useVirtualizer } from '@tanstack/react-virtual'
-import { ArrowDown, ArrowLeft, CalendarDays, DownloadCloud, MessagesSquare, Search, SlidersHorizontal, Trash2 } from 'lucide-react'
+import { ArrowDown, ArrowLeft, CalendarDays, DownloadCloud, Merge, MessagesSquare, Search, SlidersHorizontal, Trash2 } from 'lucide-react'
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router'
 import { ChatPolicyModal } from '../components/ChatPolicy'
+import { MergeChatModal, PersonActions, isUnresolved } from '../components/Consolidate'
 import { MessageBubble } from '../components/Message'
 import { Avatar, Badge, Button, cx, Empty, Input, Loading, Spinner, Tabs } from '../components/ui'
 import { api, qs } from '../lib/api'
@@ -144,6 +145,7 @@ function ChatView({ accountId, chatId }: { accountId: number; chatId: number }) 
   const focus = sp.get('focus') ? Number(sp.get('focus')) : undefined
   const [policyOpen, setPolicyOpen] = useState(false)
   const [jumpOpen, setJumpOpen] = useState(false)
+  const [mergeOpen, setMergeOpen] = useState(false)
 
   const chat = useQuery({
     queryKey: ['chat', accountId, chatId],
@@ -151,6 +153,11 @@ function ChatView({ accountId, chatId }: { accountId: number; chatId: number }) 
     refetchInterval: (q) => (q.state.data?.backfill?.state === 'running' ? 2000 : false),
   })
   const backfillRunning = chat.data?.backfill?.state === 'running'
+  // A chat that was merged into another one: show that one.
+  const mergedInto = chat.data && chat.data.chatId !== chatId ? chat.data.chatId : null
+  useEffect(() => {
+    if (mergedInto !== null) navigate(`/chats/${accountId}/${mergedInto}`, { replace: true })
+  }, [mergedInto, accountId, navigate])
 
   const pages = useInfiniteQuery({
     queryKey: ['messages', accountId, chatId, at ?? null],
@@ -268,6 +275,14 @@ function ChatView({ accountId, chatId }: { accountId: number; chatId: number }) 
               </div>
             </div>
             <div className="flex shrink-0 items-center gap-1">
+              {c.peer && isUnresolved(c.peer) && (
+                <div className="hidden items-center gap-1 sm:flex">
+                  <PersonActions person={c.peer} />
+                </div>
+              )}
+              <Button variant="ghost" size="sm" onClick={() => setMergeOpen(true)} title="Merge with another copy of this chat">
+                <Merge className="size-4" />
+              </Button>
               <Button variant="ghost" size="sm" onClick={() => setJumpOpen((v) => !v)} title="Jump to date">
                 <CalendarDays className="size-4" />
               </Button>
@@ -342,6 +357,7 @@ function ChatView({ accountId, chatId }: { accountId: number; chatId: number }) 
         )}
       </div>
       {c && <ChatPolicyModal open={policyOpen} onClose={() => setPolicyOpen(false)} chat={c} />}
+      {c && <MergeChatModal open={mergeOpen} onClose={() => setMergeOpen(false)} chat={c} />}
     </div>
   )
 }

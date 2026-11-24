@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query'
 import { Ghost, Search, Users } from 'lucide-react'
 import { useState } from 'react'
 import { Link, useParams } from 'react-router'
+import { PersonActions } from '../components/Consolidate'
 import { Avatar, Badge, Card, Empty, Input, Loading, PageHeader, Tabs } from '../components/ui'
 import { api, qs } from '../lib/api'
 import { fmtAgo, fmtFull, fmtNum, KIND_LABEL } from '../lib/format'
@@ -84,7 +85,12 @@ export function PersonPage() {
             {ident.phone && <span>+{ident.phone}</span>}
             <span>ID {ident.userId}</span>
             {ident.isBot && <Badge>bot</Badge>}
+            {ident.placeholder && <Badge title="Created by an import that couldn't identify this person">from an import</Badge>}
+            {ident.customName && <Badge title="A name you set">renamed</Badge>}
           </div>
+        </div>
+        <div className="ml-auto flex shrink-0 flex-wrap gap-2">
+          <PersonActions person={ident} size="md" />
         </div>
       </div>
       {ident.deletedAt && (
@@ -94,7 +100,8 @@ export function PersonPage() {
             Noticed {fmtFull(ident.deletedAt)}
             {u.deletedHow === 'refresh_sweep' && ' during a periodic check, so it may have happened a little earlier'}
             {u.deletedHow === 'imported' && ' from a backup'}
-            {u.lastActiveAt && `. Last seen active ${fmtFull(u.lastActiveAt)}`}. Telegram now shows them as “Deleted Account”; the name above is the last one Safetygram saw.
+            {u.lastActiveAt && `. Last seen active ${fmtFull(u.lastActiveAt)}`}. Telegram now shows them as “Deleted Account”;{' '}
+            {ident.customName ? 'the name above is one you set.' : ident.firstName || ident.lastName ? 'the name above is the last one Safetygram saw.' : 'their name was never seen. Use “Set name” or merge them into the person they were.'}
           </div>
         </div>
       )}

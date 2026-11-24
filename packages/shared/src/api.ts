@@ -58,6 +58,10 @@ export interface IdentityDTO {
   photoMediaId: number | null
   isBot: boolean
   deletedAt: number | null
+  /** Name set by the user (shown instead of the Telegram name). */
+  customName: string | null
+  /** Made up by an import that couldn't identify this person (no Telegram id). */
+  placeholder: boolean
   /** Human-friendly display name, never "Deleted Account". */
   displayName: string
 }
@@ -259,6 +263,8 @@ export interface ImportCounts {
 
 export interface ImportProgress {
   phase: string
+  /** The first few chats this import wrote to (to offer clean-ups after importing a single chat). */
+  chatIds?: number[]
   /** Items (messages, users, ...) processed so far; also the resume checkpoint. */
   processed: number
   /** Estimated total for the current phase, if known. */
@@ -279,6 +285,17 @@ export interface ImportJobDTO {
   finishedAt: number | null
   progress: ImportProgress | null
   error: string | null
+  /** For a finished import of a single personal chat: that chat and the person in it. */
+  subject: { chatId: number; title: string; peer: IdentityDTO | null } | null
+}
+
+export interface ChatMergePlanDTO {
+  keep: ChatDTO
+  drop: ChatDTO
+  /** Why `keep` is kept. */
+  reason: string
+  /** True when the other direction isn't allowed (`keep` is the chat Telegram still updates). */
+  fixed: boolean
 }
 
 export interface ImportCandidateDTO {

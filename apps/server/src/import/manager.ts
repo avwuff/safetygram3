@@ -124,6 +124,7 @@ export class ImportManager {
 
   private dto(r: SourceRow): ImportJobDTO {
     const opts = r.options_json ? (JSON.parse(r.options_json) as { path?: string; uri?: string }) : {}
+    const progress = r.progress_json ? (JSON.parse(r.progress_json) as ImportProgress) : null
     return {
       id: r.id,
       accountId: r.account_id,
@@ -133,9 +134,31 @@ export class ImportManager {
       state: r.state as ImportState,
       startedAt: r.started_at,
       finishedAt: r.finished_at,
-      progress: r.progress_json ? (JSON.parse(r.progress_json) as ImportProgress) : null,
+      progress,
       error: r.error,
+      subject: r.state === 'done' ? this.subject(r, progress) : null,
     }
+  }
+
+  /** The personal chat a single-chat import went into, with its person (for rename/merge offers). */
+  private subject(r: SourceRow, progress: ImportProgress | null): ImportJobDTO['subject'] {
+    const accountId = r.account_id
+    if (progress && !progress.chatIds && progress.counts.chats <= 1) {
+      // Imported before chat ids were recorded: look them up once and remember them.
+      const found = this.svc.db
+        .prepare('SELECT DISTINCT m.chat_id FROM message_sources s JOIN messages m ON m.id = s.message_rowid WHERE s.source_id = ? LIMIT 2')
+        .all(r.id) as { chat_id: number }[]
+      progress.chatIds = found.map((f) => f.chat_id)
+      this.svc.db.prepare('UPDATE sources SET progress_json = ? WHERE id = ?').run(JSON.stringify(progress), r.id)
+    }
+    const ids = progress?.chatIds
+    if (!ids || ids.length !== 1) return null
+    const chatId = this.svc.merge.chatId(accountId, ids[0]!)
+    const c = this.svc.db.prepare('SELECT kind, peer_user_id FROM chats WHERE account_id = ? AND chat_id = ?').get(accountId, chatId) as
+      | { kind: string; peer_user_id: number | null }
+      | undefined
+    if (!c || !['private', 'secret', 'bot'].includes(c.kind)) return null
+    return { chatId, title: this.svc.dir.chatTitle(accountId, chatId), peer: this.svc.dir.identity(c.peer_user_id) }
   }
 
   /** Backups found in the imports directory. */
@@ -316,6 +339,10 @@ export class ImportManager {
     const checkpoint = progress.processed
     let index = 0
     const c = progress.counts
+    const noteChat = (chatId: number) => {
+      const ids = (progress.chatIds ??= [])
+      if (ids.length < 2 && !ids.includes(chatId)) ids.push(chatId)
+    }
     const save = () => db.prepare('UPDATE sources SET progress_json = ? WHERE id = ?').run(JSON.stringify(progress), id)
     const fail = (msg: string) => {
       c.errors++
@@ -357,12 +384,14 @@ export class ImportManager {
                 if (obs.becameDeleted) deletedUsers.push(obs)
               } else if (item.t === 'chat') {
                 const r = merge.observeChat(accountId, id, item.rec, Math.floor(item.at))
+                noteChat(item.rec.chatId)
                 c.chats++
                 if (r.isNew) c.chatsNew++
               } else {
                 const rec = item.rec
                 if (item.tempFiles) temps.push(...item.tempFiles)
                 const res = merge.upsertMessage(accountId, id, rec, rec.date * 1000)
+                noteChat(rec.chatId)
                 let changed = res.versionAdded || res.mediaIds.length > 0 || !!res.reattributed
                 for (const v of item.versions ?? []) if (normalizeText(v.text) && merge.addVersion(res.rowid, id, v.text, v.at, null)) changed = true
                 if (res.deletedNow) {

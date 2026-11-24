@@ -111,6 +111,7 @@ describe('Telegram JSON export', () => {
     expect(job.format).toBe('tg_export_json')
     const c = job.progress!.counts
     expect(c.messagesNew).toBe(11)
+    expect(job.subject).toBeNull() // several chats
     expect(c.mediaCopied).toBe(3) // photo, sticker, sticker thumbnail
     expect(c.mediaMissing).toBe(2) // "File not included" photo and PDF
     expect(c.errors, job.progress!.lastErrors.join(' | ')).toBe(0)
@@ -243,6 +244,8 @@ describe('Telegram HTML export', () => {
     const job = await run({ path: 'tg-html-chat' })
     expect(job.state).toBe('done')
     expect(job.progress!.counts).toMatchObject({ messagesNew: 6, messagesDuplicate: 2, mediaCopied: 1, mediaMissing: 1 })
+    // A single personal chat: the job names it and its person (for rename/merge offers).
+    expect(job.subject).toMatchObject({ chatId: 2002, peer: { userId: 2002 } })
     expect(msg(2002, 20)).toMatchObject({ sender_user_id: 2002, is_outgoing: 0 })
     expect(msg(2002, 22)).toMatchObject({ sender_user_id: 1001, is_outgoing: 1 })
     expect(msg(2002, 25)).toMatchObject({ sender_user_id: 2002, text: 'continues on page two' })
@@ -257,6 +260,7 @@ describe('Telegram HTML export', () => {
     const chat = svc.db.prepare('SELECT chat_id, kind, peer_user_id FROM chats').get() as { chat_id: number; kind: string; peer_user_id: number }
     expect(chat.kind).toBe('private')
     expect(chat.chat_id).toBeGreaterThanOrEqual(SYNTHETIC_USER_BASE)
+    expect(job.subject?.peer).toMatchObject({ userId: chat.peer_user_id, placeholder: true })
     expect(svc.db.prepare('SELECT first_name, last_name FROM users WHERE user_id = ?').get(chat.peer_user_id)).toEqual({
       first_name: 'Bob',
       last_name: 'Builder',

@@ -9,7 +9,9 @@ import {
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ArchiveRestore, Database, FolderSearch, RefreshCw } from 'lucide-react'
 import { type FormEvent, useState } from 'react'
-import { Badge, Button, Card, Empty, ErrorBox, Field, Input, Loading, Modal, PageHeader, Select, Switch } from '../components/ui'
+import { Link } from 'react-router'
+import { isUnresolved, PersonActions } from '../components/Consolidate'
+import { Avatar, Badge, Button, Card, Empty, ErrorBox, Field, Input, Loading, Modal, PageHeader, Select, Switch } from '../components/ui'
 import { api } from '../lib/api'
 import { fmtAgo, fmtBytes, fmtNum } from '../lib/format'
 import { useAppState } from '../lib/state'
@@ -231,7 +233,45 @@ function JobCard({ job }: { job: ImportJobDTO }) {
           )}
         </>
       )}
+      {job.subject && <SubjectRow accountId={job.accountId} subject={job.subject} />}
       {job.error && <ErrorBox error={new Error(job.error)} />}
+    </div>
+  )
+}
+
+/** After importing one personal chat: who it was with, and a chance to name or merge them. */
+function SubjectRow({ accountId, subject }: { accountId: number; subject: NonNullable<ImportJobDTO['subject']> }) {
+  const peer = subject.peer
+  const unresolved = peer ? isUnresolved(peer) : false
+  return (
+    <div
+      className={
+        unresolved
+          ? 'flex flex-wrap items-center gap-3 rounded-lg bg-violet-50 p-3 ring-1 ring-violet-200 dark:bg-violet-500/10 dark:ring-violet-500/30'
+          : 'flex flex-wrap items-center gap-3'
+      }
+    >
+      {peer && <Avatar id={peer.userId} name={peer.displayName} mediaId={peer.photoMediaId} deleted={!!peer.deletedAt} size={32} />}
+      <div className="min-w-0 flex-1 text-sm">
+        <Link to={`/chats/${accountId}/${subject.chatId}`} className="font-medium hover:underline">
+          {subject.title}
+        </Link>
+        {unresolved && peer && (
+          <div className="text-xs text-zinc-600 dark:text-zinc-400">
+            {peer.placeholder
+              ? 'The export didn’t say who this is.'
+              : peer.deletedAt
+                ? 'This account has been deleted, and its name isn’t known.'
+                : 'Telegram gave no name for this person.'}{' '}
+            Give them a name, or merge them into the person they are (for example their new account), so both chats become one.
+          </div>
+        )}
+      </div>
+      {peer && unresolved && (
+        <div className="flex gap-2">
+          <PersonActions person={peer} />
+        </div>
+      )}
     </div>
   )
 }

@@ -228,9 +228,9 @@ export class Queries {
     if (opts.loggedOnly) where.push('c.message_count > 0')
     if (opts.q) {
       where.push(`(c.title LIKE ? OR EXISTS (SELECT 1 FROM users u WHERE u.user_id = c.peer_user_id
-        AND (u.first_name || ' ' || coalesce(u.last_name, '') LIKE ? OR u.username LIKE ?)))`)
+        AND (coalesce(u.first_name, '') || ' ' || coalesce(u.last_name, '') LIKE ? OR u.username LIKE ? OR u.custom_name LIKE ?)))`)
       const like = `%${opts.q}%`
-      args.push(like, like, like)
+      args.push(like, like, like, like)
     }
     const rows = this.db
       .prepare(
@@ -241,8 +241,15 @@ export class Queries {
     return rows.map((r) => this.toChat(r))
   }
 
+  /** A chat; a merged-away chat id gives the chat it was merged into. */
   chat(accountId: number, chatId: number): ChatDTO | null {
-    const r = this.db.prepare('SELECT * FROM chats WHERE account_id = ? AND chat_id = ?').get(accountId, chatId) as ChatRow | undefined
+    let r = this.db.prepare('SELECT * FROM chats WHERE account_id = ? AND chat_id = ?').get(accountId, chatId) as ChatRow | undefined
+    if (!r) {
+      const a = this.db.prepare('SELECT to_chat_id FROM chat_aliases WHERE account_id = ? AND from_chat_id = ?').get(accountId, chatId) as
+        | { to_chat_id: number }
+        | undefined
+      if (a) r = this.db.prepare('SELECT * FROM chats WHERE account_id = ? AND chat_id = ?').get(accountId, a.to_chat_id) as ChatRow | undefined
+    }
     return r ? this.toChat(r) : null
   }
 
@@ -348,9 +355,11 @@ export class Queries {
     const args: unknown[] = []
     if (opts.deletedOnly) where.push('u.deleted_at IS NOT NULL')
     if (opts.q) {
-      where.push("(coalesce(u.first_name, '') || ' ' || coalesce(u.last_name, '') LIKE ? OR u.username LIKE ? OR u.phone LIKE ?)")
+      where.push(
+        "(coalesce(u.first_name, '') || ' ' || coalesce(u.last_name, '') LIKE ? OR u.username LIKE ? OR u.phone LIKE ? OR u.custom_name LIKE ? OR CAST(u.user_id AS TEXT) = ?)",
+      )
       const like = `%${opts.q}%`
-      args.push(like, like, like)
+      args.push(like, like, like, like, opts.q.trim())
     }
     // Only people we have context for: personal chats, contacts, or senders of logged messages.
     where.push(`(u.is_contact = 1 OR EXISTS (SELECT 1 FROM chats c WHERE c.peer_user_id = u.user_id)
@@ -369,6 +378,8 @@ export class Queries {
   }
 
   user(userId: number): UserDetailDTO | null {
+    const alias = this.db.prepare('SELECT to_user_id FROM user_aliases WHERE from_user_id = ?').get(userId) as { to_user_id: number } | undefined
+    if (alias) userId = alias.to_user_id
     const u = this.db.prepare('SELECT * FROM users WHERE user_id = ?').get(userId) as
       | (Parameters<typeof identityFromRow>[0] & { deleted_how: string | null; last_active_at: number | null; first_seen_at: number })
       | undefined

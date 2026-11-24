@@ -11,7 +11,10 @@ interface UserRow {
   photo_media_id: number | null
   is_bot: number
   deleted_at: number | null
+  custom_name?: string | null
 }
+
+const SYNTHETIC_USER_BASE = 8_000_000_000_000
 
 export function identityFromRow(r: UserRow): IdentityDTO {
   return {
@@ -23,7 +26,13 @@ export function identityFromRow(r: UserRow): IdentityDTO {
     photoMediaId: r.photo_media_id,
     isBot: r.is_bot === 1,
     deletedAt: r.deleted_at,
-    displayName: r.first_name || r.last_name || r.username ? displayName(r.first_name, r.last_name, r.username) : `User ${r.user_id}`,
+    customName: r.custom_name ?? null,
+    placeholder: r.user_id >= SYNTHETIC_USER_BASE,
+    displayName: r.custom_name
+      ? r.custom_name
+      : r.first_name || r.last_name || r.username
+        ? displayName(r.first_name, r.last_name, r.username)
+        : `User ${r.user_id}`,
   }
 }
 
@@ -39,15 +48,22 @@ export class Directory {
 
   identity(userId: number | null | undefined): IdentityDTO | null {
     if (!userId) return null
-    const r = this.db.prepare('SELECT * FROM users WHERE user_id = ?').get(userId) as UserRow | undefined
+    const r = this.row(userId)
     return r ? identityFromRow(r) : null
+  }
+
+  /** A user's row, following merges (a merged-away id resolves to the person it was merged into). */
+  private row(userId: number): UserRow | undefined {
+    const r = this.db.prepare('SELECT * FROM users WHERE user_id = ?').get(userId) as UserRow | undefined
+    if (r) return r
+    const alias = this.db.prepare('SELECT to_user_id FROM user_aliases WHERE from_user_id = ?').get(userId) as { to_user_id: number } | undefined
+    return alias ? (this.db.prepare('SELECT * FROM users WHERE user_id = ?').get(alias.to_user_id) as UserRow | undefined) : undefined
   }
 
   identities(userIds: Iterable<number>): Map<number, IdentityDTO> {
     const out = new Map<number, IdentityDTO>()
-    const st = this.db.prepare('SELECT * FROM users WHERE user_id = ?')
     for (const id of new Set(userIds)) {
-      const r = st.get(id) as UserRow | undefined
+      const r = this.row(id)
       if (r) out.set(id, identityFromRow(r))
     }
     return out
