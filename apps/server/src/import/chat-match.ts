@@ -1,7 +1,7 @@
 import type { ChatKind } from '@safetygram/shared'
 import type { DB } from '../db/db.ts'
 import { isSyntheticChat } from '../ingest/consolidate.ts'
-import { timeShift } from '../util.ts'
+import { normalizeName, timeShift } from '../util.ts'
 
 /** One message of a backup's chat: tdlib message id and date (unix seconds). */
 export interface MessageSample {
@@ -15,6 +15,8 @@ export interface ChatMatch {
   peerUserId: number | null
   /** How many of the samples it has (under one time shift). */
   matched: number
+  /** The name it was matched under isn't its current one (only an earlier one). */
+  byOldName: boolean
 }
 
 /** Messages looked up per chat; spread evenly over the chat. */
@@ -40,8 +42,14 @@ export function spreadSamples(all: MessageSample[]): MessageSample[] {
  * conclusive; in supergroups ids repeat across chats, but not at the same
  * moments. Messages only `sourceId` itself has (an earlier run of this
  * import) don't count. Null unless one chat clearly wins.
+ *
+ * The winner must also have been called `name` at some point (the person's
+ * name or the group's title, current or in its history): shared messages
+ * alone are not enough to put a backup's chat somewhere automatically.
  */
-export function matchChatByMessages(db: DB, accountId: number, sourceId: number, samples: MessageSample[]): ChatMatch | null {
+export function matchChatByMessages(db: DB, accountId: number, sourceId: number, name: string, samples: MessageSample[]): ChatMatch | null {
+  const wanted = normalizeName(name)
+  if (!wanted || wanted === 'deleted account') return null
   const picked = spreadSamples(samples)
   if (!picked.length) return null
   const find = db.prepare(
@@ -79,8 +87,43 @@ export function matchChatByMessages(db: DB, accountId: number, sourceId: number,
     const chat = db.prepare('SELECT kind, peer_user_id FROM chats WHERE account_id = ? AND chat_id = ?').get(accountId, top.chatId) as
       | { kind: ChatKind; peer_user_id: number | null }
       | undefined
-    if (!chat) continue
-    return { chatId: top.chatId, kind: chat.kind, peerUserId: chat.peer_user_id, matched: top.matched }
+    if (!chat) return null
+    const names = chatNames(db, accountId, top.chatId, chat.peer_user_id)
+    if (!names.all.has(wanted)) return null
+    return { chatId: top.chatId, kind: chat.kind, peerUserId: chat.peer_user_id, matched: top.matched, byOldName: !names.current.has(wanted) }
   }
   return null
+}
+
+/** Every name a chat has gone by (normalized): its person's names for a personal chat, else its titles. */
+function chatNames(db: DB, accountId: number, chatId: number, peerUserId: number | null): { current: Set<string>; all: Set<string> } {
+  const current = new Set<string>()
+  const all = new Set<string>()
+  const add = (set: Set<string>, ...parts: (string | null)[]) => {
+    const n = normalizeName(parts.filter(Boolean).join(' '))
+    if (n) set.add(n)
+  }
+  if (peerUserId !== null) {
+    const u = db.prepare('SELECT first_name, last_name, custom_name FROM users WHERE user_id = ?').get(peerUserId) as
+      | { first_name: string | null; last_name: string | null; custom_name: string | null }
+      | undefined
+    if (u) {
+      add(current, u.first_name, u.last_name)
+      add(current, u.custom_name)
+    }
+    for (const s of db.prepare('SELECT DISTINCT first_name, last_name FROM user_snapshots WHERE user_id = ?').iterate(peerUserId) as IterableIterator<{
+      first_name: string | null
+      last_name: string | null
+    }>)
+      add(all, s.first_name, s.last_name)
+  } else {
+    const c = db.prepare('SELECT title FROM chats WHERE account_id = ? AND chat_id = ?').get(accountId, chatId) as { title: string | null } | undefined
+    add(current, c?.title ?? null)
+    for (const s of db.prepare('SELECT DISTINCT title FROM chat_snapshots WHERE account_id = ? AND chat_id = ?').iterate(accountId, chatId) as IterableIterator<{
+      title: string | null
+    }>)
+      add(all, s.title)
+  }
+  for (const n of current) all.add(n)
+  return { current, all }
 }

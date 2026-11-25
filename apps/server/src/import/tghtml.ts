@@ -295,13 +295,12 @@ export async function openTgHtml(target: ImportTarget): Promise<ImportReader> {
                     WHERE c.account_id = ? AND c.kind IN ('private', 'bot') AND ${fullNameSql} = ?`)
           .all(ctx.accountId, name) as { chat_id: number; kind: ChatKind; peer_user_id: number }[]
         const looksPrivate = others.every((n) => n === name || who.peers.has(n))
-        const byMessages = matchChatByMessages(db, ctx.accountId, ctx.sourceId, samples)
+        const byMessages = matchChatByMessages(db, ctx.accountId, ctx.sourceId, name, samples)
         if (byMessages) {
           chatId = byMessages.chatId
           kind = byMessages.kind
           peerUserId = byMessages.kind === 'private' || byMessages.kind === 'bot' ? byMessages.peerUserId : null
-          const sameByName = [...privateMatch, ...groupMatch].some((c) => c.chat_id === chatId)
-          if (!sameByName) matchedByMessages++
+          if (byMessages.byOldName) matchedByMessages++
         } else if (looksPrivate && privateMatch.length === 1) {
           chatId = privateMatch[0]!.chat_id
           kind = privateMatch[0]!.kind
@@ -386,7 +385,7 @@ export async function openTgHtml(target: ImportTarget): Promise<ImportReader> {
         }
       }
       if (matchedByMessages) {
-        ctx.warn(`${matchedByMessages} chat(s) were matched to chats already known under another name, by the messages they share`)
+        ctx.warn(`${matchedByMessages} chat(s) were matched to known chats by an earlier name and the messages they share`)
       }
     },
   }
