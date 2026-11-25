@@ -108,6 +108,14 @@ export class Consolidator {
       throw new ConsolidateError('Only a deleted account or a person created by an import can be merged into someone else')
     }
     const result = tx(this.db, () => {
+      // Messages they sent (in groups too). First, so a chat merge below sees
+      // both copies of a message with the same sender and keeps one.
+      const sent = this.db
+        .prepare('SELECT id, chat_id, date, text, kind FROM messages WHERE sender_user_id = ?')
+        .all(from.user_id) as { id: number; chat_id: number; date: number; text: string | null; kind: string }[]
+      const setSender = this.db.prepare('UPDATE messages SET sender_user_id = ?, fingerprint = ? WHERE id = ?')
+      for (const m of sent) setSender.run(into.user_id, messageFingerprint(m.chat_id, m.date, into.user_id, m.text, m.kind), m.id)
+
       let chatsMerged = 0
       // Personal chats: merge into the other person's chat in the same account, or just re-point.
       const chats = this.db
@@ -124,12 +132,6 @@ export class Consolidator {
           chatsMerged++
         }
       }
-      // Messages they sent (in groups too).
-      const sent = this.db
-        .prepare('SELECT id, chat_id, date, text, kind FROM messages WHERE sender_user_id = ?')
-        .all(from.user_id) as { id: number; chat_id: number; date: number; text: string | null; kind: string }[]
-      const setSender = this.db.prepare('UPDATE messages SET sender_user_id = ?, fingerprint = ? WHERE id = ?')
-      for (const m of sent) setSender.run(into.user_id, messageFingerprint(m.chat_id, m.date, into.user_id, m.text, m.kind), m.id)
 
       // Name history (not the "deleted" marker: the merged person isn't deleted because the old record was).
       const snaps = this.db

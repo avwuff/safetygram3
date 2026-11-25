@@ -16,6 +16,7 @@ import { LoginPage, SetupPage } from './pages/Login'
 import { PeoplePage, PersonPage } from './pages/People'
 import { SearchPage } from './pages/Search'
 import { SettingsPage } from './pages/Settings'
+import { ToolsPage } from './pages/Tools'
 
 export function App() {
   const qc = useQueryClient()
@@ -38,6 +39,7 @@ export function App() {
           <Route path="alerts" element={<AlertsPage />} />
           <Route path="people" element={<PeoplePage />} />
           <Route path="people/:id" element={<PersonPage />} />
+          <Route path="tools" element={<ToolsPage />} />
           <Route path="settings" element={<SettingsPage />} />
           <Route path="accounts" element={<AccountsPage />} />
           <Route path="import" element={<ImportPage />} />

@@ -16,6 +16,7 @@ import Fastify, { type FastifyBaseLogger, type FastifyInstance, type FastifyRepl
 import { z, ZodError } from 'zod'
 import { ImportConflictError, ImportManager } from '../import/manager.ts'
 import { ConsolidateError, Consolidator } from '../ingest/consolidate.ts'
+import { PeopleTools } from '../ingest/people-tools.ts'
 import { ImportFormatError } from '../import/types.ts'
 import type { Services } from '../services.ts'
 import { NotFoundError, type AccountManager } from '../telegram/manager.ts'
@@ -54,6 +55,7 @@ export async function buildServer({ svc, accounts, imports = new ImportManager(s
   const auth = new Auth(svc.db, svc.settings)
   const q = new Queries(svc.db, svc.dir, svc.settings)
   const consolidate = new Consolidator(svc.db, svc.merge)
+  const peopleTools = new PeopleTools(svc.db, consolidate)
   const authTimer = setInterval(() => auth.purgeExpired(), 3_600_000)
   authTimer.unref()
   app.addHook('onClose', async () => clearInterval(authTimer))
@@ -347,6 +349,26 @@ export async function buildServer({ svc, accounts, imports = new ImportManager(s
     const r = consolidate.mergeUsers(p.id, b.into)
     req.log.info({ from: p.id, into: b.into, ...r }, 'people merged')
     return { user: q.user(b.into), ...r }
+  })
+
+  // ------------------------------------------------------------------ tools
+
+  /** Deleted accounts showing no name, whose name history has one. */
+  app.get('/api/tools/deleted-names', async () => peopleTools.nameRecoveries())
+
+  app.post('/api/tools/deleted-names', async (req) => {
+    const b = z.object({ userIds: z.array(z.number().int()).max(100_000) }).parse(req.body)
+    return { restored: peopleTools.restoreNames(b.userIds) }
+  })
+
+  /** People records that may be one person split across several. */
+  app.get('/api/tools/duplicates', async () => peopleTools.duplicates())
+
+  /** "Not the same person": stop suggesting this pair. */
+  app.post('/api/tools/duplicates/dismiss', async (req) => {
+    const b = z.object({ a: z.number().int(), b: z.number().int() }).parse(req.body)
+    peopleTools.dismiss(b.a, b.b)
+    return { ok: true }
   })
 
   // ------------------------------------------------------------------ events
