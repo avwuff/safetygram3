@@ -308,3 +308,38 @@ export interface ImportCandidateDTO {
   /** Latest import job for this backup, if any. */
   lastJob: { id: number; accountId: number; state: ImportState } | null
 }
+
+/** A person with the counts the Tools page shows. */
+export type PersonSummaryDTO = IdentityDTO & { messageCount: number; lastActiveAt: number | null }
+
+/** A deleted account showing no name, whose name history has one. */
+export interface NameRecoveryDTO {
+  person: PersonSummaryDTO
+  /** The newest name in their history. */
+  firstName: string | null
+  lastName: string | null
+  name: string
+  /** When that name was last seen. */
+  seenAt: number
+  /** Other names in their history, newest first. */
+  otherNames: string[]
+}
+
+export type DuplicateEvidenceKind = 'username' | 'phone' | 'messages' | 'name'
+
+export interface DuplicateEvidenceDTO {
+  kind: DuplicateEvidenceKind
+  /** e.g. "@rustyfox", "+4915…", "Rusty Fox", "12 messages in common" */
+  detail: string
+}
+
+/** Two person records that may be one person: `from` can be merged into `into`. */
+export interface DuplicateCandidateDTO {
+  from: PersonSummaryDTO
+  into: PersonSummaryDTO
+  /** Matched by something more specific than a name. */
+  strong: boolean
+  evidence: DuplicateEvidenceDTO[]
+  /** `into` could be merged into `from` instead (both are records Telegram no longer updates). */
+  swappable: boolean
+}

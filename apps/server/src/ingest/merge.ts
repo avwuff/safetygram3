@@ -294,7 +294,17 @@ export class MergeEngine {
         }
       }
       // The users row mirrors the newest known identity across all sources.
-      const cur = this.s('SELECT identity_at FROM users WHERE user_id = ?').get(patch.userId) as { identity_at: number | null }
+      const cur = this.s('SELECT identity_at, first_name, last_name FROM users WHERE user_id = ?').get(patch.userId) as {
+        identity_at: number | null
+        first_name: string | null
+        last_name: string | null
+      }
+      if (placeholder && !next.first_name && !next.last_name) {
+        // "Deleted Account" from a source with no earlier name for them (another
+        // account, an import): keep the name already known from elsewhere.
+        next.first_name = cur.first_name
+        next.last_name = cur.last_name
+      }
       if (cur.identity_at === null || observedAt >= cur.identity_at) {
         this.s(
           `UPDATE users SET first_name = ?, last_name = ?, username = ?, phone = coalesce(?, phone), bio = ?, photo_media_id = coalesce(?, photo_media_id),

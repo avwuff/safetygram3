@@ -1,0 +1,135 @@
+import { describe, expect, it } from 'vitest'
+import { buildServer } from '../src/api/server.ts'
+import { Consolidator } from '../src/ingest/consolidate.ts'
+import { PeopleTools } from '../src/ingest/people-tools.ts'
+import type { MessageRecord } from '../src/ingest/types.ts'
+import { SYNTHETIC_USER_BASE } from '../src/import/util.ts'
+import { AccountManager } from '../src/telegram/manager.ts'
+import { serverToTdMessageId } from '../src/util.ts'
+import { importSource, testServices } from './helpers.ts'
+
+const T0 = 1_700_000_000
+const msg = (chatId: number, n: number, over: Partial<MessageRecord> = {}): MessageRecord => ({
+  chatId,
+  messageId: serverToTdMessageId(n),
+  date: T0 + n * 60,
+  senderUserId: chatId,
+  isOutgoing: false,
+  kind: 'text',
+  text: `message number ${n} here`,
+  media: [],
+  ...over,
+})
+
+function setup() {
+  const svc = testServices()
+  const live = svc.merge.liveSource(1)
+  const imp = importSource(svc.db)
+  const c = new Consolidator(svc.db, svc.merge)
+  return { svc, live, imp, c, tools: new PeopleTools(svc.db, c) }
+}
+
+describe('restoring names of deleted accounts', () => {
+  it('lists deleted accounts showing no name whose history has one, and restores it', () => {
+    const { svc, live, tools } = setup()
+    svc.merge.observeUser(1, live, { userId: 100, userType: 'regular', firstName: 'Alice', lastName: 'Old' }, (T0 + 1) * 1000)
+    svc.merge.observeUser(1, live, { userId: 100, userType: 'regular', firstName: 'Alice', lastName: 'Newer' }, (T0 + 2) * 1000)
+    svc.merge.observeUser(1, live, { userId: 100, userType: 'deleted' }, (T0 + 3) * 1000)
+    svc.merge.upsertMessage(1, live, { ...msg(100, 1), chatId: 100 })
+    // Older data where a "Deleted Account" observation cleared the name.
+    svc.db.prepare('UPDATE users SET first_name = NULL, last_name = NULL WHERE user_id = 100').run()
+    // Named by the user: left alone.
+    svc.merge.observeUser(1, live, { userId: 101, userType: 'regular', firstName: 'Bo' })
+    svc.merge.observeUser(1, live, { userId: 101, userType: 'deleted' })
+    svc.db.prepare("UPDATE users SET first_name = NULL, custom_name = 'Mine' WHERE user_id = 101").run()
+
+    const list = tools.nameRecoveries()
+    expect(list.map((r) => [r.person.userId, r.name, r.otherNames])).toEqual([[100, 'Alice Newer', ['Alice Old']]])
+    expect(list[0]!.person.displayName).toBe('User 100')
+    expect(tools.restoreNames([100, 101])).toBe(1)
+    expect(svc.dir.identity(100)!.displayName).toBe('Alice Newer')
+    expect(svc.dir.identity(100)!.deletedAt).not.toBeNull()
+    expect(tools.nameRecoveries()).toEqual([])
+  })
+
+  it('a "Deleted Account" placeholder from another source no longer clears a known name', () => {
+    const { svc, live, imp } = setup()
+    svc.merge.observeUser(1, live, { userId: 100, userType: 'regular', firstName: 'Alice' }, (T0 + 1) * 1000)
+    svc.merge.observeUser(2, imp, { userId: 100, userType: 'regular', firstName: 'Deleted Account' }, (T0 + 9) * 1000)
+    expect(svc.dir.identity(100)!.displayName).toBe('Alice')
+  })
+})
+
+describe('finding one person split across records', () => {
+  const PH = SYNTHETIC_USER_BASE + 5 // placeholder from an HTML import
+
+  function seeded() {
+    const s = setup()
+    const { svc, live, imp } = s
+    // Same username: deleted old account and the person's current one.
+    svc.merge.observeUser(1, live, { userId: 200, userType: 'regular', firstName: 'Ember', username: 'rustyfox' })
+    svc.merge.observeChat(1, live, { chatId: 200, kind: 'private', peerUserId: 200 })
+    svc.merge.observeUser(1, live, { userId: 201, userType: 'regular', firstName: 'Rusty', username: 'RustyFox' }, (T0 - 100) * 1000)
+    svc.merge.observeUser(1, live, { userId: 201, userType: 'deleted' })
+    svc.merge.upsertMessage(1, live, { ...msg(-50, 1), senderUserId: 201 })
+    // Name only: an import placeholder and a live account.
+    svc.merge.observeUser(1, imp, { userId: PH, userType: 'regular', firstName: 'Bentley Fox' })
+    svc.merge.upsertMessage(1, imp, { ...msg(-50, 2), senderUserId: PH })
+    svc.merge.observeUser(1, live, { userId: 300, userType: 'regular', firstName: 'Bentley', lastName: 'Fox' })
+    svc.merge.observeChat(1, live, { chatId: 300, kind: 'private', peerUserId: 300 })
+    // Messages in common: a nameless import person's chat repeats a live chat.
+    svc.merge.observeUser(1, imp, { userId: PH + 1, userType: 'regular', firstName: 'Mystery' })
+    svc.merge.observeChat(1, imp, { chatId: PH + 1, kind: 'private', peerUserId: PH + 1 })
+    svc.merge.observeUser(1, live, { userId: 400, userType: 'regular', firstName: 'Quinn' })
+    svc.merge.observeChat(1, live, { chatId: 400, kind: 'private', peerUserId: 400 })
+    for (const n of [1, 2, 3, 4]) {
+      svc.merge.upsertMessage(1, live, msg(400, n, { text: `we talked about the lighthouse ${n}` }))
+      svc.merge.upsertMessage(1, imp, msg(PH + 1, n, { messageId: null, text: `we talked about the lighthouse ${n}` }))
+    }
+    // Two live accounts with one name: two people, never suggested.
+    svc.merge.observeUser(1, live, { userId: 500, userType: 'regular', firstName: 'Sam Smith' })
+    svc.merge.observeChat(1, live, { chatId: 500, kind: 'private', peerUserId: 500 })
+    svc.merge.observeUser(1, live, { userId: 501, userType: 'regular', firstName: 'Sam', lastName: 'Smith' })
+    svc.merge.observeChat(1, live, { chatId: 501, kind: 'private', peerUserId: 501 })
+    return s
+  }
+
+  it('suggests merges with evidence, strongest first', () => {
+    const { tools } = seeded()
+    const d = tools.duplicates()
+    const pairs = d.map((x) => [x.from.userId, x.into.userId, x.strong, x.evidence.map((e) => `${e.kind}:${e.detail}`)])
+    expect(pairs).toEqual([
+      [PH + 1, 400, true, ['messages:4 messages in common']],
+      [201, 200, true, ['username:@rustyfox']],
+      [PH, 300, false, ['name:Bentley Fox']],
+    ])
+    expect(d.every((x) => !x.swappable)).toBe(true)
+  })
+
+  it('"not the same person" hides a pair; merging resolves it', () => {
+    const { tools, c, svc } = seeded()
+    tools.dismiss(300, PH)
+    c.mergeUsers(201, 200)
+    expect(tools.duplicates().map((x) => x.from.userId)).toEqual([PH + 1])
+    c.mergeUsers(PH + 1, 400)
+    expect(tools.duplicates()).toEqual([])
+    // The two chats with Quinn became one, without doubling the repeated messages.
+    expect(svc.db.prepare('SELECT count(*) AS n FROM messages WHERE account_id = 1 AND chat_id = 400').get()).toEqual({ n: 4 })
+  })
+
+  it('works through the API', async () => {
+    const { svc } = seeded()
+    const app = await buildServer({ svc, accounts: new AccountManager(svc) })
+    const res = await app.inject({ method: 'POST', url: '/api/setup', payload: { password: 'long enough pw' } })
+    const cookie = String(res.headers['set-cookie']).split(';')[0]!
+    const call = (method: 'GET' | 'POST', url: string, payload?: object) => app.inject({ method, url, payload, headers: { cookie } })
+    const ids = async () => (await call('GET', '/api/tools/duplicates')).json().map((d: { from: { userId: number } }) => d.from.userId)
+    expect(await ids()).toEqual([PH + 1, 201, PH])
+    expect((await call('POST', '/api/tools/duplicates/dismiss', { a: PH, b: 300 })).statusCode).toBe(200)
+    expect((await call('POST', '/api/users/201/merge', { into: 200 })).statusCode).toBe(200)
+    expect(await ids()).toEqual([PH + 1])
+    expect((await call('GET', '/api/tools/deleted-names')).json()).toEqual([])
+    expect((await call('POST', '/api/tools/deleted-names', { userIds: [1] })).json()).toEqual({ restored: 0 })
+    await app.close()
+  })
+})
