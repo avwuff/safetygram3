@@ -349,7 +349,11 @@ export class MediaService {
   async storeImported(mediaId: number, localPath: string): Promise<'copied' | 'exists'> {
     const m = this.row(mediaId)
     if (!m) throw new Error(`media ${mediaId} not found`)
-    if (m.state === 'stored' && m.sha256 && m.ext && this.store.exists(m.sha256, m.ext)) return 'exists'
+    if (m.state === 'stored' && m.sha256 && m.ext && this.store.exists(m.sha256, m.ext)) {
+      // Already downloaded live under a chat's retention: being in a backup means it is kept for good.
+      if (m.purge_after !== null) this.db.prepare('UPDATE media SET purge_after = NULL WHERE id = ?').run(mediaId)
+      return 'exists'
+    }
     const ext = pickExt({ fileName: m.file_name, mime: m.mime, localPath })
     const stored = await this.store.putFile(localPath, ext)
     this.db
