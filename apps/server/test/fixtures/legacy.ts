@@ -60,7 +60,7 @@ export const V2_PHOTO_BYTES = Buffer.concat([Buffer.alloc(300, 0x41), Buffer.all
 export const V2_CHUNK_SIZE = 256
 
 /** Safetygram v2: a mongodump folder <dir>/safetygram/<collection>.bson[.gz] */
-export function writeV2Dump(dir: string, opts: { gzip?: boolean } = {}): string {
+export function writeV2Dump(dir: string, opts: { gzip?: boolean; dropChunk?: boolean } = {}): string {
   const out = path.join(dir, 'safetygram')
   fs.mkdirSync(out, { recursive: true })
   const write = (name: string, docs: Record<string, unknown>[]) => {
@@ -108,10 +108,13 @@ export function writeV2Dump(dir: string, opts: { gzip?: boolean } = {}): string 
   write('files', [{ _id: fPhoto, size: 500, type: 'messagePhoto', remoteId: 'AgAD-v2-photo-big', gridfs: gridId, fileDate: d('2020-04-01T10:02:00Z'), created }])
   write('files.files', [{ _id: gridId, length: V2_PHOTO_BYTES.length, chunkSize: V2_CHUNK_SIZE, uploadDate: d('2020-04-01T10:02:01Z'), filename: 'photo.jpg' }])
   // Chunks deliberately out of order.
-  write('files.chunks', [
-    { _id: id(), files_id: gridId, n: 1, data: V2_PHOTO_BYTES.subarray(V2_CHUNK_SIZE) },
-    { _id: id(), files_id: gridId, n: 0, data: V2_PHOTO_BYTES.subarray(0, V2_CHUNK_SIZE) },
-  ])
+  write(
+    'files.chunks',
+    [
+      { _id: id(), files_id: gridId, n: 1, data: V2_PHOTO_BYTES.subarray(V2_CHUNK_SIZE) },
+      { _id: id(), files_id: gridId, n: 0, data: V2_PHOTO_BYTES.subarray(0, V2_CHUNK_SIZE) },
+    ].filter((c) => !(opts.dropChunk && c.n === 1)),
+  )
   const text = (t: string) => ({ _: 'messageText', text: { _: 'formattedText', text: t, entities: [] } })
   write('messages', [
     {
