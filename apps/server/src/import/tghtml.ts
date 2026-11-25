@@ -5,6 +5,7 @@ import { type HTMLElement, parse } from 'node-html-parser'
 import type { MediaRef, MessageRecord } from '../ingest/types.ts'
 import { serverToTdMessageId } from '../util.ts'
 import { type MessageSample, matchChatByMessages } from './chat-match.ts'
+import { NameIndex } from './name-match.ts'
 import { isHtmlExportDir } from './detect.ts'
 import { type ImportContext, ImportFormatError, type ImportItem, type ImportReader, type ImportTarget } from './types.ts'
 import { filesFingerprint, isDir, isFile, namePatch, resolveExportFile, splitName, syntheticChatId, syntheticUserId } from './util.ts'
@@ -238,8 +239,6 @@ export function isNamelessTitle(name: string): boolean {
   return n === '' || n === 'deleted account'
 }
 
-const fullNameSql = "trim(coalesce(u.first_name, '') || ' ' || coalesce(u.last_name, ''))"
-
 export async function openTgHtml(target: ImportTarget): Promise<ImportReader> {
   if (!target.path) throw new ImportFormatError('A Telegram export is imported from a path')
   const root = isFile(target.path) ? path.dirname(target.path) : target.path
@@ -262,6 +261,7 @@ export async function openTgHtml(target: ImportTarget): Promise<ImportReader> {
       const selfName = ctx.accountName
       if (!selfId || !selfName) ctx.warn('The account is not logged in, so your own messages cannot be recognized in an HTML export')
       let matchedByMessages = 0
+      const index = new NameIndex(db, ctx.accountId)
       for (const dir of dirs) {
         if (ctx.signal.aborted) return
         const dirPages = pages(dir)
@@ -299,17 +299,9 @@ export async function openTgHtml(target: ImportTarget): Promise<ImportReader> {
         const nameless = isNamelessTitle(name)
         const firstId = samples.length ? Math.min(...samples.map((s) => s.messageId)) : null
         const key = nameless ? `html|deleted|${firstId ?? path.basename(dir)}` : `html|${name}`
-        const groupMatch = db
-          .prepare("SELECT chat_id, kind FROM chats WHERE account_id = ? AND title = ? AND kind NOT IN ('private', 'secret', 'bot')")
-          .all(ctx.accountId, name) as { chat_id: number; kind: ChatKind }[]
-        const privateMatch = db
-          .prepare(`SELECT c.chat_id, c.kind, c.peer_user_id FROM chats c JOIN users u ON u.user_id = c.peer_user_id
-                    WHERE c.account_id = ? AND c.kind IN ('private', 'bot') AND ${fullNameSql} = ?`)
-          .all(ctx.accountId, name) as { chat_id: number; kind: ChatKind; peer_user_id: number }[]
-        if (nameless) {
-          groupMatch.length = 0
-          privateMatch.length = 0
-        }
+        const none = { found: null, ambiguous: false } as const
+        const groupMatch = nameless ? none : index.groupChat(name)
+        const privateMatch = nameless ? none : index.privateChat(name)
         const looksPrivate = nameless || others.every((n) => n === name || who.peers.has(n))
         const byMessages = nameless ? null : matchChatByMessages(db, ctx.accountId, ctx.sourceId, name, samples)
         if (byMessages) {
@@ -317,15 +309,15 @@ export async function openTgHtml(target: ImportTarget): Promise<ImportReader> {
           kind = byMessages.kind
           peerUserId = byMessages.kind === 'private' || byMessages.kind === 'bot' ? byMessages.peerUserId : null
           if (byMessages.byOldName) matchedByMessages++
-        } else if (looksPrivate && privateMatch.length === 1) {
-          chatId = privateMatch[0]!.chat_id
-          kind = privateMatch[0]!.kind
-          peerUserId = privateMatch[0]!.peer_user_id
-        } else if (!looksPrivate && groupMatch.length === 1) {
-          chatId = groupMatch[0]!.chat_id
-          kind = groupMatch[0]!.kind
+        } else if (looksPrivate && privateMatch.found) {
+          chatId = privateMatch.found.chat_id
+          kind = privateMatch.found.kind
+          peerUserId = privateMatch.found.peer_user_id
+        } else if (!looksPrivate && groupMatch.found) {
+          chatId = groupMatch.found.chat_id
+          kind = groupMatch.found.kind
         } else {
-          if (groupMatch.length + privateMatch.length > 1) ctx.warn(`Several known chats are called «${name}»; imported it as a separate chat`)
+          if ((looksPrivate ? privateMatch : groupMatch).ambiguous) ctx.warn(`Several known chats are called «${name}»; imported it as a separate chat`)
           if (looksPrivate) {
             peerUserId = syntheticUserId(key)
             chatId = peerUserId
@@ -357,12 +349,15 @@ export async function openTgHtml(target: ImportTarget): Promise<ImportReader> {
         const resolve = function* (n: string): Generator<ImportItem, number | null> {
           const known = senders.get(n)
           if (known !== undefined) return known
-          const inChat = db
-            .prepare(`SELECT DISTINCT m.sender_user_id AS id FROM messages m JOIN users u ON u.user_id = m.sender_user_id
-                      WHERE m.account_id = ? AND m.chat_id = ? AND ${fullNameSql} = ? LIMIT 2`)
-            .all(ctx.accountId, chatId, n) as { id: number }[]
+          const inChat = isNamelessTitle(n) ? null : index.senderIn(chatId, n).found
+          // A placeholder an earlier run made for them (the chat may have been
+          // placed elsewhere then), possibly merged into someone since.
+          const earlier = [chatId, syntheticChatId(`html|${name}`), syntheticUserId(`html|${name}`)]
+            .map((c) => syntheticUserId(`html|${c}|${n}`))
+            .find((u) => db.prepare('SELECT 1 FROM user_aliases WHERE from_user_id = ? UNION ALL SELECT 1 FROM users WHERE user_id = ?').get(u, u))
           let id: number
-          if (inChat.length === 1) id = inChat[0]!.id
+          if (inChat !== null) id = inChat
+          else if (earlier !== undefined) id = earlier
           else {
             id = syntheticUserId(`html|${chatId}|${n}`)
             yield { t: 'user', at: exportedAt, patch: { userId: id, userType: 'unknown', ...namePatch(db, id, n) } }

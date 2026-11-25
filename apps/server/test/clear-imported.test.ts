@@ -26,7 +26,7 @@ function writeJson(root: string, folder: string, peer: number, ids: number[]): s
 }
 
 /** A full HTML export with one chat per entry of `chats`. */
-function writeHtml(root: string, folder: string, chats: { title: string; ids: number[] }[]): string {
+function writeHtml(root: string, folder: string, chats: { title: string; ids: number[]; from?: (n: number) => string }[]): string {
   chats.forEach((c, i) => {
     const dir = path.join(root, folder, 'chats', `chat_${String(i + 1).padStart(3, '0')}`)
     fs.mkdirSync(dir, { recursive: true })
@@ -37,7 +37,7 @@ function writeHtml(root: string, folder: string, chats: { title: string; ids: nu
         const stamp = `${p(d.getUTCDate())}.${p(d.getUTCMonth() + 1)}.${d.getUTCFullYear()} ${p(d.getUTCHours())}:${p(d.getUTCMinutes())}:00 UTC+00:00`
         return `<div class="message default clearfix" id="message${n}"><div class="body">
           <div class="pull_right date details" title="${stamp}">x</div>
-          <div class="from_name">${n % 2 ? c.title : 'Alice Tester'}</div><div class="text">html ${n}</div></div></div>`
+          <div class="from_name">${c.from ? c.from(n) : n % 2 ? c.title : 'Alice Tester'}</div><div class="text">html ${n}</div></div></div>`
       })
       .join('\n')
     fs.writeFileSync(
@@ -167,5 +167,64 @@ describe('clearing what imports put on a person', () => {
     const r = svc.consolidate.clearImported(3003)
     expect(r).toMatchObject({ messages: 1, chatsRemoved: 0, personRemoved: false })
     expect(svc.db.prepare('SELECT message_count FROM chats WHERE chat_id = 3003').get()).toEqual({ message_count: 1 })
+  })
+})
+
+describe('re-importing an HTML export of a group', () => {
+  const GROUP = -500
+  const from = (n: number) => ['Alice Tester', 'Carl Climber', 'Dina Diver'][n % 3]!
+
+  function group() {
+    const t = setup()
+    const live = t.svc.merge.liveSource(1)
+    t.svc.merge.observeChat(1, live, { chatId: GROUP, kind: 'basic_group', peerUserId: null, title: 'Climbing club' }, 1)
+    // Carl is called something else now; his old name is in his history.
+    t.svc.merge.observeUser(1, live, { userId: 3001, firstName: 'Carl', lastName: 'Climber' }, 1_500_000_000_000)
+    t.svc.merge.observeUser(1, live, { userId: 3001, firstName: 'C.', lastName: null }, 1_600_000_000_000)
+    t.svc.merge.upsertMessage(1, live, {
+      chatId: GROUP,
+      messageId: 900 * 2 ** 20,
+      date: T0 + 90_000,
+      senderUserId: 3001,
+      isOutgoing: false,
+      kind: 'text',
+      text: 'live',
+      replyTo: null,
+      forward: null,
+      extra: null,
+      media: [],
+    })
+    const folder = writeHtml(t.importsDir, 'DataExport_2021-02-01', [{ title: 'Climbing club', ids: [1, 2, 3, 4, 5, 6], from }])
+    const senders = () =>
+      Object.fromEntries(
+        (t.svc.db.prepare('SELECT message_id, sender_user_id FROM messages WHERE chat_id = ? AND message_id < ? ORDER BY message_id').all(GROUP, 900 * 2 ** 20) as {
+          message_id: number
+          sender_user_id: number
+        }[]).map((r) => [r.message_id / 2 ** 20, r.sender_user_id]),
+      )
+    return { ...t, folder, senders }
+  }
+
+  it('finds senders by an earlier name', async () => {
+    const { run, folder, senders } = group()
+    await run(folder)
+    expect(senders()[1]).toBe(3001)
+    expect(senders()[4]).toBe(3001)
+  })
+
+  it('a sender placeholder merged into someone stays merged when the export is imported again', async () => {
+    const { svc, run, folder, senders, chatCount } = group()
+    svc.merge.observeUser(1, svc.merge.liveSource(1), { userId: 3002, firstName: 'Dee' }, 1_600_000_000_000)
+    await run(folder)
+    const placeholder = senders()[2]!
+    expect(placeholder).not.toBe(3002)
+    svc.consolidate.mergeUsers(placeholder, 3002)
+    const people = (svc.db.prepare('SELECT count(*) AS n FROM users').get() as { n: number }).n
+
+    await run(folder)
+    expect(senders()[2]).toBe(3002)
+    expect(senders()[5]).toBe(3002)
+    expect((svc.db.prepare('SELECT count(*) AS n FROM users').get() as { n: number }).n).toBe(people)
+    expect(chatCount(GROUP)).toBe(7)
   })
 })
