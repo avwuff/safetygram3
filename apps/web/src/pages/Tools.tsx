@@ -1,6 +1,6 @@
 import type { DuplicateCandidateDTO, NameRecoveryDTO, PersonSummaryDTO } from '@safetygram/shared'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ArrowLeftRight, ArrowRight, Check, Ghost, Merge, UserCheck, X } from 'lucide-react'
+import { ArrowLeftRight, ArrowRight, Check, Ghost, Merge, RefreshCw, UserCheck, X } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router'
 import { Avatar, Badge, Button, Card, cx, Empty, ErrorBox, Loading, PageHeader, Tabs } from '../components/ui'
@@ -49,7 +49,7 @@ function DeletedNames() {
     mutationFn: (userIds: number[]) => api.post<{ restored: number }>('/api/tools/deleted-names', { userIds }),
     onSuccess: () => {
       setSkip(new Set())
-      return qc.invalidateQueries()
+      return qc.invalidateQueries({ predicate: (q) => !(q.queryKey[0] === 'tools' && q.queryKey[1] === 'duplicates') })
     },
   })
   const toggle = (id: number) =>
@@ -115,7 +115,13 @@ function DeletedNames() {
 const EVIDENCE_LABEL: Record<string, string> = { username: 'Same username', phone: 'Same phone', messages: 'Same messages', name: 'Same name' }
 
 function Duplicates() {
-  const res = useQuery({ queryKey: ['tools', 'duplicates'], queryFn: () => api.get<DuplicateCandidateDTO[]>('/api/tools/duplicates') })
+  const res = useQuery({
+    queryKey: ['tools', 'duplicates'],
+    queryFn: () => api.get<DuplicateCandidateDTO[]>('/api/tools/duplicates'),
+    // Slow on a big archive: kept as is (merges update it in place) until refreshed.
+    staleTime: Infinity,
+    refetchOnWindowFocus: false,
+  })
   const [tab, setTab] = useState<'strong' | 'name'>('strong')
   const list = res.data ?? []
   const strong = list.filter((d) => d.strong)
@@ -128,16 +134,21 @@ function Duplicates() {
     <Card
       title="Find people recorded more than once"
       actions={
-        list.length > 0 && (
-          <Tabs
-            value={tab}
-            onChange={setTab}
-            options={[
-              { value: 'strong', label: `Likely (${strong.length})` },
-              { value: 'name', label: `Same name only (${weak.length})` },
-            ]}
-          />
-        )
+        <div className="flex items-center gap-2">
+          {list.length > 0 && (
+            <Tabs
+              value={tab}
+              onChange={setTab}
+              options={[
+                { value: 'strong', label: `Likely (${strong.length})` },
+                { value: 'name', label: `Same name only (${weak.length})` },
+              ]}
+            />
+          )}
+          <Button size="sm" variant="ghost" busy={res.isFetching} onClick={() => res.refetch()} title="Look for duplicates again">
+            <RefreshCw className="size-3.5" />
+          </Button>
+        </div>
       }
     >
       <p className="mb-4 text-sm text-zinc-500">
@@ -170,11 +181,25 @@ function DuplicateRow({ d }: { d: DuplicateCandidateDTO }) {
   const into = swapped ? d.from : d.into
   const merge = useMutation({
     mutationFn: () => api.post(`/api/users/${from.userId}/merge`, { into: into.userId }),
-    onSuccess: () => qc.invalidateQueries(),
+    onSuccess: () => {
+      // Finding duplicates reads the whole archive: rather than run it again
+      // after every merge, drop this pair here, and point the merged-away
+      // person's other suggestions at the one kept.
+      qc.setQueryData<DuplicateCandidateDTO[]>(['tools', 'duplicates'], (list) =>
+        list
+          ?.filter((x) => !(x.from.userId === from.userId && x.into.userId === into.userId) && !(x.from.userId === into.userId && x.into.userId === from.userId))
+          .map((x) => (x.into.userId === from.userId ? { ...x, into } : x.from.userId === from.userId ? { ...x, from: into } : x))
+          .filter((x) => x.from.userId !== x.into.userId),
+      )
+      return qc.invalidateQueries({ predicate: (q) => !(q.queryKey[0] === 'tools' && q.queryKey[1] === 'duplicates') })
+    },
   })
   const dismiss = useMutation({
     mutationFn: () => api.post('/api/tools/duplicates/dismiss', { a: d.from.userId, b: d.into.userId }),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['tools', 'duplicates'] }),
+    onSuccess: () =>
+      qc.setQueryData<DuplicateCandidateDTO[]>(['tools', 'duplicates'], (list) =>
+        list?.filter((x) => !(x.from.userId === d.from.userId && x.into.userId === d.into.userId)),
+      ),
   })
   return (
     <li className="px-2 py-2.5">
