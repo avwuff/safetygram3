@@ -176,7 +176,6 @@ function Duplicates() {
 function DuplicateRow({ d }: { d: DuplicateCandidateDTO }) {
   const qc = useQueryClient()
   const [swapped, setSwapped] = useState(false)
-  const [confirm, setConfirm] = useState(false)
   const from = swapped ? d.into : d.from
   const into = swapped ? d.from : d.into
   const merge = useMutation({
@@ -215,26 +214,12 @@ function DuplicateRow({ d }: { d: DuplicateCandidateDTO }) {
         </div>
         <PersonChip p={into} className="w-64" />
         <div className="ml-auto flex items-center gap-2">
-          {confirm ? (
-            <>
-              <span className="text-xs text-zinc-500">Merge into {into.displayName}?</span>
-              <Button size="sm" variant="primary" busy={merge.isPending} onClick={() => merge.mutate()}>
-                <Merge className="size-3.5" /> Merge
-              </Button>
-              <Button size="sm" variant="ghost" onClick={() => setConfirm(false)}>
-                Cancel
-              </Button>
-            </>
-          ) : (
-            <>
-              <Button size="sm" variant="primary" onClick={() => setConfirm(true)}>
-                <Merge className="size-3.5" /> Merge…
-              </Button>
-              <Button size="sm" variant="ghost" busy={dismiss.isPending} onClick={() => dismiss.mutate()} title="Stop suggesting these two">
-                <X className="size-3.5" /> Not the same
-              </Button>
-            </>
-          )}
+          <Button size="sm" variant="primary" busy={merge.isPending} disabled={dismiss.isPending} onClick={() => merge.mutate()} title={`Merge into ${into.displayName}`}>
+            <Merge className="size-3.5" /> Merge
+          </Button>
+          <Button size="sm" variant="ghost" busy={dismiss.isPending} disabled={merge.isPending} onClick={() => dismiss.mutate()} title="Stop suggesting these two">
+            <X className="size-3.5" /> Not the same
+          </Button>
         </div>
       </div>
       <div className="mt-1 flex flex-wrap gap-1.5 pl-1.5">
