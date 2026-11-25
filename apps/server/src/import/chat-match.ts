@@ -17,6 +17,8 @@ export interface ChatMatch {
   matched: number
   /** The name it was matched under isn't its current one (only an earlier one). */
   byOldName: boolean
+  /** Matched on shared messages alone: the name was never this person's (or there was none). */
+  messagesOnly: boolean
 }
 
 /** Messages looked up per chat; spread evenly over the chat. */
@@ -25,6 +27,8 @@ const MAX_SAMPLES = 400
 const MIN_MATCHED = 3
 /** The winner needs this many times the matches of any rival. */
 const DOMINANCE = 3
+/** A personal chat that has more than this share of the messages is the same chat, whatever it is called. */
+const SAME_PERSON_SHARE = 0.75
 
 /** Up to MAX_SAMPLES of `all`, spread evenly. */
 export function spreadSamples(all: MessageSample[]): MessageSample[] {
@@ -44,12 +48,13 @@ export function spreadSamples(all: MessageSample[]): MessageSample[] {
  * import) don't count. Null unless one chat clearly wins.
  *
  * The winner must also have been called `name` at some point (the person's
- * name or the group's title, current or in its history): shared messages
- * alone are not enough to put a backup's chat somewhere automatically.
+ * name or the group's title, current or in its history). The one exception is
+ * a personal chat that has more than three quarters of the messages: that is
+ * the same person whatever the backup calls them (e.g. "Deleted Account").
  */
 export function matchChatByMessages(db: DB, accountId: number, sourceId: number, name: string, samples: MessageSample[]): ChatMatch | null {
-  const wanted = normalizeName(name)
-  if (!wanted || wanted === 'deleted account') return null
+  const n = normalizeName(name)
+  const wanted = n && n !== 'deleted account' ? n : null
   const picked = spreadSamples(samples)
   if (!picked.length) return null
   const find = db.prepare(
@@ -89,8 +94,11 @@ export function matchChatByMessages(db: DB, accountId: number, sourceId: number,
       | undefined
     if (!chat) return null
     const names = chatNames(db, accountId, top.chatId, chat.peer_user_id)
-    if (!names.all.has(wanted)) return null
-    return { chatId: top.chatId, kind: chat.kind, peerUserId: chat.peer_user_id, matched: top.matched, byOldName: !names.current.has(wanted) }
+    const found = { chatId: top.chatId, kind: chat.kind, peerUserId: chat.peer_user_id, matched: top.matched }
+    if (wanted && names.all.has(wanted)) return { ...found, byOldName: !names.current.has(wanted), messagesOnly: false }
+    const personal = (chat.kind === 'private' || chat.kind === 'bot') && chat.peer_user_id !== null
+    if (personal && top.matched > picked.length * SAME_PERSON_SHARE) return { ...found, byOldName: false, messagesOnly: true }
+    return null
   }
   return null
 }
