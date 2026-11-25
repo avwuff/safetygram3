@@ -444,6 +444,16 @@ describe('Safetygram v2 (mongodump)', () => {
     expect(s.media[0]).toMatchObject({ tgUniqueId: 'u', tgRemoteId: 'r', tgFileId: null, mime: 'application/x-tgsticker' })
   })
 
+  it('skips GridFS media with chunks missing instead of storing a broken file', async () => {
+    const { run, importsDir } = setup()
+    writeV2Dump(path.join(importsDir, 'sg-v2-damaged'), { dropChunk: true })
+    const job = await run({ path: 'sg-v2-damaged' })
+    expect(job.state).toBe('done')
+    expect(job.progress!.counts).toMatchObject({ messagesNew: 5, mediaCopied: 0, errors: 0 })
+    expect(job.progress!.counts.mediaMissing).toBeGreaterThan(0)
+    expect(job.progress!.warnings.join(' ')).toMatch(/incomplete/)
+  })
+
   for (const variant of ['sg-v2-dump', 'sg-v2-gz']) {
     it(`imports ${variant}: chats, history, GridFS media, edits, deletions`, async () => {
       const { svc, run, msg } = setup()

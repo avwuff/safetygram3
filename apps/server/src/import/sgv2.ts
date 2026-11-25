@@ -68,7 +68,12 @@ class DumpSource implements V2Source {
     if (!chunks) return
     yield { t: 'phase', phase: 'Extracting media from GridFS' }
     const sizes = new Map<string, number>()
-    for await (const f of this.collection('files.files')) sizes.set(oid(f._id), num(f.chunkSize) ?? 261120)
+    for await (const f of this.collection('files.files')) {
+      const id = oid(f._id)
+      sizes.set(id, num(f.chunkSize) ?? 261120)
+      const length = num(f.length)
+      if (length !== null && length !== undefined) this.expected.set(id, { length, chunks: Math.ceil(length / (num(f.chunkSize) ?? 261120)) })
+    }
     this.gridDir = path.join(ctx.tmpDir, 'gridfs')
     fs.mkdirSync(this.gridDir, { recursive: true })
     const fds = new Map<string, number>()
@@ -89,15 +94,33 @@ class DumpSource implements V2Source {
           fds.set(id, fd)
         }
         fs.writeSync(fd, data, 0, data.length, (num(c.n) ?? 0) * sizes.get(id)!)
+        const seen = this.seen.get(id) ?? new Set<number>()
+        seen.add(num(c.n) ?? 0)
+        this.seen.set(id, seen)
       }
     } finally {
       for (const fd of fds.values()) fs.closeSync(fd)
     }
   }
-  async gridfsFile(id: unknown): Promise<{ path: string; temp: boolean } | null> {
+  private readonly expected = new Map<string, { length: number; chunks: number }>()
+  private readonly seen = new Map<string, Set<number>>()
+  private warnedIncomplete = false
+
+  async gridfsFile(id: unknown, ctx?: ImportContext): Promise<{ path: string; temp: boolean } | null> {
     if (!this.gridDir || !id) return null
-    const p = path.join(this.gridDir, oid(id))
-    return isFile(p) ? { path: p, temp: false } : null
+    const key = oid(id)
+    const p = path.join(this.gridDir, key)
+    if (!isFile(p)) return null
+    // A file with chunks missing (lost to damage or a repair) would be stored broken: treat it as missing.
+    const want = this.expected.get(key)
+    if (want && ((this.seen.get(key)?.size ?? 0) < want.chunks || fs.statSync(p).size !== want.length)) {
+      if (!this.warnedIncomplete) {
+        this.warnedIncomplete = true
+        ctx?.warn('Some media in this backup are incomplete (chunks missing from the dump); they were skipped')
+      }
+      return null
+    }
+    return { path: p, temp: false }
   }
   async close(): Promise<void> {}
 }
