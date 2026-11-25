@@ -10,6 +10,7 @@ import {
   type ImportProgress,
   type ImportState,
 } from '@safetygram/shared'
+import { BackupGaps } from '../ingest/backup-gaps.ts'
 import type { UserObservation } from '../ingest/merge.ts'
 import type { Services } from '../services.ts'
 import { displayName, errMessage, normalizeText } from '../util.ts'
@@ -89,8 +90,36 @@ export class ImportManager {
   private lastEmit = 0
   private starting = false
 
+  private readonly gaps: BackupGaps
+
   constructor(svc: Services) {
     this.svc = svc
+    this.gaps = new BackupGaps(svc.db)
+  }
+
+  /**
+   * Once, for backups imported before Safetygram compared backups: look for
+   * messages an earlier source had that a later backup is missing. Runs in the
+   * background, one backup at a time.
+   */
+  async recheckOldBackups(): Promise<void> {
+    const ids = (
+      this.svc.db
+        .prepare("SELECT id FROM sources WHERE kind IN ('tg_export_json', 'tg_export_html') AND state = 'done' AND taken_at IS NULL ORDER BY id")
+        .all() as { id: number }[]
+    ).map((r) => r.id)
+    let marked = 0
+    for (const id of ids) {
+      if (this.current) return // an import is running; it re-checks what it touches, and the rest waits for the next start
+      try {
+        this.gaps.takenAt(id)
+        marked += this.svc.db.transaction(() => this.gaps.recheckSource(id).marked)()
+      } catch (e) {
+        this.log.warn({ id, err: errMessage(e) }, 'could not compare this backup with earlier ones')
+      }
+      await new Promise((r) => setImmediate(r))
+    }
+    if (marked) this.log.info({ backups: ids.length, marked }, 'messages missing from a later backup were marked deleted')
   }
 
   private get log() {
@@ -509,6 +538,24 @@ export class ImportManager {
       error,
       id,
     )
+    const kind = (db.prepare('SELECT kind FROM sources WHERE id = ?').get(id) as { kind: string }).kind
+    if (state === 'done' && (kind === 'tg_export_json' || kind === 'tg_export_html')) {
+      // Compare with earlier (and later) backups of the same chats.
+      try {
+        this.gaps.reset(id)
+        const r = db.transaction(() => this.gaps.recheckSource(id))()
+        c.deletions += r.marked
+        if (r.marked) {
+          progress.warnings.push(
+            `${r.marked} message${r.marked === 1 ? ' that an earlier backup has is' : 's that earlier backups have are'} missing from this one, so ${r.marked === 1 ? 'it was' : 'they were'} marked deleted`,
+          )
+        }
+        if (r.cleared) progress.warnings.push(`${r.cleared} message(s) thought deleted are in this backup again, so they are no longer marked deleted`)
+        if (r.marked || r.cleared) db.prepare('UPDATE sources SET progress_json = ? WHERE id = ?').run(JSON.stringify(progress), id)
+      } catch (e) {
+        this.log.warn({ id, err: errMessage(e) }, 'could not compare this backup with earlier ones')
+      }
+    }
     this.log.info({ id, state, ...c }, 'import finished')
     this.emit(id, true)
   }
