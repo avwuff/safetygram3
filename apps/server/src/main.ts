@@ -45,6 +45,7 @@ async function main(): Promise<void> {
   media.startSweeper()
   events.startDigest()
   await accounts.startAll()
+  void imports.recheckOldBackups()
 
   let stopping = false
   const shutdown = async (signal: string) => {

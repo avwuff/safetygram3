@@ -2,6 +2,7 @@ import type { ChatKind } from '@safetygram/shared'
 import { type DB, tx } from '../db/db.ts'
 import { SYNTHETIC_CHAT_BASE, SYNTHETIC_USER_BASE } from '../import/util.ts'
 import { normalizeText, now } from '../util.ts'
+import { BackupGaps } from './backup-gaps.ts'
 import { type MergeEngine, messageFingerprint } from './merge.ts'
 
 /** A merge or rename the data doesn't allow (shown to the user as is). */
@@ -332,6 +333,8 @@ export class Consolidator {
       )
       .run(PERSONAL.has(keep.kind) ? null : drop.title, drop.photo_media_id, drop.peer_user_id, drop.first_seen_at, acc, keepId)
     this.db.prepare('DELETE FROM chats WHERE account_id = ? AND chat_id = ?').run(acc, dropId)
+    // Backups of the two chats can now be compared with each other.
+    new BackupGaps(this.db).recheckChat(acc, keepId)
 
     const at = this.clock()
     this.db.prepare('UPDATE chat_aliases SET to_chat_id = ? WHERE account_id = ? AND to_chat_id = ?').run(keepId, acc, dropId)

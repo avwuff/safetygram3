@@ -1,6 +1,7 @@
 import type { ChatKind } from '@safetygram/shared'
 import type Database from 'better-sqlite3'
 import { type DB, tx } from '../db/db.ts'
+import { GONE_FROM_BACKUP } from './backup-gaps.ts'
 import { hash16, isPlaceholderName, normalizeText, now, packJson, TD_CHANNEL_OFFSET, TD_SECRET_OFFSET } from '../util.ts'
 import type { ChatRecord, MediaRef, MessageRecord, UserPatch, UserType } from './types.ts'
 
@@ -740,9 +741,14 @@ export class MergeEngine {
     const marked: number[] = []
     const mark = this.s('UPDATE messages SET deleted_at = ?, deleted_how = ? WHERE id = ? AND deleted_at IS NULL')
     const earlier = this.s('UPDATE messages SET deleted_at = ? WHERE id = ? AND deleted_at > ?')
+    // Seen deleted for real: replaces "missing from a later backup", which a re-check could undo.
+    const confirmed = this.s(`UPDATE messages SET deleted_how = ? WHERE id = ? AND deleted_how = '${GONE_FROM_BACKUP}'`)
     for (const id of rowids) {
       if (mark.run(at, how, id).changes > 0) marked.push(id)
-      else earlier.run(at, id, at) // sticky: keep the earliest known deletion time
+      else {
+        earlier.run(at, id, at) // sticky: keep the earliest known deletion time
+        if (how !== GONE_FROM_BACKUP) confirmed.run(how, id)
+      }
     }
     if (marked.length) {
       this.s('UPDATE chats SET deleted_count = deleted_count + ? WHERE account_id = ? AND chat_id = ?').run(marked.length, accountId, chatId)

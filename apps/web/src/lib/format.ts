@@ -78,5 +78,6 @@ export const DELETED_HOW: Record<string, string> = {
   chat_wipe_offline: 'chat deleted while offline',
   offline_sweep: 'found deleted later',
   imported: 'deleted (from backup)',
+  missing_from_backup: 'missing from a later backup',
   missing_upstream: 'deleted before logging',
 }
