@@ -337,7 +337,7 @@ function ChatView({ accountId, chatId }: { accountId: number; chatId: number }) 
               ) : (
                 <div className="py-2 text-center text-xs text-zinc-500">Beginning of the log</div>
               )}
-              <MessageList messages={messages} isGroup={isGroup} focus={focus} nearRowid={nearRowid} />
+              <MessageList messages={messages} isGroup={isGroup} avatars={c?.kind === 'basic_group' || c?.kind === 'supergroup'} focus={focus} nearRowid={nearRowid} />
               {pages.hasNextPage && (
                 <div className="flex justify-center py-2">
                   <Spinner />
@@ -362,7 +362,19 @@ function ChatView({ accountId, chatId }: { accountId: number; chatId: number }) 
   )
 }
 
-function MessageList({ messages, isGroup, focus, nearRowid }: { messages: MessageDTO[]; isGroup: boolean; focus?: number; nearRowid: number | null }) {
+function MessageList({
+  messages,
+  isGroup,
+  avatars,
+  focus,
+  nearRowid,
+}: {
+  messages: MessageDTO[]
+  isGroup: boolean
+  avatars: boolean
+  focus?: number
+  nearRowid: number | null
+}) {
   return (
     <>
       {messages.map((m, i) => {
@@ -381,7 +393,7 @@ function MessageList({ messages, isGroup, focus, nearRowid }: { messages: Messag
               data-near={m.rowid === nearRowid ? '' : undefined}
               className={cx(!sameSender && 'mt-1.5', m.rowid === focus && 'animate-pulse bg-amber-300/30')}
             >
-              <MessageBubble msg={m} showSender={!sameSender} isGroup={isGroup} />
+              <MessageBubble msg={m} showSender={!sameSender} isGroup={isGroup} avatars={avatars} />
             </div>
           </Fragment>
         )
