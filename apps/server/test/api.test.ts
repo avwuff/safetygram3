@@ -72,6 +72,23 @@ describe('Queries', () => {
     expect(all.every((n) => String(n).includes('1'))).toBe(true)
   })
 
+  it('chat and people search match any name a person has had', () => {
+    const s = testServices()
+    const live = s.merge.liveSource(1)
+    const qs = new Queries(s.db, s.dir, s.settings)
+    s.merge.observeUser(1, live, { userId: 77, userType: 'regular', firstName: 'Rusty', lastName: 'Fox', username: 'rustyfox' })
+    s.merge.observeChat(1, live, { chatId: 77, kind: 'private', peerUserId: 77 })
+    s.merge.observeUser(1, live, { userId: 77, userType: 'regular', firstName: 'Ember', username: 'emberwolf' })
+    s.merge.observeUser(1, live, { userId: 78, userType: 'regular', firstName: 'Someone', lastName: 'Else' })
+    s.merge.observeChat(1, live, { chatId: 78, kind: 'private', peerUserId: 78 })
+    for (const term of ['ember', 'rusty fox', 'rustyfox']) {
+      expect(qs.chats({ q: term }).map((c) => c.chatId), term).toEqual([77])
+      expect(qs.users({ q: term }).map((u) => u.userId), term).toEqual([77])
+    }
+    expect(qs.chats({ q: 'nobody' })).toEqual([])
+    expect(qs.users({ q: 'nobody' })).toEqual([])
+  })
+
   it('deleted feed and user detail', () => {
     expect(q.deleted({}).items.map((i) => i.message.messageId! / 2 ** 20)).toEqual([7])
     const u = q.user(CHAT)!

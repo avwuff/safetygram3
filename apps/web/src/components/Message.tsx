@@ -5,7 +5,7 @@ import { Fragment, type ReactNode, useState } from 'react'
 import { Link } from 'react-router'
 import { api } from '../lib/api'
 import { DELETED_HOW, fmtBytes, fmtDuration, fmtFull, fmtTime } from '../lib/format'
-import { Badge, Button, cx, Modal, Spinner } from './ui'
+import { Avatar, Badge, Button, cx, Modal, Spinner } from './ui'
 
 const URL_RE = /(https?:\/\/[^\s<]+[^\s<.,:;"')\]!?])/g
 
@@ -202,7 +202,7 @@ function HistoryModal({ msg, onClose }: { msg: MessageDTO; onClose: () => void }
   )
 }
 
-export function MessageBubble({ msg, showSender, isGroup }: { msg: MessageDTO; showSender: boolean; isGroup: boolean }) {
+export function MessageBubble({ msg, showSender, isGroup, avatars = false }: { msg: MessageDTO; showSender: boolean; isGroup: boolean; avatars?: boolean }) {
   const [history, setHistory] = useState(false)
   const deleted = msg.deletedAt !== null
   const own = msg.isOutgoing
@@ -216,8 +216,24 @@ export function MessageBubble({ msg, showSender, isGroup }: { msg: MessageDTO; s
     )
   }
   const bare = (msg.kind === 'sticker' || msg.kind === 'video_note') && !msg.text
+  const senderName = msg.sender?.displayName ?? msg.senderChatTitle ?? 'Unknown'
+  const avatar = avatars && !own
   return (
-    <div className={cx('flex px-3 py-0.5', own ? 'justify-end' : 'justify-start')}>
+    <div className={cx('flex px-3 py-0.5', own ? 'justify-end' : 'justify-start', avatar && 'gap-2')}>
+      {avatar &&
+        (showSender ? (
+          <Link to={msg.sender ? `/people/${msg.sender.userId}` : '#'} className="shrink-0 self-start" title={senderName}>
+            <Avatar
+              id={msg.sender?.userId ?? msg.senderChatId ?? 0}
+              name={senderName}
+              mediaId={msg.sender?.photoMediaId}
+              deleted={!!msg.sender?.deletedAt}
+              size={34}
+            />
+          </Link>
+        ) : (
+          <span className="w-[34px] shrink-0" />
+        ))}
       <div
         className={cx(
           'relative max-w-[min(36rem,85%)] rounded-2xl text-[15px] leading-snug shadow-sm',
@@ -228,7 +244,7 @@ export function MessageBubble({ msg, showSender, isGroup }: { msg: MessageDTO; s
       >
         {showSender && isGroup && !own && (
           <Link to={msg.sender ? `/people/${msg.sender.userId}` : '#'} className="mb-0.5 block text-sm font-semibold text-brand-600 hover:underline dark:text-brand-100">
-            {msg.sender?.displayName ?? msg.senderChatTitle ?? 'Unknown'}
+            {senderName}
             {msg.sender?.deletedAt ? ' 👻' : ''}
           </Link>
         )}

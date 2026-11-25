@@ -53,6 +53,17 @@ export function parseCursor(c: string | undefined): [number, number] | null {
 const cursorOf = (a: number, b: number) => `${a}:${b}`
 
 /** Read-side queries backing the HTTP API. */
+
+/**
+ * SQL matching the person in `col` by any name we have seen for them: current,
+ * custom, or from their name history. Bind `like` once per placeholder (PERSON_NAME_PARAMS).
+ */
+const PERSON_NAME_MATCH = (col: string) => `EXISTS (SELECT 1 FROM users pu WHERE pu.user_id = ${col}
+  AND (coalesce(pu.first_name, '') || ' ' || coalesce(pu.last_name, '') LIKE ? OR pu.username LIKE ? OR pu.custom_name LIKE ?
+    OR EXISTS (SELECT 1 FROM user_snapshots ps WHERE ps.user_id = pu.user_id
+      AND (coalesce(ps.first_name, '') || ' ' || coalesce(ps.last_name, '') LIKE ? OR ps.username LIKE ?))))`
+const PERSON_NAME_PARAMS = 5
+
 export class Queries {
   private readonly db: DB
   private readonly dir: Directory
@@ -227,10 +238,9 @@ export class Queries {
     if (opts.kinds?.length) (where.push(`c.kind IN (${opts.kinds.map(() => '?').join(',')})`), args.push(...opts.kinds))
     if (opts.loggedOnly) where.push('c.message_count > 0')
     if (opts.q) {
-      where.push(`(c.title LIKE ? OR EXISTS (SELECT 1 FROM users u WHERE u.user_id = c.peer_user_id
-        AND (coalesce(u.first_name, '') || ' ' || coalesce(u.last_name, '') LIKE ? OR u.username LIKE ? OR u.custom_name LIKE ?)))`)
       const like = `%${opts.q}%`
-      args.push(like, like, like, like)
+      where.push(`(c.title LIKE ? OR ${PERSON_NAME_MATCH('c.peer_user_id')})`)
+      args.push(like, ...Array(PERSON_NAME_PARAMS).fill(like))
     }
     const rows = this.db
       .prepare(
@@ -356,10 +366,10 @@ export class Queries {
     if (opts.deletedOnly) where.push('u.deleted_at IS NOT NULL')
     if (opts.q) {
       where.push(
-        "(coalesce(u.first_name, '') || ' ' || coalesce(u.last_name, '') LIKE ? OR u.username LIKE ? OR u.phone LIKE ? OR u.custom_name LIKE ? OR CAST(u.user_id AS TEXT) = ?)",
+        `(u.phone LIKE ? OR CAST(u.user_id AS TEXT) = ? OR ${PERSON_NAME_MATCH('u.user_id')})`,
       )
       const like = `%${opts.q}%`
-      args.push(like, like, like, like, opts.q.trim())
+      args.push(like, opts.q.trim(), ...Array(PERSON_NAME_PARAMS).fill(like))
     }
     // Only people we have context for: personal chats, contacts, or senders of logged messages.
     where.push(`(u.is_contact = 1 OR EXISTS (SELECT 1 FROM chats c WHERE c.peer_user_id = u.user_id)
