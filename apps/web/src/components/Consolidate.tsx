@@ -1,8 +1,8 @@
-import type { ChatDTO, ChatMergePlanDTO, IdentityDTO } from '@safetygram/shared'
+import type { ChatDTO, ChatMergePlanDTO, ClearImportedDTO, IdentityDTO } from '@safetygram/shared'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ArrowDown, ArrowLeftRight, Merge, Pencil, Search } from 'lucide-react'
+import { ArrowDown, ArrowLeftRight, Eraser, Merge, Pencil, Search } from 'lucide-react'
 import { useEffect, useState } from 'react'
-import { useNavigate } from 'react-router'
+import { Link, useNavigate } from 'react-router'
 import { api, qs } from '../lib/api'
 import { fmtListDate, fmtNum, KIND_LABEL } from '../lib/format'
 import { Avatar, Badge, Button, cx, ErrorBox, Field, Input, Loading, Modal } from './ui'
@@ -160,6 +160,96 @@ export function MergePersonModal({ person, open, onClose }: { person: IdentityDT
   )
 }
 
+/** Remove what imports put on a person, so their backups can be imported again cleanly. */
+export function ClearImportedModal({ person, open, onClose }: { person: IdentityDTO; open: boolean; onClose: () => void }) {
+  const refresh = useRefreshAll()
+  const navigate = useNavigate()
+  const preview = useQuery({
+    queryKey: ['clear-imported', person.userId],
+    queryFn: () => api.post<ClearImportedDTO>(`/api/users/${person.userId}/clear-imported`, { dryRun: true }),
+    enabled: open,
+    gcTime: 0,
+  })
+  const clear = useMutation({
+    mutationFn: () => api.post<ClearImportedDTO>(`/api/users/${person.userId}/clear-imported`, {}),
+    onSuccess: async (r) => {
+      await refresh()
+      if (r.personRemoved) navigate('/people')
+    },
+  })
+  useEffect(() => {
+    if (open) clear.reset()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open])
+  const p = preview.data
+  const done = clear.data
+  return (
+    <Modal open={open} onClose={onClose} title={`Clear imported messages of “${person.displayName}”`}>
+      {done ? (
+        <div className="space-y-4 text-sm">
+          <p>
+            Removed {fmtNum(done.messages)} message(s){done.unmerged > 0 && ` and separated ${fmtNum(done.unmerged)} merged person(s)`}. Now import the backups
+            below again (“Run again” on the <Link to="/import" className="text-brand-600 underline" onClick={onClose}>Import</Link> page): each person
+            and chat comes back under its own record.
+          </p>
+          <SourceList sources={done.sources} />
+          <div className="flex justify-end">
+            <Button variant="primary" onClick={onClose}>
+              Close
+            </Button>
+          </div>
+        </div>
+      ) : (
+        <div className="space-y-4 text-sm">
+          <p className="text-zinc-500">
+            For fixing a wrong merge, or an import that put several people together. Every message in chats with this person that came only from
+            backups is removed, and people merged into them are separated again, so the backups can be imported once more. Messages logged live and
+            messages they sent in groups stay.
+          </p>
+          <ErrorBox error={preview.error ?? clear.error} />
+          {preview.isPending ? (
+            <Loading />
+          ) : (
+            p && (
+              <>
+                <p>
+                  {fmtNum(p.messages)} message(s) from backups would be removed
+                  {p.unmerged > 0 && `, and ${fmtNum(p.unmerged)} person(s) merged into them separated again`}.
+                </p>
+                <SourceList sources={p.sources} />
+              </>
+            )
+          )}
+          <div className="flex justify-end gap-2">
+            <Button variant="ghost" onClick={onClose}>
+              Cancel
+            </Button>
+            <Button variant="danger" busy={clear.isPending} disabled={!p || (p.messages === 0 && p.unmerged === 0)} onClick={() => clear.mutate()}>
+              <Eraser className="size-4" /> Clear
+            </Button>
+          </div>
+        </div>
+      )}
+    </Modal>
+  )
+}
+
+function SourceList({ sources }: { sources: ClearImportedDTO['sources'] }) {
+  if (!sources.length) return null
+  return (
+    <ul className="divide-y divide-zinc-100 rounded-lg ring-1 ring-zinc-200 dark:divide-zinc-800 dark:ring-zinc-800">
+      {sources.map((s) => (
+        <li key={s.id} className="flex items-center gap-2 px-3 py-2">
+          <span className="min-w-0 flex-1 truncate" title={s.path ?? undefined}>
+            {s.label ?? s.path ?? `Import ${s.id}`}
+          </span>
+          <span className="shrink-0 text-xs text-zinc-500">{fmtNum(s.messages)} messages</span>
+        </li>
+      ))}
+    </ul>
+  )
+}
+
 function PersonLine({ p, note }: { p: IdentityDTO; note: string }) {
   return (
     <div className="flex items-center gap-3">
@@ -177,6 +267,7 @@ function PersonLine({ p, note }: { p: IdentityDTO; note: string }) {
 export function PersonActions({ person, size = 'sm' }: { person: IdentityDTO; size?: 'sm' | 'md' }) {
   const [rename, setRename] = useState(false)
   const [merge, setMerge] = useState(false)
+  const [clear, setClear] = useState(false)
   const unresolved = isUnresolved(person)
   return (
     <>
@@ -188,7 +279,13 @@ export function PersonActions({ person, size = 'sm' }: { person: IdentityDTO; si
           <Merge className="size-3.5" /> Merge into…
         </Button>
       )}
+      {size === 'md' && (
+        <Button size={size} variant="secondary" onClick={() => setClear(true)} title="Remove what imports added here, to import it again">
+          <Eraser className="size-3.5" /> Clear imported…
+        </Button>
+      )}
       <RenamePersonModal person={person} open={rename} onClose={() => setRename(false)} />
+      {size === 'md' && <ClearImportedModal person={person} open={clear} onClose={() => setClear(false)} />}
       {unresolved && <MergePersonModal person={person} open={merge} onClose={() => setMerge(false)} />}
     </>
   )

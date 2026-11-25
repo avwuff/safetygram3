@@ -343,3 +343,12 @@ export interface DuplicateCandidateDTO {
   /** `into` could be merged into `from` instead (both are records Telegram no longer updates). */
   swappable: boolean
 }
+
+/** POST /api/users/:id/clear-imported */
+export interface ClearImportedDTO {
+  messages: number
+  chatsRemoved: number
+  unmerged: number
+  personRemoved: boolean
+  sources: { id: number; label: string | null; path: string | null; kind: string; messages: number }[]
+}

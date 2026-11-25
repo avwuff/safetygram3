@@ -15,7 +15,7 @@ export type ImportItem =
    * Move the messages only this import knows from one chat to another (an
    * earlier run of it placed the chat elsewhere). Idempotent. Not counted.
    */
-  | { t: 'relocate'; fromChatId: number; toChatId: number }
+  | { t: 'relocate'; fromChatId: number; toChatId: number; /** Only these messages (tdlib ids), not all. */ messageIds?: number[] }
   /** `at` is unix ms: when the backup saw this identity. */
   | { t: 'user'; patch: UserPatch; at: number }
   | { t: 'chat'; rec: ChatRecord; at: number }

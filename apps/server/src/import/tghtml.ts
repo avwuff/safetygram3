@@ -232,6 +232,12 @@ function pages(dir: string): string[] {
     .map((n) => path.join(dir, n))
 }
 
+/** A chat title that doesn't identify anyone ("Deleted Account", or none). */
+export function isNamelessTitle(name: string): boolean {
+  const n = name.trim().toLowerCase()
+  return n === '' || n === 'deleted account'
+}
+
 const fullNameSql = "trim(coalesce(u.first_name, '') || ' ' || coalesce(u.last_name, ''))"
 
 export async function openTgHtml(target: ImportTarget): Promise<ImportReader> {
@@ -287,6 +293,12 @@ export async function openTgHtml(target: ImportTarget): Promise<ImportReader> {
         let chatId: number
         let kind: ChatKind
         let peerUserId: number | null = null
+        // "Deleted Account" names no one: every deleted person's chat has it. Such
+        // a chat is told apart by its first message instead (ids of personal
+        // chats are unique within the account), and never matched by name.
+        const nameless = isNamelessTitle(name)
+        const firstId = samples.length ? Math.min(...samples.map((s) => s.messageId)) : null
+        const key = nameless ? `html|deleted|${firstId ?? path.basename(dir)}` : `html|${name}`
         const groupMatch = db
           .prepare("SELECT chat_id, kind FROM chats WHERE account_id = ? AND title = ? AND kind NOT IN ('private', 'secret', 'bot')")
           .all(ctx.accountId, name) as { chat_id: number; kind: ChatKind }[]
@@ -294,8 +306,12 @@ export async function openTgHtml(target: ImportTarget): Promise<ImportReader> {
           .prepare(`SELECT c.chat_id, c.kind, c.peer_user_id FROM chats c JOIN users u ON u.user_id = c.peer_user_id
                     WHERE c.account_id = ? AND c.kind IN ('private', 'bot') AND ${fullNameSql} = ?`)
           .all(ctx.accountId, name) as { chat_id: number; kind: ChatKind; peer_user_id: number }[]
-        const looksPrivate = others.every((n) => n === name || who.peers.has(n))
-        const byMessages = matchChatByMessages(db, ctx.accountId, ctx.sourceId, name, samples)
+        if (nameless) {
+          groupMatch.length = 0
+          privateMatch.length = 0
+        }
+        const looksPrivate = nameless || others.every((n) => n === name || who.peers.has(n))
+        const byMessages = nameless ? null : matchChatByMessages(db, ctx.accountId, ctx.sourceId, name, samples)
         if (byMessages) {
           chatId = byMessages.chatId
           kind = byMessages.kind
@@ -311,23 +327,27 @@ export async function openTgHtml(target: ImportTarget): Promise<ImportReader> {
         } else {
           if (groupMatch.length + privateMatch.length > 1) ctx.warn(`Several known chats are called «${name}»; imported it as a separate chat`)
           if (looksPrivate) {
-            peerUserId = syntheticUserId(`html|${name}`)
+            peerUserId = syntheticUserId(key)
             chatId = peerUserId
             kind = 'private'
           } else {
-            chatId = syntheticChatId(`html|${name}`)
+            chatId = syntheticChatId(key)
             kind = 'basic_group'
           }
         }
         if (peerUserId && peerUserId >= 8_000_000_000_000) {
-          yield { t: 'user', at: exportedAt, patch: { userId: peerUserId, userType: 'unknown', ...splitName(name) } }
+          const patch = nameless ? { userId: peerUserId, userType: 'deleted' as const } : { userId: peerUserId, userType: 'unknown' as const, ...splitName(name) }
+          yield { t: 'user', at: exportedAt, patch }
         }
         yield { t: 'chat', at: exportedAt, rec: { chatId, kind, peerUserId, title: kind === 'private' || kind === 'bot' ? undefined : name } }
         // An earlier run of this import may have placed the chat elsewhere (as a
         // placeholder group or private chat): bring its messages over, so they
         // are updated below instead of duplicated.
+        // Older versions put every "Deleted Account" chat in one placeholder:
+        // take back just this chat's messages.
+        const only = nameless ? samples.map((s) => s.messageId) : undefined
         for (const old of [syntheticChatId(`html|${name}`), syntheticUserId(`html|${name}`)]) {
-          if (old !== chatId) yield { t: 'relocate', fromChatId: old, toChatId: chatId }
+          if (old !== chatId) yield { t: 'relocate', fromChatId: old, toChatId: chatId, messageIds: only }
         }
 
         // Senders by display name.
