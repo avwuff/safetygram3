@@ -126,6 +126,21 @@ describe('MediaService', () => {
     ])
   })
 
+  it('imported media is never purged, even when it was first downloaded under a retention limit', async () => {
+    const { svc, live, clock } = setup()
+    svc.media.attach(1, fakeOps({ 1: 'one' }).ops)
+    const r = svc.merge.upsertMessage(1, live, { chatId: -50, messageId: serverToTdMessageId(1), date: 1, isOutgoing: false, kind: 'photo', text: null, media: [photo(1, 'p1')] })
+    svc.media.handleMessageMedia({ accountId: 1, chatId: -50, chatKind: 'basic_group', messageKind: 'photo' }, r.mediaIds)
+    await svc.media.idle()
+    expect(svc.db.prepare('SELECT purge_after FROM media').get()).toEqual({ purge_after: clock() + 30 * 86_400_000 })
+    const src = path.join(tempDir('sg-imp-'), 'p.jpg')
+    fs.writeFileSync(src, 'one')
+    expect(await svc.media.storeImported(r.mediaIds[0]!, src)).toBe('exists')
+    clock.advance(31 * 86_400_000)
+    expect(await svc.media.sweep()).toBe(0)
+    expect(svc.db.prepare('SELECT state, purge_after FROM media').get()).toEqual({ state: 'stored', purge_after: null })
+  })
+
   it('self-destructing media is captured even when policy says no', async () => {
     const { svc, live } = setup()
     const { ops, downloaded } = fakeOps({ 3: 'secret' })
