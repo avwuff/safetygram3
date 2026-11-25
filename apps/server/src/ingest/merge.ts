@@ -591,12 +591,18 @@ export class MergeEngine {
    * whose message id is already taken in the target is dropped instead: the
    * same import re-applies it there. An emptied chat is removed.
    */
-  relocateSourceMessages(accountId: number, sourceId: number, fromChatId: number, toChatId: number): { moved: number; dropped: number } {
+  relocateSourceMessages(
+    accountId: number,
+    sourceId: number,
+    fromChatId: number,
+    toChatId: number,
+    messageIds?: number[],
+  ): { moved: number; dropped: number } {
     fromChatId = this.chatId(accountId, fromChatId)
     toChatId = this.chatId(accountId, toChatId)
     if (fromChatId === toChatId) return { moved: 0, dropped: 0 }
     return tx(this.db, () => {
-      const rows = this.s(
+      let rows = this.s(
         `SELECT m.id, m.message_id, m.date, m.sender_user_id, m.sender_chat_id, m.text, m.kind FROM messages m
          WHERE m.account_id = ? AND m.chat_id = ?
            AND EXISTS (SELECT 1 FROM message_sources s WHERE s.message_rowid = m.id AND s.source_id = ?)
@@ -610,6 +616,8 @@ export class MergeEngine {
         text: string | null
         kind: string
       }[]
+      const only = messageIds ? new Set(messageIds) : null
+      if (only) rows = rows.filter((r) => r.message_id !== null && only.has(r.message_id))
       if (rows.length === 0) return { moved: 0, dropped: 0 }
       this.ensureChat(accountId, toChatId)
       const taken = this.s('SELECT 1 FROM messages WHERE account_id = ? AND chat_id = ? AND message_id = ?')

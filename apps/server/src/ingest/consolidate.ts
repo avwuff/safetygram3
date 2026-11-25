@@ -52,6 +52,18 @@ interface MsgRow {
   kind: string
 }
 
+export interface ClearImportedResult {
+  /** Messages removed (or that would be). */
+  messages: number
+  chatsRemoved: number
+  /** People that had been merged into this one, now separate again. */
+  unmerged: number
+  /** Nothing was left of the person, so their record went too. */
+  personRemoved: boolean
+  /** The backups the removed messages came from. */
+  sources: { id: number; label: string | null; path: string | null; kind: string; messages: number }[]
+}
+
 export interface ChatMergePlan {
   keep: { accountId: number; chatId: number }
   drop: { accountId: number; chatId: number }
@@ -190,6 +202,90 @@ export class Consolidator {
     })
     this.merge.reloadAliases()
     return result
+  }
+
+  /**
+   * Undo what imports put on a person, so the backups can be imported again
+   * cleanly (after a wrong merge, or an import that lumped several people
+   * together). In their personal chats, every message no live log has is
+   * removed; merges into them are forgotten, so a re-import puts each merged
+   * person's data back under their own id; name history from imports goes too
+   * (the re-import restores it). Messages they sent in groups stay. Returns the
+   * backups that had messages here: import those again.
+   */
+  clearImported(userId: number, opts: { dryRun?: boolean } = {}): ClearImportedResult {
+    const p = this.user(this.merge.userId(userId))
+    if (!p) throw new ConsolidateError(`Person ${userId} not found`)
+    const run = (): ClearImportedResult => {
+      const chats = this.db
+        .prepare(`SELECT account_id, chat_id FROM chats WHERE peer_user_id = ? AND kind IN ('private', 'secret', 'bot')`)
+        .all(p.user_id) as { account_id: number; chat_id: number }[]
+      const imported = `m.account_id = ? AND m.chat_id = ?
+        AND NOT EXISTS (SELECT 1 FROM message_sources ms JOIN sources s ON s.id = ms.source_id WHERE ms.message_rowid = m.id AND s.kind = 'live')`
+      const sources = new Map<number, { id: number; label: string | null; path: string | null; kind: string; messages: number }>()
+      let messages = 0
+      let chatsRemoved = 0
+      for (const c of chats) {
+        for (const r of this.db
+          .prepare(
+            `SELECT s.id, s.label, s.path, s.kind, count(*) AS n FROM messages m JOIN message_sources ms ON ms.message_rowid = m.id JOIN sources s ON s.id = ms.source_id
+             WHERE ${imported} GROUP BY s.id`,
+          )
+          .all(c.account_id, c.chat_id) as { id: number; label: string | null; path: string | null; kind: string; n: number }[]) {
+          const e = sources.get(r.id) ?? { id: r.id, label: r.label, path: r.path, kind: r.kind, messages: 0 }
+          e.messages += r.n
+          sources.set(r.id, e)
+        }
+        const ids = (this.db.prepare(`SELECT m.id FROM messages m WHERE ${imported}`).all(c.account_id, c.chat_id) as { id: number }[]).map((r) => r.id)
+        messages += ids.length
+        if (opts.dryRun) continue
+        for (const id of ids) {
+          this.db.prepare('DELETE FROM message_versions WHERE message_rowid = ?').run(id)
+          this.db.prepare('DELETE FROM message_media WHERE message_rowid = ?').run(id)
+          this.db.prepare('DELETE FROM message_sources WHERE message_rowid = ?').run(id)
+          this.db.prepare('DELETE FROM messages WHERE id = ?').run(id)
+        }
+        this.db.prepare('DELETE FROM chat_aliases WHERE account_id = ? AND to_chat_id = ?').run(c.account_id, c.chat_id)
+        if (this.db.prepare('SELECT 1 FROM messages WHERE account_id = ? AND chat_id = ? LIMIT 1').get(c.account_id, c.chat_id)) {
+          this.db
+            .prepare(
+              `UPDATE chats SET
+                 message_count = (SELECT count(*) FROM messages m WHERE m.account_id = chats.account_id AND m.chat_id = chats.chat_id),
+                 deleted_count = (SELECT count(*) FROM messages m WHERE m.account_id = chats.account_id AND m.chat_id = chats.chat_id AND m.deleted_at IS NOT NULL),
+                 last_message_at = (SELECT max(m.date) FROM messages m WHERE m.account_id = chats.account_id AND m.chat_id = chats.chat_id)
+               WHERE account_id = ? AND chat_id = ?`,
+            )
+            .run(c.account_id, c.chat_id)
+        } else {
+          this.db.prepare('DELETE FROM chat_snapshots WHERE account_id = ? AND chat_id = ?').run(c.account_id, c.chat_id)
+          this.db.prepare('DELETE FROM chat_policies WHERE account_id = ? AND chat_id = ?').run(c.account_id, c.chat_id)
+          this.db.prepare('DELETE FROM chats WHERE account_id = ? AND chat_id = ?').run(c.account_id, c.chat_id)
+          chatsRemoved++
+        }
+      }
+      const unmerged = (this.db.prepare('SELECT count(*) AS n FROM user_aliases WHERE to_user_id = ?').get(p.user_id) as { n: number }).n
+      let personRemoved = false
+      if (!opts.dryRun) {
+        this.db.prepare('DELETE FROM user_aliases WHERE to_user_id = ?').run(p.user_id)
+        this.db
+          .prepare("DELETE FROM user_snapshots WHERE user_id = ? AND source_id IN (SELECT id FROM sources WHERE kind <> 'live')")
+          .run(p.user_id)
+        const left =
+          this.db.prepare('SELECT 1 FROM messages WHERE sender_user_id = ? LIMIT 1').get(p.user_id) ||
+          this.db.prepare('SELECT 1 FROM chats WHERE peer_user_id = ? LIMIT 1').get(p.user_id) ||
+          this.db.prepare('SELECT 1 FROM user_snapshots WHERE user_id = ? LIMIT 1').get(p.user_id)
+        if (!left) {
+          this.db.prepare('DELETE FROM merge_dismissals WHERE user_a = ? OR user_b = ?').run(p.user_id, p.user_id)
+          this.db.prepare('DELETE FROM users WHERE user_id = ?').run(p.user_id)
+          personRemoved = true
+        }
+      }
+      return { messages, chatsRemoved, unmerged, personRemoved, sources: [...sources.values()].sort((a, b) => a.id - b.id) }
+    }
+    if (opts.dryRun) return run()
+    const r = tx(this.db, run)
+    this.merge.reloadAliases()
+    return r
   }
 
   private user(userId: number): UserRow | undefined {

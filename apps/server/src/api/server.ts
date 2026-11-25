@@ -351,6 +351,15 @@ export async function buildServer({ svc, accounts, imports = new ImportManager(s
     return { user: q.user(b.into), ...r }
   })
 
+  /** Remove what imports put on a person (see Consolidator.clearImported); `dryRun` only counts. */
+  app.post('/api/users/:id/clear-imported', async (req) => {
+    const p = z.object({ id }).parse(req.params)
+    const b = z.object({ dryRun: z.boolean().optional() }).parse(req.body ?? {})
+    const r = consolidate.clearImported(p.id, { dryRun: b.dryRun })
+    if (!b.dryRun) req.log.info({ user: p.id, messages: r.messages, unmerged: r.unmerged }, 'cleared imported data of a person')
+    return r
+  })
+
   // ------------------------------------------------------------------ tools
 
   /** Deleted accounts showing no name, whose name history has one. */

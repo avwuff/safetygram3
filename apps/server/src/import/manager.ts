@@ -494,7 +494,7 @@ export class ImportManager {
         }
         if (item.t === 'relocate') {
           await flush()
-          const r = merge.relocateSourceMessages(accountId, id, item.fromChatId, item.toChatId)
+          const r = merge.relocateSourceMessages(accountId, id, item.fromChatId, item.toChatId, item.messageIds)
           if (r.moved || r.dropped) this.log.info({ id, ...item, ...r }, 'moved messages placed elsewhere by an earlier run of this import')
           continue
         }
