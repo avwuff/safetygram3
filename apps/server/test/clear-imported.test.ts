@@ -93,6 +93,15 @@ describe('HTML export: chats with deleted accounts', () => {
     }
   })
 
+  it('a "Deleted Account" chat goes to the person who already has its messages', async () => {
+    const { svc, importsDir, run, chatCount } = setup()
+    await run(writeJson(importsDir, 'ChatExport_a', 3003, [1, 2, 3, 4]))
+    const job = await run(writeHtml(importsDir, 'DataExport_2021-02-01', [{ title: 'Deleted Account', ids: [1, 2, 3, 4, 5] }]))
+    expect(job.progress!.warnings.join(' ')).toMatch(/put with a known person/)
+    expect(chatCount(3003)).toBe(5)
+    expect((svc.db.prepare('SELECT count(*) AS n FROM chats').get() as { n: number }).n).toBe(1)
+  })
+
   it('a re-import takes each chat back out of the placeholder older versions shared between them', async () => {
     const { svc, importsDir, run, chatCount } = setup()
     const folder = writeHtml(importsDir, 'DataExport_2021-02-01', [

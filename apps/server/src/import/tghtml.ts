@@ -261,6 +261,7 @@ export async function openTgHtml(target: ImportTarget): Promise<ImportReader> {
       const selfName = ctx.accountName
       if (!selfId || !selfName) ctx.warn('The account is not logged in, so your own messages cannot be recognized in an HTML export')
       let matchedByMessages = 0
+      let matchedBySharedMessages = 0
       const index = new NameIndex(db, ctx.accountId)
       for (const dir of dirs) {
         if (ctx.signal.aborted) return
@@ -295,7 +296,7 @@ export async function openTgHtml(target: ImportTarget): Promise<ImportReader> {
         let peerUserId: number | null = null
         // "Deleted Account" names no one: every deleted person's chat has it. Such
         // a chat is told apart by its first message instead (ids of personal
-        // chats are unique within the account), and never matched by name.
+        // chats are unique within the account), and matched only by its messages.
         const nameless = isNamelessTitle(name)
         const firstId = samples.length ? Math.min(...samples.map((s) => s.messageId)) : null
         const key = nameless ? `html|deleted|${firstId ?? path.basename(dir)}` : `html|${name}`
@@ -303,12 +304,18 @@ export async function openTgHtml(target: ImportTarget): Promise<ImportReader> {
         const groupMatch = nameless ? none : index.groupChat(name)
         const privateMatch = nameless ? none : index.privateChat(name)
         const looksPrivate = nameless || others.every((n) => n === name || who.peers.has(n))
-        const byMessages = nameless ? null : matchChatByMessages(db, ctx.accountId, ctx.sourceId, name, samples)
+        // A personal chat holding most of these messages is this one, whatever
+        // either is called; but not the placeholder older versions put every
+        // "Deleted Account" chat in (this chat is taken back out of it below).
+        const shared = new Set([syntheticChatId('html|Deleted Account'), syntheticUserId('html|Deleted Account')])
+        let byMessages = matchChatByMessages(db, ctx.accountId, ctx.sourceId, name, samples)
+        if (byMessages?.messagesOnly && (shared.has(byMessages.chatId) || shared.has(byMessages.peerUserId ?? 0))) byMessages = null
         if (byMessages) {
           chatId = byMessages.chatId
           kind = byMessages.kind
           peerUserId = byMessages.kind === 'private' || byMessages.kind === 'bot' ? byMessages.peerUserId : null
-          if (byMessages.byOldName) matchedByMessages++
+          if (byMessages.messagesOnly) matchedBySharedMessages++
+          else if (byMessages.byOldName) matchedByMessages++
         } else if (looksPrivate && privateMatch.found) {
           chatId = privateMatch.found.chat_id
           kind = privateMatch.found.kind
@@ -401,6 +408,9 @@ export async function openTgHtml(target: ImportTarget): Promise<ImportReader> {
       }
       if (matchedByMessages) {
         ctx.warn(`${matchedByMessages} chat(s) were matched to known chats by an earlier name and the messages they share`)
+      }
+      if (matchedBySharedMessages) {
+        ctx.warn(`${matchedBySharedMessages} personal chat(s) were put with a known person because most of their messages were already in the archive, though the names differ`)
       }
     },
   }

@@ -257,13 +257,15 @@ describe('Telegram HTML export', () => {
    * `oldName`, once called "Bob Builder" as the export does): these fixture
    * messages, their dates moved by `shift` seconds and ids by `idOffset`.
    */
-  function seedKnownChat(svc: ReturnType<typeof setup>['svc'], importsDir: string, opts: { shift?: number; idOffset?: number; oldName?: boolean } = {}) {
+  function seedKnownChat(svc: ReturnType<typeof setup>['svc'], importsDir: string, opts: { shift?: number; idOffset?: number; oldName?: boolean; only?: number } = {}) {
     const live = svc.merge.liveSource(1)
     if (opts.oldName !== false) svc.merge.observeUser(1, live, { userId: 2002, firstName: 'Bob', lastName: 'Builder' }, 1_500_000_000_000)
     svc.merge.observeUser(1, live, { userId: 2002, firstName: 'Robert', lastName: 'B.' }, 1_600_000_000_000)
     svc.merge.observeChat(1, live, { chatId: 2002, kind: 'private', peerUserId: 2002 }, 1_600_000_000_000)
     const dir = path.join(importsDir, 'tg-html-chat')
-    const msgs = parseHtmlPage(fs.readFileSync(path.join(dir, 'messages.html'), 'utf8'), dir).messages.filter((m) => !m.service && m.date !== null)
+    const msgs = parseHtmlPage(fs.readFileSync(path.join(dir, 'messages.html'), 'utf8'), dir)
+      .messages.filter((m) => !m.service && m.date !== null)
+      .slice(0, opts.only)
     for (const m of msgs) {
       svc.merge.upsertMessage(1, live, {
         chatId: 2002,
@@ -332,13 +334,25 @@ describe('Telegram HTML export', () => {
     expect(count('SELECT count(*) AS c FROM messages WHERE chat_id IN (2002, 2003)')).toBe(0)
   })
 
-  it('shared messages alone are not enough: the name must be one the chat has had', async () => {
+  it('a person who already has more than 75% of the messages is the one, whatever the name', async () => {
     const { svc, run, count, importsDir } = setup()
     seedKnownChat(svc, importsDir, { oldName: false })
     const job = await run({ path: 'tg-html-chat' })
     expect(job.state).toBe('done')
+    expect(count('SELECT count(*) AS c FROM messages WHERE chat_id <> 2002')).toBe(0)
+    expect(job.progress!.warnings.join(' ')).toMatch(/1 personal chat\(s\) were put with a known person/)
+  })
+
+  it('with fewer shared messages, the name must be one the chat has had', async () => {
+    const { svc, run, count, importsDir } = setup()
+    const dir = path.join(importsDir, 'tg-html-chat')
+    const all = parseHtmlPage(fs.readFileSync(path.join(dir, 'messages.html'), 'utf8'), dir).messages.filter((m) => !m.service && m.date !== null).length
+    const known = seedKnownChat(svc, importsDir, { oldName: false, only: Math.floor(all * 0.75) })
+    expect(known).toBeGreaterThanOrEqual(3)
+    const job = await run({ path: 'tg-html-chat' })
+    expect(job.state).toBe('done')
     expect(count('SELECT count(*) AS c FROM messages WHERE chat_id <> 2002')).toBe(8)
-    expect(job.progress!.warnings.join(' ')).not.toMatch(/matched/)
+    expect(job.progress!.warnings.join(' ')).not.toMatch(/matched|put with/)
   })
 
   it('creates a placeholder chat and identity when nothing matches', async () => {
