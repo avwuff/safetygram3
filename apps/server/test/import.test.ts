@@ -252,6 +252,55 @@ describe('Telegram HTML export', () => {
     expect(count('SELECT count(*) AS c FROM chats')).toBe(3)
   })
 
+  /** Bob's chat as the live log has it, under another name: these fixture messages, their dates moved by `shift` seconds and ids by `idOffset`. */
+  function seedKnownChat(svc: ReturnType<typeof setup>['svc'], importsDir: string, opts: { shift?: number; idOffset?: number } = {}) {
+    const live = svc.merge.liveSource(1)
+    svc.merge.observeUser(1, live, { userId: 2002, firstName: 'Robert', lastName: 'B.' }, 1_600_000_000_000)
+    svc.merge.observeChat(1, live, { chatId: 2002, kind: 'private', peerUserId: 2002 }, 1_600_000_000_000)
+    const dir = path.join(importsDir, 'tg-html-chat')
+    const msgs = parseHtmlPage(fs.readFileSync(path.join(dir, 'messages.html'), 'utf8'), dir).messages.filter((m) => !m.service && m.date !== null)
+    for (const m of msgs) {
+      svc.merge.upsertMessage(1, live, {
+        chatId: 2002,
+        messageId: td(m.serverId + (opts.idOffset ?? 0)),
+        date: m.date! + (opts.shift ?? 0),
+        senderUserId: 2002,
+        isOutgoing: false,
+        kind: m.kind,
+        text: `live copy ${m.serverId}`,
+        replyTo: null,
+        forward: null,
+        extra: null,
+        media: [],
+      })
+    }
+    return msgs.length
+  }
+
+  it('finds the known chat by its messages when the name differs', async () => {
+    const { svc, run, count, importsDir } = setup()
+    const known = seedKnownChat(svc, importsDir)
+    expect(known).toBeGreaterThanOrEqual(3)
+    const job = await run({ path: 'tg-html-chat' })
+    expect(job.state).toBe('done')
+    expect(job.progress!.warnings.join(' ')).toMatch(/1 chat\(s\) were matched/)
+    expect(count('SELECT count(*) AS c FROM chats')).toBe(1)
+    expect(count('SELECT count(*) AS c FROM messages WHERE chat_id <> 2002')).toBe(0)
+    expect(job.progress!.counts.messagesNew).toBe(8 - known)
+  })
+
+  it('allows one consistent time-zone shift, but not different ids', async () => {
+    const shifted = setup()
+    seedKnownChat(shifted.svc, shifted.importsDir, { shift: 3 * 3600 })
+    await shifted.run({ path: 'tg-html-chat' })
+    expect(shifted.count('SELECT count(*) AS c FROM messages WHERE chat_id <> 2002')).toBe(0)
+
+    const other = setup()
+    seedKnownChat(other.svc, other.importsDir, { idOffset: 1000 })
+    await other.run({ path: 'tg-html-chat' })
+    expect(other.count('SELECT count(*) AS c FROM messages WHERE chat_id <> 2002')).toBe(8)
+  })
+
   it('creates a placeholder chat and identity when nothing matches', async () => {
     const { svc, run, count } = setup({ loggedIn: false })
     const job = await run({ path: 'tg-html-chat' })

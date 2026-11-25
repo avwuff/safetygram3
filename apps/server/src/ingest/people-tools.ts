@@ -1,7 +1,7 @@
 import type { DuplicateCandidateDTO, DuplicateEvidenceDTO, NameRecoveryDTO, PersonSummaryDTO } from '@safetygram/shared'
 import { type DB, tx } from '../db/db.ts'
 import { identityFromRow } from '../directory.ts'
-import { displayName, isPlaceholderName, now } from '../util.ts'
+import { displayName, isPlaceholderName, now, timeShift } from '../util.ts'
 import { type Consolidator, isSyntheticUser } from './consolidate.ts'
 
 interface UserRow {
@@ -302,14 +302,6 @@ export class PeopleTools {
     }
     return out
   }
-}
-
-/** Two copies of one message: dates equal (±2 s), or off by whole quarter hours up to 14 h (time zones). The shift in seconds, or null. */
-function timeShift(diff: number): number | null {
-  if (Math.abs(diff) <= 2) return 0
-  if (Math.abs(diff) > 14 * 3600 + 2) return null
-  const q = Math.round(diff / 900) * 900
-  return Math.abs(diff - q) <= 2 ? q : null
 }
 
 const ORDER: Record<DuplicateEvidenceDTO['kind'], number> = { username: 0, phone: 1, messages: 2, name: 3 }

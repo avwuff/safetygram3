@@ -46,6 +46,17 @@ export const serverToTdMessageId = (serverId: number): number => serverId * 2 **
 export const tdToServerMessageId = (tdId: number): number => Math.floor(tdId / 2 ** 20)
 
 /** tdlib chat id helpers. */
+/**
+ * Two copies of one message: dates equal (±2 s), or off by whole quarter hours
+ * up to 14 h (old exports without a time zone). The shift in seconds, or null.
+ */
+export function timeShift(diff: number): number | null {
+  if (Math.abs(diff) <= 2) return 0
+  if (Math.abs(diff) > 14 * 3600 + 2) return null
+  const q = Math.round(diff / 900) * 900
+  return Math.abs(diff - q) <= 2 ? q : null
+}
+
 export const TD_CHANNEL_OFFSET = -1_000_000_000_000
 export const TD_SECRET_OFFSET = -2_000_000_000_000
 export const channelIdToChatId = (channelId: number): number => TD_CHANNEL_OFFSET - channelId
