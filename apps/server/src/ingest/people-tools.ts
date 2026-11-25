@@ -195,7 +195,7 @@ export class PeopleTools {
     }
 
     // ---- messages in common between a mergeable person's personal chat and another personal chat
-    for (const [a, b, n] of this.sharedChats(byId, mergeable)) note(a, b, { kind: 'messages', detail: `${n} message${n === 1 ? '' : 's'} in common` })
+    for (const [a, b, n] of this.sharedChats(byId, mergeable)) if (byId.has(a) && byId.has(b)) note(a, b, { kind: 'messages', detail: `${n} message${n === 1 ? '' : 's'} in common` })
 
     const dismissed = new Set(
       (this.db.prepare('SELECT user_a, user_b FROM merge_dismissals').all() as { user_a: number; user_b: number }[]).map((d) => `${d.user_a}:${d.user_b}`),

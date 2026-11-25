@@ -301,9 +301,35 @@ describe('Telegram HTML export', () => {
     expect(shifted.count('SELECT count(*) AS c FROM messages WHERE chat_id <> 2002')).toBe(0)
 
     const other = setup()
-    seedKnownChat(other.svc, other.importsDir, { idOffset: 1000 })
+    seedKnownChat(other.svc, other.importsDir, { idOffset: 1000, oldName: false })
     await other.run({ path: 'tg-html-chat' })
     expect(other.count('SELECT count(*) AS c FROM messages WHERE chat_id <> 2002')).toBe(8)
+  })
+
+  it('finds the known person by a name they had before, or one you set, even without shared messages', async () => {
+    const before = setup()
+    before.svc.merge.observeUser(1, before.svc.merge.liveSource(1), { userId: 2002, firstName: 'BOB', lastName: 'builder' }, 1_500_000_000_000)
+    seedKnownChat(before.svc, before.importsDir, { idOffset: 1000, oldName: false })
+    await before.run({ path: 'tg-html-chat' })
+    expect(before.count('SELECT count(*) AS c FROM messages WHERE chat_id <> 2002')).toBe(0)
+
+    const custom = setup()
+    seedKnownChat(custom.svc, custom.importsDir, { idOffset: 1000, oldName: false })
+    custom.svc.db.prepare("UPDATE users SET custom_name = 'Bob Builder' WHERE user_id = 2002").run()
+    await custom.run({ path: 'tg-html-chat' })
+    expect(custom.count('SELECT count(*) AS c FROM messages WHERE chat_id <> 2002')).toBe(0)
+  })
+
+  it('two real people with that name: neither is picked', async () => {
+    const { svc, run, count } = setup()
+    const live = svc.merge.liveSource(1)
+    for (const id of [2002, 2003]) {
+      svc.merge.observeUser(1, live, { userId: id, firstName: 'Bob', lastName: 'Builder' }, 1_600_000_000_000)
+      svc.merge.observeChat(1, live, { chatId: id, kind: 'private', peerUserId: id }, 1_600_000_000_000)
+    }
+    const job = await run({ path: 'tg-html-chat' })
+    expect(job.progress!.warnings.join(' ')).toMatch(/Several known chats/)
+    expect(count('SELECT count(*) AS c FROM messages WHERE chat_id IN (2002, 2003)')).toBe(0)
   })
 
   it('shared messages alone are not enough: the name must be one the chat has had', async () => {
