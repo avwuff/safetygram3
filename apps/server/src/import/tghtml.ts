@@ -4,6 +4,7 @@ import type { ChatKind, ForwardDTO } from '@safetygram/shared'
 import { type HTMLElement, parse } from 'node-html-parser'
 import type { MediaRef, MessageRecord } from '../ingest/types.ts'
 import { serverToTdMessageId } from '../util.ts'
+import { type MessageSample, matchChatByMessages } from './chat-match.ts'
 import { isHtmlExportDir } from './detect.ts'
 import { type ImportContext, ImportFormatError, type ImportItem, type ImportReader, type ImportTarget } from './types.ts'
 import { filesFingerprint, isDir, isFile, namePatch, resolveExportFile, splitName, syntheticChatId, syntheticUserId } from './util.ts'
@@ -254,18 +255,21 @@ export async function openTgHtml(target: ImportTarget): Promise<ImportReader> {
       const selfId = ctx.accountUserId
       const selfName = ctx.accountName
       if (!selfId || !selfName) ctx.warn('The account is not logged in, so your own messages cannot be recognized in an HTML export')
+      let matchedByMessages = 0
       for (const dir of dirs) {
         if (ctx.signal.aborted) return
         const dirPages = pages(dir)
         // Pass 1: chat name and who speaks in it (to tell private chats from groups).
         let title: string | null = null
         const names = new Map<string, Set<string>>()
+        const samples: MessageSample[] = []
         let carry: string | null = null
         for (const f of dirPages) {
           const p = parseHtmlPage(fs.readFileSync(f, 'utf8'), dir, carry)
           carry = p.lastFrom
           title = title ?? p.title
           for (const m of p.messages) {
+            if (!m.service && m.date !== null) samples.push({ messageId: serverToTdMessageId(m.serverId), date: m.date })
             if (!m.from) continue
             const pics = names.get(m.from) ?? new Set<string>()
             if (m.pic) pics.add(m.pic)
@@ -278,7 +282,8 @@ export async function openTgHtml(target: ImportTarget): Promise<ImportReader> {
         if (who.owners.size === 0 && names.has(name) && names.size > 1) ctx.warn(`Could not tell your own messages in «${name}» from the others'`)
         yield { t: 'phase', phase: `Chat: ${name}`, total: null }
 
-        // Which chat is this? Prefer one already known by name, else a synthetic one.
+        // Which chat is this? One already known that has the same messages, else
+        // one known by name, else a synthetic one.
         let chatId: number
         let kind: ChatKind
         let peerUserId: number | null = null
@@ -290,7 +295,14 @@ export async function openTgHtml(target: ImportTarget): Promise<ImportReader> {
                     WHERE c.account_id = ? AND c.kind IN ('private', 'bot') AND ${fullNameSql} = ?`)
           .all(ctx.accountId, name) as { chat_id: number; kind: ChatKind; peer_user_id: number }[]
         const looksPrivate = others.every((n) => n === name || who.peers.has(n))
-        if (looksPrivate && privateMatch.length === 1) {
+        const byMessages = matchChatByMessages(db, ctx.accountId, ctx.sourceId, samples)
+        if (byMessages) {
+          chatId = byMessages.chatId
+          kind = byMessages.kind
+          peerUserId = byMessages.kind === 'private' || byMessages.kind === 'bot' ? byMessages.peerUserId : null
+          const sameByName = [...privateMatch, ...groupMatch].some((c) => c.chat_id === chatId)
+          if (!sameByName) matchedByMessages++
+        } else if (looksPrivate && privateMatch.length === 1) {
           chatId = privateMatch[0]!.chat_id
           kind = privateMatch[0]!.kind
           peerUserId = privateMatch[0]!.peer_user_id
@@ -372,6 +384,9 @@ export async function openTgHtml(target: ImportTarget): Promise<ImportReader> {
             yield { t: 'message', rec }
           }
         }
+      }
+      if (matchedByMessages) {
+        ctx.warn(`${matchedByMessages} chat(s) were matched to chats already known under another name, by the messages they share`)
       }
     },
   }
