@@ -89,6 +89,39 @@ describe('Queries', () => {
     expect(qs.users({ q: 'nobody' })).toEqual([])
   })
 
+  it('people sort by messages, name and how many records were merged in', () => {
+    const svc = testServices()
+    const live = svc.merge.liveSource(1)
+    const add = (userId: number, firstName: string, messages: number) => {
+      svc.merge.observeUser(1, live, { userId, userType: 'regular', firstName })
+      svc.merge.observeChat(1, live, { chatId: userId, kind: 'private', peerUserId: userId })
+      for (let i = 0; i < messages; i++) {
+        svc.merge.upsertMessage(1, live, {
+          chatId: userId,
+          messageId: serverToTdMessageId(userId * 100 + i),
+          date: 1_700_000_000 + i,
+          senderUserId: userId,
+          isOutgoing: false,
+          kind: 'text',
+          text: `m ${i}`,
+          media: [],
+        })
+      }
+    }
+    add(11, 'Carol', 3)
+    add(12, 'alice', 1)
+    add(13, 'Bob', 2)
+    const at = Date.now()
+    svc.db.prepare('INSERT INTO user_aliases (from_user_id, to_user_id, merged_at) VALUES (90, 13, ?), (91, 13, ?), (92, 12, ?)').run(at, at, at)
+    const qq = new Queries(svc.db, svc.dir, svc.settings)
+    const ids = (sort: Parameters<typeof qq.users>[0]['sort']) => qq.users({ sort }).map((u) => u.userId)
+    expect(ids('messages_desc')).toEqual([11, 13, 12])
+    expect(ids('messages_asc')).toEqual([12, 13, 11])
+    expect(ids('name')).toEqual([12, 13, 11])
+    expect(ids('merged')).toEqual([13, 12, 11])
+    expect(qq.users({ sort: 'merged' }).map((u) => u.mergedCount)).toEqual([2, 1, 0])
+  })
+
   it('deleted feed and user detail', () => {
     expect(q.deleted({}).items.map((i) => i.message.messageId! / 2 ** 20)).toEqual([7])
     const u = q.user(CHAT)!

@@ -352,3 +352,7 @@ export interface ClearImportedDTO {
   personRemoved: boolean
   sources: { id: number; label: string | null; path: string | null; kind: string; messages: number }[]
 }
+
+/** GET /api/users?sort= */
+export const PEOPLE_SORTS = ['active', 'deleted', 'messages_desc', 'messages_asc', 'merged', 'name'] as const
+export type PeopleSort = (typeof PEOPLE_SORTS)[number]
