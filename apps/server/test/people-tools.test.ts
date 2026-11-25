@@ -84,7 +84,7 @@ describe('finding one person split across records', () => {
     svc.merge.observeChat(1, live, { chatId: 400, kind: 'private', peerUserId: 400 })
     for (const n of [1, 2, 3, 4]) {
       svc.merge.upsertMessage(1, live, msg(400, n, { text: `we talked about the lighthouse ${n}` }))
-      svc.merge.upsertMessage(1, imp, msg(PH + 1, n, { messageId: null, text: `we talked about the lighthouse ${n}` }))
+      svc.merge.upsertMessage(1, imp, msg(PH + 1, n, { text: n === 2 ? 'an edited version' : `we talked about the lighthouse ${n}` }))
     }
     // Two live accounts with one name: two people, never suggested.
     svc.merge.observeUser(1, live, { userId: 500, userType: 'regular', firstName: 'Sam Smith' })
@@ -115,6 +115,40 @@ describe('finding one person split across records', () => {
     expect(tools.duplicates()).toEqual([])
     // The two chats with Quinn became one, without doubling the repeated messages.
     expect(svc.db.prepare('SELECT count(*) AS n FROM messages WHERE account_id = 1 AND chat_id = 400').get()).toEqual({ n: 4 })
+  })
+
+  it('"messages in common" means the same message ids at the same moment, whatever the text', () => {
+    const { svc, live, imp, tools } = setup()
+    const person = (id: number, src: number, name: string) => {
+      svc.merge.observeUser(1, src, { userId: id, userType: 'regular', firstName: name })
+      svc.merge.observeChat(1, src, { chatId: id, kind: 'private', peerUserId: id })
+    }
+    const say = (src: number, chatId: number, id: number, text: string, date: number) =>
+      svc.merge.upsertMessage(1, src, msg(chatId, id, { text, date }))
+    const evidence = (a: number, b: number) =>
+      tools
+        .duplicates()
+        .filter((d) => [d.from.userId, d.into.userId].sort().join() === [a, b].sort().join())
+        .flatMap((d) => d.evidence.map((e) => e.detail))
+    const texts = ['ok', 'thanks!', 'shall we meet at the station', 'did you see the game last night']
+
+    // Same texts at the same moments but different ids: two conversations.
+    person(600, live, 'Pat')
+    person(PH + 10, imp, 'Somebody')
+    texts.forEach((t, i) => (say(live, 600, 100 + i, t, T0 + i * 60), say(imp, PH + 10, 200 + i, t, T0 + i * 60)))
+    expect(evidence(600, PH + 10)).toEqual([])
+
+    // An old HTML export in local time: the same messages, all one hour off; texts may differ (edits).
+    person(700, live, 'Robin')
+    person(PH + 11, imp, 'Robin R')
+    texts.forEach((t, i) => (say(live, 700, 300 + i, t, T0 + i * 60), say(imp, PH + 11, 300 + i, `${t} (edited)`, T0 + i * 60 + 3_600)))
+    expect(evidence(700, PH + 11)).toEqual(['4 messages in common'])
+
+    // Same ids, but the dates don't line up with one shift: not trusted.
+    person(800, live, 'Kim')
+    person(PH + 12, imp, 'Kimberly')
+    texts.forEach((t, i) => (say(live, 800, 400 + i, t, T0 + i * 60), say(imp, PH + 12, 400 + i, t, T0 + i * 60 + (i + 1) * 3_600)))
+    expect(evidence(800, PH + 12)).toEqual([])
   })
 
   it('works through the API', async () => {

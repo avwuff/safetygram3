@@ -1,7 +1,7 @@
 import type { DuplicateCandidateDTO, DuplicateEvidenceDTO, NameRecoveryDTO, PersonSummaryDTO } from '@safetygram/shared'
 import { type DB, tx } from '../db/db.ts'
 import { identityFromRow } from '../directory.ts'
-import { displayName, isPlaceholderName, normalizeText, now } from '../util.ts'
+import { displayName, isPlaceholderName, now } from '../util.ts'
 import { type Consolidator, isSyntheticUser } from './consolidate.ts'
 
 interface UserRow {
@@ -29,12 +29,8 @@ interface NameSnap {
 
 /** More records than this sharing one name/username/phone: too common to mean anything. */
 const MAX_SHARING = 4
-/** Message texts shorter than this are too generic ("ok", "thanks") to tie two chats together. */
-const MIN_TEXT = 12
-/** Texts compared per placeholder chat. */
-const TEXT_SAMPLE = 400
-/** A text found in more chats than this is boilerplate (a forwarded notice, a greeting). */
-const MAX_TEXT_CHATS = 3
+/** Messages in common (same id, same moment) needed to suggest two chats are one. */
+const MIN_SHARED = 2
 const MAX_RESULTS = 500
 
 const fullName = (first: string | null, last: string | null) => [first, last].filter(Boolean).join(' ').trim()
@@ -54,11 +50,6 @@ function nameKey(name: string): string | null {
 const phoneKey = (p: string | null) => {
   const d = (p ?? '').replace(/\D/g, '')
   return d.length >= 7 ? d : null
-}
-
-const textKey = (t: string | null) => {
-  const k = normalizeText(t).toLowerCase()
-  return k.length >= MIN_TEXT ? k : null
 }
 
 /**
@@ -243,72 +234,82 @@ export class PeopleTools {
     return out.slice(0, MAX_RESULTS)
   }
 
-  /** [personA, personB, distinct texts in common] for personal chats of the same account that share messages. */
+  /**
+   * [personA, personB, n] for private chats of one account that hold n of the
+   * same messages. Private-chat message ids are numbered per account, not per
+   * chat, so one id in two private chats is one message recorded twice (e.g.
+   * by an import that couldn't tell who the chat was with). The dates must
+   * agree too, allowing one consistent time-zone shift (old HTML exports have
+   * local times). Secret chats number their own messages and are left out.
+   */
   private sharedChats(byId: Map<number, UserRow>, mergeable: (u: UserRow) => boolean): [number, number, number][] {
     const chats = this.db
-      .prepare(`SELECT account_id, chat_id, peer_user_id FROM chats WHERE kind IN ('private', 'secret') AND peer_user_id IS NOT NULL`)
+      .prepare(`SELECT account_id, chat_id, peer_user_id FROM chats WHERE kind = 'private' AND peer_user_id IS NOT NULL`)
       .all() as { account_id: number; chat_id: number; peer_user_id: number }[]
     const loose = chats.filter((c) => {
       const u = byId.get(c.peer_user_id)
       return u && mergeable(u)
     })
     if (!loose.length) return []
-    // Texts of the loose chats, then one pass over every personal chat's messages.
-    const sample = this.db.prepare(
-      `SELECT DISTINCT text FROM messages WHERE account_id = ? AND chat_id = ? AND text IS NOT NULL AND length(text) >= ${MIN_TEXT} LIMIT ${TEXT_SAMPLE}`,
-    )
-    const wanted = new Map<string, Set<string>>() // account:text -> loose chat keys
+    const looseIds = this.db.prepare('SELECT message_id, date FROM messages WHERE account_id = ? AND chat_id = ? AND message_id IS NOT NULL')
+    const wanted = new Map<string, { chat: string; date: number }[]>() // account:message id -> where loose chats have it
     for (const c of loose) {
-      for (const { text } of sample.all(c.account_id, c.chat_id) as { text: string }[]) {
-        const t = textKey(text)
-        if (!t) continue
-        const k = `${c.account_id}:${t}`
-        let s = wanted.get(k)
-        if (!s) wanted.set(k, (s = new Set()))
-        s.add(`${c.account_id}:${c.chat_id}`)
+      for (const r of looseIds.iterate(c.account_id, c.chat_id) as IterableIterator<{ message_id: number; date: number }>) {
+        const k = `${c.account_id}:${r.message_id}`
+        let l = wanted.get(k)
+        if (!l) wanted.set(k, (l = []))
+        l.push({ chat: `${c.account_id}:${c.chat_id}`, date: r.date })
       }
     }
     const peer = new Map(chats.map((c) => [`${c.account_id}:${c.chat_id}`, c.peer_user_id]))
-    const seenIn = new Map<string, Set<string>>() // account:text -> every personal chat having it
+    // Distinct messages per (chat pair, time shift); a pair's score is its best shift.
+    const buckets = new Map<string, Set<string>>()
     const iter = this.db
       .prepare(
-        `SELECT m.account_id, m.chat_id, m.text FROM messages m JOIN chats c ON c.account_id = m.account_id AND c.chat_id = m.chat_id
-         WHERE c.kind IN ('private', 'secret') AND c.peer_user_id IS NOT NULL AND m.text IS NOT NULL AND length(m.text) >= ${MIN_TEXT}`,
+        `SELECT m.account_id, m.chat_id, m.message_id, m.date FROM messages m JOIN chats c ON c.account_id = m.account_id AND c.chat_id = m.chat_id
+         WHERE c.kind = 'private' AND c.peer_user_id IS NOT NULL AND m.message_id IS NOT NULL`,
       )
-      .iterate() as IterableIterator<{ account_id: number; chat_id: number; text: string }>
+      .iterate() as IterableIterator<{ account_id: number; chat_id: number; message_id: number; date: number }>
     for (const m of iter) {
-      const t = textKey(m.text)
-      if (!t) continue
-      const k = `${m.account_id}:${t}`
-      if (!wanted.has(k)) continue
-      let s = seenIn.get(k)
-      if (!s) seenIn.set(k, (s = new Set()))
-      s.add(`${m.account_id}:${m.chat_id}`)
-    }
-    const counts = new Map<string, number>() // "personA:personB" -> distinct texts in common
-    for (const [k, chatsWith] of seenIn) {
-      if (chatsWith.size < 2 || chatsWith.size > MAX_TEXT_CHATS) continue
-      for (const looseChat of wanted.get(k)!) {
-        for (const other of chatsWith) {
-          if (other === looseChat) continue
-          const a = peer.get(looseChat)!
-          const b = peer.get(other)!
-          if (a === b) continue
-          const pk = a < b ? `${a}:${b}` : `${b}:${a}`
-          counts.set(pk, (counts.get(pk) ?? 0) + 1)
-        }
+      const k = `${m.account_id}:${m.message_id}`
+      const there = wanted.get(k)
+      if (!there) continue
+      const chat = `${m.account_id}:${m.chat_id}`
+      for (const w of there) {
+        if (w.chat === chat) continue
+        const shift = timeShift(m.date - w.date)
+        if (shift === null) continue
+        // Orient the pair so two loose chats give the same key from either side.
+        const bk = w.chat < chat ? `${w.chat}|${chat}|${shift}` : `${chat}|${w.chat}|${-shift}`
+        let s = buckets.get(bk)
+        if (!s) buckets.set(bk, (s = new Set()))
+        s.add(k)
       }
     }
-    // A loose chat and another person's chat counted from both sides when both are loose; halve that.
+    const best = new Map<string, number>() // "personA:personB" -> messages in common
+    for (const [bk, ids] of buckets) {
+      const [ca, cb] = bk.split('|') as [string, string]
+      const a = peer.get(ca)!
+      const b = peer.get(cb)!
+      if (a === b) continue
+      const pk = a < b ? `${a}:${b}` : `${b}:${a}`
+      best.set(pk, Math.max(best.get(pk) ?? 0, ids.size))
+    }
     const out: [number, number, number][] = []
-    for (const [pk, n0] of counts) {
+    for (const [pk, n] of best) {
       const [a, b] = pk.split(':').map(Number) as [number, number]
-      const both = mergeable(byId.get(a)!) && mergeable(byId.get(b)!)
-      const n = both ? Math.ceil(n0 / 2) : n0
-      if (n >= 3) out.push([a, b, n])
+      if (n >= MIN_SHARED) out.push([a, b, n])
     }
     return out
   }
+}
+
+/** Two copies of one message: dates equal (±2 s), or off by whole quarter hours up to 14 h (time zones). The shift in seconds, or null. */
+function timeShift(diff: number): number | null {
+  if (Math.abs(diff) <= 2) return 0
+  if (Math.abs(diff) > 14 * 3600 + 2) return null
+  const q = Math.round(diff / 900) * 900
+  return Math.abs(diff - q) <= 2 ? q : null
 }
 
 const ORDER: Record<DuplicateEvidenceDTO['kind'], number> = { username: 0, phone: 1, messages: 2, name: 3 }
