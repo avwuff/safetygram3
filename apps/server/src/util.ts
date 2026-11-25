@@ -57,6 +57,16 @@ export function timeShift(diff: number): number | null {
   return Math.abs(diff - q) <= 2 ? q : null
 }
 
+/** A name for comparing: no accents, case or punctuation ("José O'Neil" → "jose o neil"). */
+export function normalizeName(name: string): string {
+  return name
+    .normalize('NFKD')
+    .replace(/\p{M}/gu, '')
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .trim()
+}
+
 export const TD_CHANNEL_OFFSET = -1_000_000_000_000
 export const TD_SECRET_OFFSET = -2_000_000_000_000
 export const channelIdToChatId = (channelId: number): number => TD_CHANNEL_OFFSET - channelId

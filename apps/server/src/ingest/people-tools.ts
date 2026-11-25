@@ -1,7 +1,7 @@
 import type { DuplicateCandidateDTO, DuplicateEvidenceDTO, NameRecoveryDTO, PersonSummaryDTO } from '@safetygram/shared'
 import { type DB, tx } from '../db/db.ts'
 import { identityFromRow } from '../directory.ts'
-import { displayName, isPlaceholderName, now, timeShift } from '../util.ts'
+import { displayName, isPlaceholderName, normalizeName, now, timeShift } from '../util.ts'
 import { type Consolidator, isSyntheticUser } from './consolidate.ts'
 
 interface UserRow {
@@ -37,12 +37,7 @@ const fullName = (first: string | null, last: string | null) => [first, last].fi
 
 /** Names compared loosely: case, accents, punctuation and emoji don't matter. */
 function nameKey(name: string): string | null {
-  const k = name
-    .normalize('NFKD')
-    .replace(/\p{M}/gu, '')
-    .toLowerCase()
-    .replace(/[^\p{L}\p{N}]+/gu, ' ')
-    .trim()
+  const k = normalizeName(name)
   if (k.length < 4 || k === 'deleted account') return null
   return k
 }
