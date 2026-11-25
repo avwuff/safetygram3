@@ -8,6 +8,7 @@ import type {
   MessageDTO,
   MessagePage,
   MessageVersionDTO,
+  PeopleSort,
   SearchResult,
   StatsDTO,
   UserDetailDTO,
@@ -63,6 +64,18 @@ const PERSON_NAME_MATCH = (col: string) => `EXISTS (SELECT 1 FROM users pu WHERE
     OR EXISTS (SELECT 1 FROM user_snapshots ps WHERE ps.user_id = pu.user_id
       AND (coalesce(ps.first_name, '') || ' ' || coalesce(ps.last_name, '') LIKE ? OR ps.username LIKE ?))))`
 const PERSON_NAME_PARAMS = 5
+
+const SORT_NAME = "lower(trim(coalesce(nullif(u.custom_name, ''), coalesce(u.first_name, '') || ' ' || coalesce(u.last_name, ''))))"
+
+/** ORDER BY for each People sort (ids break ties). */
+const PEOPLE_ORDER: Record<PeopleSort, string> = {
+  active: 'coalesce(u.last_active_at, 0) DESC',
+  deleted: 'u.deleted_at DESC',
+  messages_desc: 'message_count DESC',
+  messages_asc: 'message_count ASC',
+  merged: 'merged_count DESC, message_count DESC',
+  name: `${SORT_NAME} = '', ${SORT_NAME}`,
+}
 
 export class Queries {
   private readonly db: DB
@@ -360,7 +373,13 @@ export class Queries {
 
   // ------------------------------------------------------------------ users
 
-  users(opts: { q?: string; deletedOnly?: boolean; limit?: number; offset?: number }): (IdentityDTO & { lastActiveAt: number | null; messageCount: number })[] {
+  users(opts: {
+    q?: string
+    deletedOnly?: boolean
+    sort?: PeopleSort
+    limit?: number
+    offset?: number
+  }): (IdentityDTO & { lastActiveAt: number | null; messageCount: number; mergedCount: number })[] {
     const where: string[] = []
     const args: unknown[] = []
     if (opts.deletedOnly) where.push('u.deleted_at IS NOT NULL')
@@ -376,15 +395,17 @@ export class Queries {
       OR EXISTS (SELECT 1 FROM messages m WHERE m.sender_user_id = u.user_id))`)
     const rows = this.db
       .prepare(
-        `SELECT u.*, (SELECT count(*) FROM messages m WHERE m.sender_user_id = u.user_id) AS message_count FROM users u
+        `SELECT u.*, (SELECT count(*) FROM messages m WHERE m.sender_user_id = u.user_id) AS message_count,
+           (SELECT count(*) FROM user_aliases a WHERE a.to_user_id = u.user_id) AS merged_count FROM users u
          WHERE ${where.join(' AND ')}
-         ORDER BY ${opts.deletedOnly ? 'u.deleted_at DESC' : 'coalesce(u.last_active_at, 0) DESC'} LIMIT ? OFFSET ?`,
+         ORDER BY ${PEOPLE_ORDER[opts.sort ?? (opts.deletedOnly ? 'deleted' : 'active')]}, u.user_id LIMIT ? OFFSET ?`,
       )
       .all(...args, Math.min(opts.limit ?? 100, 500), opts.offset ?? 0) as (Parameters<typeof identityFromRow>[0] & {
       last_active_at: number | null
       message_count: number
+      merged_count: number
     })[]
-    return rows.map((r) => ({ ...identityFromRow(r), lastActiveAt: r.last_active_at, messageCount: r.message_count }))
+    return rows.map((r) => ({ ...identityFromRow(r), lastActiveAt: r.last_active_at, messageCount: r.message_count, mergedCount: r.merged_count }))
   }
 
   user(userId: number): UserDetailDTO | null {

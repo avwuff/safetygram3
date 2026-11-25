@@ -1,23 +1,40 @@
-import type { IdentityDTO, UserDetailDTO } from '@safetygram/shared'
+import type { IdentityDTO, PeopleSort, UserDetailDTO } from '@safetygram/shared'
 import { useQuery } from '@tanstack/react-query'
-import { Ghost, Search, Users } from 'lucide-react'
+import { ArrowDown, ArrowUp, Ghost, Merge, Search, Users } from 'lucide-react'
 import { useState } from 'react'
 import { Link, useParams } from 'react-router'
 import { PersonActions } from '../components/Consolidate'
-import { Avatar, Badge, Card, Empty, Input, Loading, PageHeader, Tabs } from '../components/ui'
+import { Avatar, Badge, Card, cx, Empty, Input, Loading, PageHeader, Select, Tabs } from '../components/ui'
 import { api, qs } from '../lib/api'
 import { fmtAgo, fmtFull, fmtNum, KIND_LABEL } from '../lib/format'
 
-type Person = IdentityDTO & { lastActiveAt: number | null; messageCount: number }
+type Person = IdentityDTO & { lastActiveAt: number | null; messageCount: number; mergedCount: number }
+
+const SORT_LABEL: Record<PeopleSort, string> = {
+  active: 'Recently active',
+  deleted: 'Recently deleted',
+  messages_desc: 'Most messages',
+  messages_asc: 'Fewest messages',
+  merged: 'Most merged',
+  name: 'Name (A–Z)',
+}
 
 export function PeoplePage() {
   const [q, setQ] = useState('')
   const [tab, setTab] = useState<'all' | 'deleted'>('all')
+  const [chosen, setSort] = useState<PeopleSort | null>(null)
+  const sort: PeopleSort = chosen ?? (tab === 'deleted' ? 'deleted' : 'active')
   const res = useQuery({
-    queryKey: ['users', q, tab],
-    queryFn: () => api.get<Person[]>(`/api/users${qs({ q, deleted: tab === 'deleted', limit: 500 })}`),
+    queryKey: ['users', q, tab, sort],
+    queryFn: () => api.get<Person[]>(`/api/users${qs({ q, deleted: tab === 'deleted', sort, limit: 500 })}`),
     placeholderData: (p) => p,
   })
+  const timeSort: PeopleSort = tab === 'deleted' ? 'deleted' : 'active'
+  const sorts = (Object.keys(SORT_LABEL) as PeopleSort[]).filter((s) => s === timeSort || (s !== 'active' && s !== 'deleted'))
+  const onTab = (t: 'all' | 'deleted') => {
+    setTab(t)
+    if (chosen === 'active' || chosen === 'deleted') setSort(null)
+  }
   return (
     <>
       <PageHeader title="People" subtitle="Everyone you've talked to. Names are kept even after someone deletes their account." />
@@ -28,12 +45,21 @@ export function PeoplePage() {
         </div>
         <Tabs
           value={tab}
-          onChange={setTab}
+          onChange={onTab}
           options={[
             { value: 'all', label: 'Everyone' },
             { value: 'deleted', label: 'Deleted accounts' },
           ]}
         />
+        <div className="w-44">
+          <Select value={sort} onChange={(e) => setSort(e.target.value as PeopleSort)} aria-label="Sort by">
+            {sorts.map((s) => (
+              <option key={s} value={s}>
+                {SORT_LABEL[s]}
+              </option>
+            ))}
+          </Select>
+        </div>
       </div>
       <div className="rounded-xl bg-white ring-1 ring-zinc-200 dark:bg-zinc-900 dark:ring-zinc-800">
         {res.isPending ? (
@@ -41,29 +67,81 @@ export function PeoplePage() {
         ) : !res.data?.length ? (
           <Empty icon={tab === 'deleted' ? <Ghost className="size-8" /> : <Users className="size-8" />} title={tab === 'deleted' ? 'No deleted accounts' : 'Nobody found'} />
         ) : (
-          <ul className="divide-y divide-zinc-100 dark:divide-zinc-800">
-            {res.data.map((p) => (
-              <li key={p.userId}>
-                <Link to={`/people/${p.userId}`} className="flex items-center gap-3 px-4 py-2.5 hover:bg-zinc-50 dark:hover:bg-zinc-800/60">
-                  <Avatar id={p.userId} name={p.displayName} mediaId={p.photoMediaId} deleted={!!p.deletedAt} />
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-2">
-                      <span className="truncate font-medium">{p.displayName}</span>
-                      {p.deletedAt && <Badge tone="violet">deleted {fmtAgo(p.deletedAt)}</Badge>}
-                      {p.isBot && <Badge>bot</Badge>}
+          <>
+            <div className="flex items-center gap-3 border-b border-zinc-100 px-4 py-2 text-xs font-medium text-zinc-500 dark:border-zinc-800">
+              <SortHeader className="flex-1" label="Person" sort={sort} asc="name" onSort={setSort} />
+              <SortHeader className="w-24 justify-end" label="Messages" sort={sort} desc="messages_desc" asc="messages_asc" onSort={setSort} />
+              <SortHeader className="w-20 justify-end" label="Merged" sort={sort} desc="merged" onSort={setSort} />
+              <SortHeader className="w-32 justify-end" label={tab === 'deleted' ? 'Deleted' : 'Last active'} sort={sort} desc={timeSort} onSort={setSort} />
+            </div>
+            <ul className="divide-y divide-zinc-100 dark:divide-zinc-800">
+              {res.data.map((p) => (
+                <li key={p.userId}>
+                  <Link to={`/people/${p.userId}`} className="flex items-center gap-3 px-4 py-2.5 hover:bg-zinc-50 dark:hover:bg-zinc-800/60">
+                    <Avatar id={p.userId} name={p.displayName} mediaId={p.photoMediaId} deleted={!!p.deletedAt} />
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-2">
+                        <span className="truncate font-medium">{p.displayName}</span>
+                        {p.deletedAt && <Badge tone="violet">deleted</Badge>}
+                        {p.placeholder && <Badge tone="amber">from an import</Badge>}
+                        {p.isBot && <Badge>bot</Badge>}
+                      </div>
+                      <div className="truncate text-xs text-zinc-500">{[p.username && `@${p.username}`, p.phone && `+${p.phone}`].filter(Boolean).join(' · ')}</div>
                     </div>
-                    <div className="truncate text-xs text-zinc-500">
-                      {[p.username && `@${p.username}`, p.phone && `+${p.phone}`, `${fmtNum(p.messageCount)} messages`].filter(Boolean).join(' · ')}
-                    </div>
-                  </div>
-                  <span className="shrink-0 text-xs text-zinc-500">{p.lastActiveAt ? `active ${fmtAgo(p.lastActiveAt)}` : ''}</span>
-                </Link>
-              </li>
-            ))}
-          </ul>
+                    <span className="w-24 shrink-0 text-right text-sm tabular-nums">{fmtNum(p.messageCount)}</span>
+                    <span className="w-20 shrink-0 text-right text-sm">
+                      {p.mergedCount > 0 ? (
+                        <span
+                          className={cx('inline-flex items-center gap-1 tabular-nums', p.mergedCount > 1 && 'font-medium text-amber-600 dark:text-amber-400')}
+                          title={`${p.mergedCount} other record(s) were merged into this person`}
+                        >
+                          <Merge className="size-3.5" /> {fmtNum(p.mergedCount)}
+                        </span>
+                      ) : (
+                        <span className="text-zinc-300 dark:text-zinc-600">–</span>
+                      )}
+                    </span>
+                    <span className="w-32 shrink-0 text-right text-xs text-zinc-500">
+                      {tab === 'deleted' ? (p.deletedAt ? fmtAgo(p.deletedAt) : '') : p.lastActiveAt ? fmtAgo(p.lastActiveAt) : ''}
+                    </span>
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          </>
         )}
       </div>
     </>
+  )
+}
+
+/** A column header that sorts by it (clicking again flips the direction, where there are two). */
+function SortHeader({
+  label,
+  sort,
+  desc,
+  asc,
+  onSort,
+  className,
+}: {
+  label: string
+  sort: PeopleSort
+  desc?: PeopleSort
+  asc?: PeopleSort
+  onSort: (s: PeopleSort) => void
+  className?: string
+}) {
+  const active = sort === desc || sort === asc
+  const next = sort === desc ? (asc ?? desc) : sort === asc ? (desc ?? asc) : (desc ?? asc)
+  return (
+    <button
+      type="button"
+      onClick={() => next && onSort(next)}
+      className={cx('flex items-center gap-1 hover:text-zinc-800 dark:hover:text-zinc-200', active && 'text-zinc-800 dark:text-zinc-200', className)}
+    >
+      {label}
+      {active && (sort === asc ? <ArrowUp className="size-3" /> : <ArrowDown className="size-3" />)}
+    </button>
   )
 }
 
