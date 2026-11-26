@@ -274,6 +274,7 @@ function ChatView({ accountId, chatId }: { accountId: number; chatId: number }) 
                     {c.backfill.error ? ` — ${c.backfill.error}` : ''}
                   </span>
                 )}
+                {backfill.error && <span className="text-red-600"> · history import could not start: {backfill.error.message}</span>}
               </div>
             </div>
             <div className="flex shrink-0 items-center gap-1">
