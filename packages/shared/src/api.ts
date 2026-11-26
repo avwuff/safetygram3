@@ -76,6 +76,21 @@ export interface MediaRepairDTO {
   missing: number
 }
 
+/** One thing looked at while repairing an attachment, and what was found. */
+export interface MediaRepairStep {
+  check: string
+  result: string
+  /** This step fixed it. */
+  ok?: boolean
+}
+
+/** Repairing one attachment: whether its file was found, and where it was looked for. */
+export interface MediaRepairOneDTO {
+  fixed: boolean
+  summary: string
+  steps: MediaRepairStep[]
+}
+
 export interface ChatDTO {
   accountId: number
   chatId: number

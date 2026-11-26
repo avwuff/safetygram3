@@ -223,7 +223,7 @@ export function convertExportMessage(m: J, chatId: number, selfId: number | null
   return { rec, sender: senderUserId ? { userId: senderUserId, name: fromName } : null }
 }
 
-function locate(p: string): string {
+export function locate(p: string): string {
   if (isFile(p)) return p
   if (isDir(p) && isFile(path.join(p, 'result.json'))) return path.join(p, 'result.json')
   throw new ImportFormatError('No result.json found')

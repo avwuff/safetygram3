@@ -11,6 +11,7 @@ import {
   PEOPLE_SORTS,
   type ChatMergePlanDTO,
   type MediaRepairDTO,
+  type MediaRepairOneDTO,
   type SessionDTO,
   type StreamEvent,
 } from '@safetygram/shared'
@@ -19,6 +20,8 @@ import { z, ZodError } from 'zod'
 import { ImportConflictError, ImportManager } from '../import/manager.ts'
 import { ConsolidateError, Consolidator } from '../ingest/consolidate.ts'
 import { PeopleTools } from '../ingest/people-tools.ts'
+import { MediaLocator, NotLinkedError } from '../media/locate.ts'
+import { MediaStore } from '../media/store.ts'
 import { ImportFormatError } from '../import/types.ts'
 import type { Services } from '../services.ts'
 import { NotFoundError, type AccountManager } from '../telegram/manager.ts'
@@ -58,6 +61,7 @@ export async function buildServer({ svc, accounts, imports = new ImportManager(s
   const q = new Queries(svc.db, svc.dir, svc.settings)
   const consolidate = new Consolidator(svc.db, svc.merge)
   const peopleTools = new PeopleTools(svc.db, consolidate)
+  const locator = new MediaLocator({ db: svc.db, store: new MediaStore(svc.cfg.mediaDir), media: svc.media, dir: svc.dir, importsDir: svc.cfg.importsDir })
   const authTimer = setInterval(() => auth.purgeExpired(), 3_600_000)
   authTimer.unref()
   app.addHook('onClose', async () => clearInterval(authTimer))
@@ -438,6 +442,20 @@ export async function buildServer({ svc, accounts, imports = new ImportManager(s
   app.get('/api/stats', async () => q.stats())
 
   // ------------------------------------------------------------------- media
+
+  /** Look for an attachment's file wherever the archive may still have it (see MediaLocator). */
+  app.post('/api/media/:id/repair', async (req): Promise<MediaRepairOneDTO> => {
+    const p = z.object({ id }).parse(req.params)
+    const b = z.object({ rowid: z.number().int() }).parse(req.body)
+    try {
+      const r = await locator.repair(p.id, b.rowid)
+      req.log.info({ media: p.id, rowid: b.rowid, fixed: r.fixed, summary: r.summary }, 'media repair')
+      return r
+    } catch (e) {
+      if (e instanceof NotLinkedError) throw new NotFoundError(e.message)
+      throw e
+    }
+  })
 
   app.post('/api/media/:id/fetch', async (req) => ({ queued: svc.media.fetchNow(z.object({ id }).parse(req.params).id) }))
 
