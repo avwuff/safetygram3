@@ -10,6 +10,8 @@ import {
   IMPORT_FORMATS,
   PEOPLE_SORTS,
   type ChatMergePlanDTO,
+  type ChatSenderDTO,
+  type MarkOwnerResultDTO,
   type MediaRepairDTO,
   type MediaRepairOneDTO,
   type SessionDTO,
@@ -237,7 +239,7 @@ export async function buildServer({ svc, accounts, imports = new ImportManager(s
     const c = q.chat(p.account, p.chat)
     if (!c) throw new NotFoundError('chat not found')
     const backfill = accounts.get(p.account).backfills.get(p.chat) ?? null
-    return { ...c, backfill }
+    return { ...c, backfill, needsOwner: consolidate.needsOwner(p.account, c.chatId) }
   })
 
   app.get('/api/chats/:account/:chat/messages', async (req) => {
@@ -246,6 +248,24 @@ export async function buildServer({ svc, accounts, imports = new ImportManager(s
       .object({ before: z.string().optional(), after: z.string().optional(), around: optInt, start: z.enum(['1', 'true']).optional(), limit: optInt })
       .parse(req.query)
     return q.messagePage(p.account, p.chat, { ...qs, start: qs.start !== undefined })
+  })
+
+  /** Who sent messages in this chat (for telling which of them is you). */
+  app.get('/api/chats/:account/:chat/senders', async (req): Promise<ChatSenderDTO[]> => {
+    const p = z.object({ account: id, chat: id }).parse(req.params)
+    return consolidate.chatSenders(p.account, p.chat).flatMap(({ userId, ...r }) => {
+      const person = svc.dir.identity(userId)
+      return person ? [{ person, ...r }] : []
+    })
+  })
+
+  /** These senders in this chat are you (an import couldn't tell). */
+  app.post('/api/chats/:account/:chat/owner', async (req): Promise<MarkOwnerResultDTO> => {
+    const p = z.object({ account: id, chat: id }).parse(req.params)
+    const b = z.object({ userIds: z.array(z.number().int()).min(1).max(50) }).parse(req.body)
+    const r = consolidate.markOwner(p.account, p.chat, b.userIds)
+    req.log.info({ account: p.account, chat: p.chat, users: b.userIds, ...r }, 'chat owner marked')
+    return r
   })
 
   /** Set or clear the name shown for a group or channel. */
