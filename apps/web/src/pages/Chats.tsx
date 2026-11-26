@@ -5,6 +5,7 @@ import { ArrowDownToLine, ArrowLeft, ArrowUpToLine, CalendarDays, DownloadCloud,
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router'
 import { ChatPolicyModal } from '../components/ChatPolicy'
+import { ChatSearch } from '../components/ChatSearch'
 import { MergeChatModal, PersonActions, RenameChatModal, isUnresolved } from '../components/Consolidate'
 import { MessageBubble } from '../components/Message'
 import { Avatar, Badge, Button, cx, Empty, Input, Loading, Spinner, Tabs } from '../components/ui'
@@ -149,6 +150,7 @@ function ChatView({ accountId, chatId }: { accountId: number; chatId: number }) 
   const [jumpOpen, setJumpOpen] = useState(false)
   const [mergeOpen, setMergeOpen] = useState(false)
   const [renameOpen, setRenameOpen] = useState(false)
+  const [searchOpen, setSearchOpen] = useState(false)
 
   const chat = useQuery({
     queryKey: ['chat', accountId, chatId],
@@ -265,7 +267,7 @@ function ChatView({ accountId, chatId }: { accountId: number; chatId: number }) 
       anchor.current = findAnchor()
     } else restore()
     updateButtons()
-  }, [messages])
+  }, [messages, at, focus])
 
   // After every render (so after each load), check again: keep loading until the buffer is full.
   useEffect(() => {
@@ -373,6 +375,9 @@ function ChatView({ accountId, chatId }: { accountId: number; chatId: number }) 
               <Button variant="ghost" size="sm" onClick={() => setMergeOpen(true)} title="Merge with another copy of this chat">
                 <Merge className="size-4" />
               </Button>
+              <Button variant="ghost" size="sm" onClick={() => setSearchOpen((v) => !v)} title="Search this chat">
+                <Search className="size-4" />
+              </Button>
               <Button variant="ghost" size="sm" onClick={() => setJumpOpen((v) => !v)} title="Jump to date">
                 <CalendarDays className="size-4" />
               </Button>
@@ -394,6 +399,19 @@ function ChatView({ accountId, chatId }: { accountId: number; chatId: number }) 
           <Spinner />
         )}
       </header>
+      {searchOpen && (
+        <ChatSearch
+          accountId={accountId}
+          chatId={chatId}
+          onClose={() => setSearchOpen(false)}
+          onGo={(h) => {
+            initialScrollDone.current = false
+            anchor.current = null
+            stick.current = false
+            setSp({ at: String(h.message.date), focus: String(h.message.rowid) }, { replace: true })
+          }}
+        />
+      )}
       {jumpOpen && (
         <div className="flex items-center gap-2 border-b border-zinc-200 bg-white px-3 py-2 dark:border-zinc-800 dark:bg-zinc-900">
           <span className="text-sm">Jump to</span>
