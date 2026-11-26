@@ -53,6 +53,13 @@ describe('Queries', () => {
     expect(next.messages[0]!.messageId! / 2 ** 20).toBe(16)
   })
 
+  it('starts at the first message and pages forward', () => {
+    const page = q.messagePage(1, CHAT, { start: true, limit: 6 })
+    expect(page.messages.map((m) => m.messageId! / 2 ** 20)).toEqual([1, 2, 3, 4, 5, 6])
+    expect(page.older).toBeNull()
+    expect(q.messagePage(1, CHAT, { after: page.newer!, limit: 6 }).messages[0]!.messageId! / 2 ** 20).toBe(7)
+  })
+
   it('full-text search: substrings, diacritics-insensitive, URLs, deleted filter', () => {
     expect(q.search({ q: 'cafe' }).hits.map((h) => h.message.messageId! / 2 ** 20)).toEqual([7])
     expect(q.search({ q: 'example.com/men' }).hits).toHaveLength(1)

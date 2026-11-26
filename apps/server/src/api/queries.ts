@@ -176,7 +176,7 @@ export class Queries {
    * One page of a chat timeline, oldest first. `before`/`after` are cursors
    * ("date:rowid"); `around` is a unix-seconds date to jump to.
    */
-  messagePage(accountId: number, chatId: number, opts: { before?: string; after?: string; around?: number; limit?: number }): MessagePage {
+  messagePage(accountId: number, chatId: number, opts: { before?: string; after?: string; around?: number; start?: boolean; limit?: number }): MessagePage {
     const limit = Math.min(Math.max(opts.limit ?? 60, 1), 200)
     const older = (cur: [number, number] | null, n: number) =>
       (
@@ -204,6 +204,12 @@ export class Queries {
       hasNewer = rows.length > limit
       rows = rows.slice(0, limit)
       hasOlder = true
+    } else if (opts.start) {
+      // The very first messages of the chat.
+      rows = newer([Number.MIN_SAFE_INTEGER, 0], limit + 1)
+      hasNewer = rows.length > limit
+      rows = rows.slice(0, limit)
+      hasOlder = false
     } else if (opts.around !== undefined) {
       const half = Math.floor(limit / 2)
       const a = older([opts.around, Number.MAX_SAFE_INTEGER], half + 1)
