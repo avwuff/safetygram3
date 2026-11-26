@@ -253,7 +253,8 @@ export function MessageBubble({ msg, showSender, isGroup, avatars = false }: { m
       </div>
     )
   }
-  const bare = (msg.kind === 'sticker' || msg.kind === 'video_note') && !msg.text
+  // Stickers never show their text (an export's emoji), so they never get a bubble either.
+  const bare = msg.kind === 'sticker' || (msg.kind === 'video_note' && !msg.text)
   const senderName = msg.sender?.displayName ?? msg.senderChatTitle ?? 'Unknown'
   const avatar = avatars && !own
   return (

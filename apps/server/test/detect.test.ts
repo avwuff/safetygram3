@@ -67,6 +67,27 @@ describe('WipeDetector', () => {
     expect(ev[0]!.detail.preview).toEqual(['message 5'])
   })
 
+  it('deletions in groups are left out of the feed and alerts unless turned on', async () => {
+    const svc = testServices()
+    enableBotAlerts(svc)
+    const live = svc.merge.liveSource(1)
+    svc.merge.observeChat(1, live, { chatId: -77, kind: 'supergroup', peerUserId: null, title: 'Big group' })
+    for (const i of [1, 2])
+      svc.merge.upsertMessage(1, live, { chatId: -77, messageId: serverToTdMessageId(i), date: 1_700_000_000 + i, senderUserId: PEER, isOutgoing: false, kind: 'text', text: `m${i}`, media: [] })
+    const { det } = make(svc, false)
+    det.onDeleted(-77, svc.merge.markDeleted(1, -77, [serverToTdMessageId(1)], 'live_event'))
+    await vi.advanceTimersByTimeAsync(1100)
+    await det.settle()
+    expect(svc.events.list({})).toEqual([])
+    await svc.events.flushDigest()
+    expect(svc.sent).toHaveLength(0)
+    expect(svc.merge.chatCounts(1, -77)).toEqual({ total: 2, alive: 1 }) // still marked deleted in the chat
+
+    const g = svc.settings.getGlobal()
+    svc.settings.setGlobal({ ...g, alerts: { ...g.alerts, groupMessageDeletions: true } })
+    expect(svc.events.list({}).map((e) => e.kind)).toEqual(['messages_deleted'])
+  })
+
   it('signals for chats we never logged are ignored', async () => {
     const svc = testServices()
     const { det, probe } = make(svc, true)

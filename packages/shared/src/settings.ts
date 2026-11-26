@@ -71,6 +71,8 @@ export const AlertSettingsSchema = z.object({
   webhook: z.object({ enabled: z.boolean(), url: z.string() }),
   ntfy: z.object({ enabled: z.boolean(), url: z.string(), token: z.string() }),
   messageDeletions: z.enum(['instant', 'hourly', 'off']),
+  /** Also show and alert deleted messages in groups and channels (people delete their own all the time there). */
+  groupMessageDeletions: z.boolean(),
   accountDeletion: z.object({
     privatePartners: z.boolean(),
     contacts: z.boolean(),
@@ -128,6 +130,7 @@ export const DEFAULT_SETTINGS: GlobalSettings = {
     webhook: { enabled: false, url: '' },
     ntfy: { enabled: false, url: '', token: '' },
     messageDeletions: 'hourly',
+    groupMessageDeletions: false,
     accountDeletion: { privatePartners: true, contacts: true, groupMembers: false },
     logins: true,
   },
