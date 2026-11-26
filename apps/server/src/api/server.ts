@@ -245,7 +245,7 @@ export async function buildServer({ svc, accounts, imports = new ImportManager(s
   app.get('/api/chats/:account/:chat/messages', async (req) => {
     const p = z.object({ account: id, chat: id }).parse(req.params)
     const qs = z
-      .object({ before: z.string().optional(), after: z.string().optional(), around: optInt, start: z.enum(['1', 'true']).optional(), limit: optInt })
+      .object({ before: z.string().optional(), after: z.string().optional(), around: optInt, start: z.enum(['1', 'true']).optional(), sender: optInt, limit: optInt })
       .parse(req.query)
     return q.messagePage(p.account, p.chat, { ...qs, start: qs.start !== undefined })
   })

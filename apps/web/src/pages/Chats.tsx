@@ -1,7 +1,7 @@
-import type { ChatDTO, MessageDTO, MessagePage } from '@safetygram/shared'
+import type { ChatDTO, ChatSenderDTO, MessageDTO, MessagePage, UserDetailDTO } from '@safetygram/shared'
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useVirtualizer } from '@tanstack/react-virtual'
-import { ArrowDownToLine, ArrowLeft, ArrowUpToLine, CalendarDays, DownloadCloud, Merge, MessagesSquare, Pencil, Search, SlidersHorizontal, Trash2, UserCheck } from 'lucide-react'
+import { ArrowDownToLine, ArrowLeft, ArrowUpToLine, CalendarDays, DownloadCloud, Filter, Merge, MessagesSquare, Pencil, Search, SlidersHorizontal, Trash2, UserCheck, X } from 'lucide-react'
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router'
 import { ChatPolicyModal } from '../components/ChatPolicy'
@@ -165,6 +165,11 @@ function ChatView({ accountId, chatId }: { accountId: number; chatId: number }) 
   const qc = useQueryClient()
   const at = sp.get('at') ? Number(sp.get('at')) : undefined
   const focus = sp.get('focus') ? Number(sp.get('focus')) : undefined
+  // Only this person's messages.
+  const sender = sp.get('sender') ? Number(sp.get('sender')) : undefined
+  /** Change the URL's other parameters, keeping the person filter. */
+  const go = (p: Record<string, string>) => setSp(sender ? { ...p, sender: String(sender) } : p, { replace: true })
+  const [senderOpen, setSenderOpen] = useState(false)
   const [policyOpen, setPolicyOpen] = useState(false)
   const [jumpOpen, setJumpOpen] = useState(false)
   const [mergeOpen, setMergeOpen] = useState(false)
@@ -187,9 +192,9 @@ function ChatView({ accountId, chatId }: { accountId: number; chatId: number }) 
   const fromStart = !at && sp.get('from') === 'start'
   const mode = at ?? (fromStart ? 'start' : null)
   const pages = useInfiniteQuery({
-    queryKey: ['messages', accountId, chatId, mode],
+    queryKey: ['messages', accountId, chatId, mode, sender ?? null],
     initialPageParam: (at ? { around: at } : fromStart ? { start: '1' } : {}) as PageParam,
-    queryFn: ({ pageParam }) => api.get<MessagePage>(`/api/chats/${accountId}/${chatId}/messages${qs({ ...pageParam, limit: PAGE })}`),
+    queryFn: ({ pageParam }) => api.get<MessagePage>(`/api/chats/${accountId}/${chatId}/messages${qs({ ...pageParam, sender, limit: PAGE })}`),
     getPreviousPageParam: (first) => (first.older ? { before: first.older } : undefined),
     getNextPageParam: (last) => (last.newer ? { after: last.newer } : undefined),
     // Pages far off screen are let go; the view stays put (see restore below).
@@ -324,8 +329,8 @@ function ChatView({ accountId, chatId }: { accountId: number; chatId: number }) 
     initialScrollDone.current = false
     anchor.current = null
     stick.current = false
-    if (mode === to && !focus) void qc.resetQueries({ queryKey: ['messages', accountId, chatId, to], exact: true })
-    else setSp(to === 'start' ? { from: 'start' } : {}, { replace: true })
+    if (mode === to && !focus) void qc.resetQueries({ queryKey: ['messages', accountId, chatId, to, sender ?? null], exact: true })
+    else go(to === 'start' ? { from: 'start' } : {})
   }
 
   const backfill = useMutation({
@@ -400,6 +405,11 @@ function ChatView({ accountId, chatId }: { accountId: number; chatId: number }) 
               <Button variant="ghost" size="sm" onClick={() => setMergeOpen(true)} title="Merge with another copy of this chat">
                 <Merge className="size-4" />
               </Button>
+              {isGroup && (
+                <Button variant="ghost" size="sm" onClick={() => setSenderOpen((v) => !v)} title="Show only one person’s messages" className={cx(sender && 'text-brand-600')}>
+                  <Filter className="size-4" />
+                </Button>
+              )}
               <Button variant="ghost" size="sm" onClick={() => setSearchOpen((v) => !v)} title="Search this chat">
                 <Search className="size-4" />
               </Button>
@@ -424,6 +434,24 @@ function ChatView({ accountId, chatId }: { accountId: number; chatId: number }) 
           <Spinner />
         )}
       </header>
+      {(sender || senderOpen) && (
+        <SenderFilter
+          accountId={accountId}
+          chatId={chatId}
+          sender={sender}
+          open={senderOpen}
+          onPick={(u) => {
+            initialScrollDone.current = false
+            anchor.current = null
+            stick.current = false
+            setSenderOpen(false)
+            // Stay near the message being read, if any.
+            const keep: Record<string, string> = at ? { at: String(at) } : {}
+            setSp(u ? { ...keep, sender: String(u) } : keep, { replace: true })
+          }}
+          onClose={() => setSenderOpen(false)}
+        />
+      )}
       {searchOpen && (
         <ChatSearch
           accountId={accountId}
@@ -433,6 +461,7 @@ function ChatView({ accountId, chatId }: { accountId: number; chatId: number }) 
             initialScrollDone.current = false
             anchor.current = null
             stick.current = false
+            // The result may be someone else's: show everyone's messages around it.
             setSp({ at: String(h.message.date), focus: String(h.message.rowid) }, { replace: true })
           }}
         />
@@ -447,7 +476,7 @@ function ChatView({ accountId, chatId }: { accountId: number; chatId: number }) 
               if (!e.target.value) return
               const t = Math.floor(new Date(`${e.target.value}T00:00:00`).getTime() / 1000)
               initialScrollDone.current = false
-              setSp({ at: String(t) }, { replace: true })
+              go({ at: String(t) })
               setJumpOpen(false)
             }}
           />
@@ -459,7 +488,7 @@ function ChatView({ accountId, chatId }: { accountId: number; chatId: number }) 
             {pages.isPending ? (
               <Loading />
             ) : messages.length === 0 ? (
-              <Empty title="No messages logged">
+              <Empty title={sender ? 'No messages from this person here' : 'No messages logged'}>
                 {c && !c.resolved.logMessages ? 'Logging is off for this chat. Change it with the settings button above.' : 'Try importing older history with the download button above.'}
               </Empty>
             ) : (
@@ -469,7 +498,7 @@ function ChatView({ accountId, chatId }: { accountId: number; chatId: number }) 
                     <Spinner />
                   </div>
                 ) : (
-                  <div className="py-2 text-center text-xs text-zinc-500">Beginning of the log</div>
+                  <div className="py-2 text-center text-xs text-zinc-500">{sender ? 'Their first message here' : 'Beginning of the log'}</div>
                 )}
                 <MessageList messages={messages} isGroup={isGroup} avatars={c?.kind === 'basic_group' || c?.kind === 'supergroup'} focus={focus} nearRowid={nearRowid} />
                 {pages.hasNextPage && (
@@ -539,5 +568,90 @@ function MessageList({
         )
       })}
     </>
+  )
+}
+
+/**
+ * The person a group chat is filtered to, with a way to go back to everyone;
+ * when `open`, a list of the chat's senders to pick from.
+ */
+function SenderFilter({
+  accountId,
+  chatId,
+  sender,
+  open,
+  onPick,
+  onClose,
+}: {
+  accountId: number
+  chatId: number
+  sender?: number
+  open: boolean
+  onPick: (userId: number | null) => void
+  onClose: () => void
+}) {
+  const [q, setQ] = useState('')
+  const person = useQuery({ queryKey: ['user', sender], enabled: sender !== undefined, queryFn: () => api.get<UserDetailDTO>(`/api/users/${sender}`) })
+  const senders = useQuery({
+    queryKey: ['chat-senders', accountId, chatId],
+    enabled: open,
+    queryFn: () => api.get<ChatSenderDTO[]>(`/api/chats/${accountId}/${chatId}/senders`),
+  })
+  const who = person.data?.identity
+  const n = q.trim().toLowerCase()
+  const list = (senders.data ?? []).filter((s) => !n || s.person.displayName.toLowerCase().includes(n) || s.person.username?.toLowerCase().includes(n))
+  return (
+    <div className="border-b border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-900">
+      {sender !== undefined && (
+        <div className="flex items-center gap-2 px-3 py-2 text-sm">
+          <Filter className="size-4 shrink-0 text-brand-600" />
+          <span className="shrink-0 text-zinc-500">Only messages from</span>
+          {who ? (
+            <Link to={`/people/${who.userId}`} className="flex min-w-0 items-center gap-1.5 font-medium hover:underline">
+              <Avatar id={who.userId} name={who.displayName} mediaId={who.photoMediaId} size={22} />
+              <span className="truncate">{who.displayName}</span>
+            </Link>
+          ) : (
+            <Spinner className="size-4" />
+          )}
+          <Button size="sm" variant="ghost" className="ml-auto shrink-0" onClick={() => onPick(null)}>
+            <X className="size-4" /> Show everyone
+          </Button>
+        </div>
+      )}
+      {open && (
+        <div className="border-t border-zinc-100 px-3 py-2 dark:border-zinc-800">
+          <div className="flex items-center gap-2">
+            <Input autoFocus value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => e.key === 'Escape' && onClose()} placeholder="Show only messages from…" />
+            <Button size="sm" variant="ghost" onClick={onClose} title="Close">
+              <X className="size-4" />
+            </Button>
+          </div>
+          {senders.isPending ? (
+            <Loading />
+          ) : (
+            <ul className="mt-1 max-h-[40vh] overflow-y-auto">
+              {list.map((s) => (
+                <li key={s.person.userId}>
+                  <button
+                    type="button"
+                    onClick={() => onPick(s.person.userId)}
+                    className={cx(
+                      'flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-sm hover:bg-zinc-50 dark:hover:bg-zinc-800/60',
+                      s.person.userId === sender && 'bg-brand-50 dark:bg-brand-500/15',
+                    )}
+                  >
+                    <Avatar id={s.person.userId} name={s.person.displayName} mediaId={s.person.photoMediaId} size={28} />
+                    <span className="truncate">{s.isOwner ? `${s.person.displayName} (you)` : s.person.displayName}</span>
+                    <span className="ml-auto shrink-0 text-xs text-zinc-500">{fmtNum(s.messageCount)}</span>
+                  </button>
+                </li>
+              ))}
+              {list.length === 0 && <li className="px-2 py-1.5 text-sm text-zinc-500">No one found.</li>}
+            </ul>
+          )}
+        </div>
+      )}
+    </div>
   )
 }

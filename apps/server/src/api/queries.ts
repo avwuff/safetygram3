@@ -174,26 +174,33 @@ export class Queries {
 
   /**
    * One page of a chat timeline, oldest first. `before`/`after` are cursors
-   * ("date:rowid"); `around` is a unix-seconds date to jump to.
+   * ("date:rowid"); `around` is a unix-seconds date to jump to; `sender`
+   * keeps only the messages that person sent.
    */
-  messagePage(accountId: number, chatId: number, opts: { before?: string; after?: string; around?: number; start?: boolean; limit?: number }): MessagePage {
+  messagePage(
+    accountId: number,
+    chatId: number,
+    opts: { before?: string; after?: string; around?: number; start?: boolean; sender?: number; limit?: number },
+  ): MessagePage {
     const limit = Math.min(Math.max(opts.limit ?? 60, 1), 200)
+    const bySender = opts.sender !== undefined ? 'AND m.sender_user_id = ?' : ''
+    const who = opts.sender !== undefined ? [opts.sender] : []
     const older = (cur: [number, number] | null, n: number) =>
       (
         this.db
           .prepare(
-            `SELECT ${MESSAGE_COLS} FROM messages m WHERE m.account_id = ? AND m.chat_id = ? ${cur ? 'AND (m.date, m.id) < (?, ?)' : ''}
+            `SELECT ${MESSAGE_COLS} FROM messages m WHERE m.account_id = ? AND m.chat_id = ? ${bySender} ${cur ? 'AND (m.date, m.id) < (?, ?)' : ''}
              ORDER BY m.date DESC, m.id DESC LIMIT ?`,
           )
-          .all(...[accountId, chatId, ...(cur ?? []), n]) as MessageRow[]
+          .all(...[accountId, chatId, ...who, ...(cur ?? []), n]) as MessageRow[]
       ).reverse()
     const newer = (cur: [number, number], n: number) =>
       this.db
         .prepare(
-          `SELECT ${MESSAGE_COLS} FROM messages m WHERE m.account_id = ? AND m.chat_id = ? AND (m.date, m.id) > (?, ?)
+          `SELECT ${MESSAGE_COLS} FROM messages m WHERE m.account_id = ? AND m.chat_id = ? ${bySender} AND (m.date, m.id) > (?, ?)
            ORDER BY m.date ASC, m.id ASC LIMIT ?`,
         )
-        .all(accountId, chatId, cur[0], cur[1], n) as MessageRow[]
+        .all(accountId, chatId, ...who, cur[0], cur[1], n) as MessageRow[]
 
     let rows: MessageRow[]
     let hasOlder: boolean
