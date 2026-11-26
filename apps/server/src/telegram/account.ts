@@ -5,6 +5,7 @@ import type { AuthStep, ChatKind, CodeDelivery } from '@safetygram/shared'
 import type * as Td from 'tdlib-types'
 import type { Client } from 'tdl'
 import { WipeDetector } from '../detect/wipe.ts'
+import { isSyntheticChat } from '../ingest/consolidate.ts'
 import type { Logger } from '../log.ts'
 import type { Services } from '../services.ts'
 import { errMessage, now, sleep } from '../util.ts'
@@ -553,17 +554,34 @@ export class AccountRuntime {
     const status: BackfillStatus = { chatId, state: 'running', fetched: 0, inserted: 0, oldestDate: null }
     this.backfills.set(chatId, status)
     void (async () => {
-      let from = 0
+      let opened = false
       try {
         const kind = this.kindOf(chatId)
+        await this.loadChatForHistory(chatId, kind)
+        await this.bg('history', { _: 'openChat', chat_id: chatId }, 5).then(
+          () => (opened = true),
+          () => undefined, // only helps tdlib fetch; history works without it
+        )
+        this.log.info({ chatId }, 'downloading chat history')
+        let from = 0
+        let emptyFirst = 0
         for (;;) {
           if (this.abort.signal.aborted || status.state === 'cancelled') {
             status.state = 'cancelled'
+            this.log.info({ chatId, fetched: status.fetched, inserted: status.inserted }, 'chat history download cancelled')
             return
           }
           const h = await this.bg('history', { _: 'getChatHistory', chat_id: chatId, from_message_id: from, offset: 0, limit: 100, only_local: false }, 5)
-          const msgs = h.messages.filter((m): m is Td.message => Boolean(m))
-          if (!msgs.length) break
+          // Only older messages than the last one seen (guards against tdlib handing the same one back).
+          const msgs = h.messages.filter((m): m is Td.message => Boolean(m) && (from === 0 || m!.id < from))
+          if (!msgs.length) {
+            // tdlib can answer the first request for a chat it hasn't synced yet with nothing: give it a moment.
+            if (from === 0 && emptyFirst++ < 3) {
+              await sleep(1500 * emptyFirst)
+              continue
+            }
+            break
+          }
           for (const m of msgs) {
             const rec = normalizeMessage(m)
             const res = this.svc.merge.upsertMessage(this.id, this.sourceId, rec)
@@ -571,17 +589,56 @@ export class AccountRuntime {
             status.fetched++
             if (res.inserted) status.inserted++
             status.oldestDate = m.date
-            from = m.id
+            from = Math.min(from || m.id, m.id)
           }
         }
         status.state = 'done'
+        this.log.info({ chatId, fetched: status.fetched, inserted: status.inserted }, 'chat history downloaded')
         this.svc.bus.emit({ type: 'message', accountId: this.id, chatId })
       } catch (e) {
         status.state = 'failed'
         status.error = errMessage(e)
+        this.log.warn({ chatId, err: status.error, fetched: status.fetched }, 'chat history download failed')
+      } finally {
+        if (opened) void this.bg('history', { _: 'closeChat', chat_id: chatId }, 1).catch(() => undefined)
       }
     })()
     return status
+  }
+
+  /**
+   * Make sure tdlib knows the chat before asking for its history: after a
+   * restart it only knows the chats it has loaded (old or archived ones may not
+   * be), and answers "Chat not found" for the rest.
+   */
+  private async loadChatForHistory(chatId: number, kind: ChatKind): Promise<void> {
+    if (isSyntheticChat(chatId)) {
+      throw new Error(
+        'This chat was made by an import, so Telegram doesn’t know it. Merge it with the same chat as Telegram has it (the merge button) and download from there.',
+      )
+    }
+    const ok = await this.bg('history', { _: 'getChat', chat_id: chatId }, 5).then(
+      () => true,
+      () => false,
+    )
+    if (ok) return
+    const create: Td.$Function | null =
+      kind === 'private' || kind === 'bot'
+        ? { _: 'createPrivateChat', user_id: chatId, force: false }
+        : kind === 'supergroup' || kind === 'channel'
+          ? { _: 'createSupergroupChat', supergroup_id: -chatId - 1_000_000_000_000, force: false }
+          : kind === 'basic_group'
+            ? { _: 'createBasicGroupChat', basic_group_id: -chatId, force: false }
+            : null
+    if (create) {
+      try {
+        await this.bg('history', create as never, 5)
+        return
+      } catch (e) {
+        throw new Error(`Telegram doesn’t know this chat for this account (left, deleted, or never joined): ${errMessage(e)}`)
+      }
+    }
+    throw new Error('Telegram doesn’t know this chat for this account')
   }
 
   cancelBackfill(chatId: number): void {
