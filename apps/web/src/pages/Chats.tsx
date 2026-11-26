@@ -1,7 +1,7 @@
 import type { ChatDTO, MessageDTO, MessagePage } from '@safetygram/shared'
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useVirtualizer } from '@tanstack/react-virtual'
-import { ArrowDown, ArrowLeft, CalendarDays, DownloadCloud, Merge, MessagesSquare, Pencil, Search, SlidersHorizontal, Trash2 } from 'lucide-react'
+import { ArrowDownToLine, ArrowLeft, ArrowUpToLine, CalendarDays, DownloadCloud, Merge, MessagesSquare, Pencil, Search, SlidersHorizontal, Trash2 } from 'lucide-react'
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router'
 import { ChatPolicyModal } from '../components/ChatPolicy'
@@ -133,7 +133,9 @@ interface BackfillStatus {
   error?: string
 }
 type ChatDetail = ChatDTO & { backfill: BackfillStatus | null }
-type PageParam = { before?: string; after?: string; around?: number }
+type PageParam = { before?: string; after?: string; around?: number; start?: string }
+
+const JUMP_BUTTON = 'rounded-full bg-white p-2.5 shadow-lg ring-1 ring-zinc-200 hover:bg-zinc-50 dark:bg-zinc-800 dark:ring-zinc-700'
 
 const PAGE = 80
 
@@ -160,13 +162,16 @@ function ChatView({ accountId, chatId }: { accountId: number; chatId: number }) 
     if (mergedInto !== null) navigate(`/chats/${accountId}/${mergedInto}`, { replace: true })
   }, [mergedInto, accountId, navigate])
 
+  const fromStart = !at && sp.get('from') === 'start'
+  const mode = at ?? (fromStart ? 'start' : null)
   const pages = useInfiniteQuery({
-    queryKey: ['messages', accountId, chatId, at ?? null],
-    initialPageParam: (at ? { around: at } : {}) as PageParam,
+    queryKey: ['messages', accountId, chatId, mode],
+    initialPageParam: (at ? { around: at } : fromStart ? { start: '1' } : {}) as PageParam,
     queryFn: ({ pageParam }) => api.get<MessagePage>(`/api/chats/${accountId}/${chatId}/messages${qs({ ...pageParam, limit: PAGE })}`),
     getPreviousPageParam: (first) => (first.older ? { before: first.older } : undefined),
     getNextPageParam: (last) => (last.newer ? { after: last.newer } : undefined),
-    maxPages: 8,
+    // Pages far off screen are let go; the view stays put (see restore below).
+    maxPages: 10,
   })
 
   useEffect(() => {
@@ -176,52 +181,129 @@ function ChatView({ accountId, chatId }: { accountId: number; chatId: number }) 
 
   const messages = useMemo(() => pages.data?.pages.flatMap((p) => p.messages) ?? [], [pages.data])
   const atEnd = pages.data ? !pages.hasNextPage : false
+  const atStart = pages.data ? !pages.hasPreviousPage : false
 
-  // ---- scrolling: keep position when older messages are prepended
+  // ---- scrolling
+  // The view is kept on the message being read (the anchor) whatever is added
+  // or dropped above or below it, and more is loaded while only a few screens
+  // of messages are left in that direction, so loading happens out of sight.
+  // At the end of the chat and scrolled to the bottom, it stays at the bottom
+  // as new messages arrive.
   const scroller = useRef<HTMLDivElement>(null)
-  const prevFirst = useRef<number | null>(null)
-  const prevHeight = useRef(0)
+  const content = useRef<HTMLDivElement>(null)
+  const anchor = useRef<{ rowid: number; top: number } | null>(null)
+  const stick = useRef(false)
   const initialScrollDone = useRef(false)
   const [showDown, setShowDown] = useState(false)
+  const [showUp, setShowUp] = useState(false)
+
+  /** The first message not above the top of the view, and how far below the top it is. */
+  const findAnchor = () => {
+    const el = scroller.current
+    if (!el) return null
+    const items = el.querySelectorAll<HTMLElement>('[data-rowid]')
+    const top = el.getBoundingClientRect().top
+    let lo = 0
+    let hi = items.length - 1
+    let found = -1
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1
+      if (items[mid]!.getBoundingClientRect().bottom > top) {
+        found = mid
+        hi = mid - 1
+      } else lo = mid + 1
+    }
+    if (found < 0) return null
+    const it = items[found]!
+    return { rowid: Number(it.dataset.rowid), top: it.getBoundingClientRect().top - top }
+  }
+
+  /** Put the anchor back where it was (or stay at the bottom). */
+  const restore = () => {
+    const el = scroller.current
+    if (!el || !initialScrollDone.current) return
+    if (stick.current) {
+      el.scrollTop = el.scrollHeight
+      return
+    }
+    const a = anchor.current
+    const it = a ? el.querySelector<HTMLElement>(`[data-rowid="${a.rowid}"]`) : null
+    if (!a || !it) return
+    const delta = it.getBoundingClientRect().top - el.getBoundingClientRect().top - a.top
+    if (Math.abs(delta) > 0.5) el.scrollTop += delta
+  }
+
+  /** Load more where fewer than a few screens are left. One request at a time (a second would cancel the first). */
+  const fill = () => {
+    const el = scroller.current
+    if (!el || !initialScrollDone.current || pages.isFetching) return
+    const buffer = Math.max(2000, el.clientHeight * 3)
+    const fromBottom = el.scrollHeight - el.scrollTop - el.clientHeight
+    if (el.scrollTop < buffer && pages.hasPreviousPage) void pages.fetchPreviousPage()
+    else if (fromBottom < buffer && pages.hasNextPage) void pages.fetchNextPage()
+  }
+
+  const updateButtons = () => {
+    const el = scroller.current
+    if (!el) return
+    const fromBottom = el.scrollHeight - el.scrollTop - el.clientHeight
+    setShowDown(fromBottom > 600 || !atEnd)
+    setShowUp(el.scrollTop > 600 || !atStart)
+  }
 
   useLayoutEffect(() => {
     const el = scroller.current
     if (!el || messages.length === 0) return
-    const first = messages[0]!.rowid
     if (!initialScrollDone.current) {
       initialScrollDone.current = true
       const target = focus ? el.querySelector(`[data-rowid="${focus}"]`) : null
       if (target) target.scrollIntoView({ block: 'center' })
-      else if (at) {
-        const near = el.querySelector('[data-near]')
-        near?.scrollIntoView({ block: 'center' })
-      } else el.scrollTop = el.scrollHeight
-    } else if (prevFirst.current !== null && first !== prevFirst.current) {
-      // Content was added above: keep the viewport anchored.
-      el.scrollTop += el.scrollHeight - prevHeight.current
-    } else if (atEnd && el.scrollHeight - el.scrollTop - el.clientHeight < 200 + (el.scrollHeight - prevHeight.current)) {
-      // We were at the bottom and new messages arrived.
-      el.scrollTop = el.scrollHeight
-    }
-    prevFirst.current = first
-    prevHeight.current = el.scrollHeight
-  }, [messages, focus, at, atEnd])
+      else if (at) el.querySelector('[data-near]')?.scrollIntoView({ block: 'center' })
+      else if (fromStart) el.scrollTop = 0
+      else el.scrollTop = el.scrollHeight
+      stick.current = !target && !at && !fromStart && atEnd
+      anchor.current = findAnchor()
+    } else restore()
+    updateButtons()
+  }, [messages])
+
+  // After every render (so after each load), check again: keep loading until the buffer is full.
+  useEffect(() => {
+    fill()
+  })
+
+  // Images and the like change size as they load: keep the view where it was.
+  useEffect(() => {
+    const c = content.current
+    if (!c) return
+    const ro = new ResizeObserver(() => restore())
+    ro.observe(c)
+    return () => ro.disconnect()
+  }, [pages.isPending])
 
   const onScroll = () => {
     const el = scroller.current
     if (!el) return
-    if (el.scrollTop < 400 && pages.hasPreviousPage && !pages.isFetchingPreviousPage) void pages.fetchPreviousPage()
-    const fromBottom = el.scrollHeight - el.scrollTop - el.clientHeight
-    if (fromBottom < 400 && pages.hasNextPage && !pages.isFetchingNextPage) void pages.fetchNextPage()
-    setShowDown(fromBottom > 600 || !atEnd)
-    prevHeight.current = el.scrollHeight
+    anchor.current = findAnchor()
+    stick.current = atEnd && el.scrollHeight - el.scrollTop - el.clientHeight < 40
+    updateButtons()
+    fill()
   }
 
-  const jumpToLatest = () => {
-    if (at || focus) {
-      initialScrollDone.current = false
-      setSp({}, { replace: true })
-    } else scroller.current?.scrollTo({ top: scroller.current.scrollHeight, behavior: 'smooth' })
+  /** Go to the chat's first message ('start') or its latest (null), loading that part first if it isn't loaded. */
+  const jump = (to: 'start' | null) => {
+    const el = scroller.current
+    const loaded = to === 'start' ? atStart : atEnd
+    if (el && loaded) {
+      stick.current = false
+      el.scrollTo({ top: to === 'start' ? 0 : el.scrollHeight, behavior: 'smooth' })
+      return
+    }
+    initialScrollDone.current = false
+    anchor.current = null
+    stick.current = false
+    if (mode === to && !focus) void qc.resetQueries({ queryKey: ['messages', accountId, chatId, to], exact: true })
+    else setSp(to === 'start' ? { from: 'start' } : {}, { replace: true })
   }
 
   const backfill = useMutation({
@@ -330,39 +412,44 @@ function ChatView({ accountId, chatId }: { accountId: number; chatId: number }) 
       )}
       <div className="chat-bg relative min-h-0 flex-1">
         <div ref={scroller} onScroll={onScroll} className="h-full overflow-y-auto py-3" style={{ overflowAnchor: 'none' }}>
-          {pages.isPending ? (
-            <Loading />
-          ) : messages.length === 0 ? (
-            <Empty title="No messages logged">
-              {c && !c.resolved.logMessages ? 'Logging is off for this chat. Change it with the settings button above.' : 'Try importing older history with the download button above.'}
-            </Empty>
-          ) : (
-            <>
-              {pages.hasPreviousPage ? (
-                <div className="flex justify-center py-2">
-                  <Spinner />
-                </div>
-              ) : (
-                <div className="py-2 text-center text-xs text-zinc-500">Beginning of the log</div>
-              )}
-              <MessageList messages={messages} isGroup={isGroup} avatars={c?.kind === 'basic_group' || c?.kind === 'supergroup'} focus={focus} nearRowid={nearRowid} />
-              {pages.hasNextPage && (
-                <div className="flex justify-center py-2">
-                  <Spinner />
-                </div>
-              )}
-            </>
+          <div ref={content}>
+            {pages.isPending ? (
+              <Loading />
+            ) : messages.length === 0 ? (
+              <Empty title="No messages logged">
+                {c && !c.resolved.logMessages ? 'Logging is off for this chat. Change it with the settings button above.' : 'Try importing older history with the download button above.'}
+              </Empty>
+            ) : (
+              <>
+                {pages.hasPreviousPage ? (
+                  <div className="flex justify-center py-2">
+                    <Spinner />
+                  </div>
+                ) : (
+                  <div className="py-2 text-center text-xs text-zinc-500">Beginning of the log</div>
+                )}
+                <MessageList messages={messages} isGroup={isGroup} avatars={c?.kind === 'basic_group' || c?.kind === 'supergroup'} focus={focus} nearRowid={nearRowid} />
+                {pages.hasNextPage && (
+                  <div className="flex justify-center py-2">
+                    <Spinner />
+                  </div>
+                )}
+              </>
+            )}
+          </div>
+        </div>
+        <div className="absolute right-4 bottom-4 flex flex-col gap-2">
+          {showUp && (
+            <button onClick={() => jump('start')} className={JUMP_BUTTON} title="Go to the first message" aria-label="Go to the first message">
+              <ArrowUpToLine className="size-5" />
+            </button>
+          )}
+          {showDown && (
+            <button onClick={() => jump(null)} className={JUMP_BUTTON} title="Go to the latest message" aria-label="Go to the latest message">
+              <ArrowDownToLine className="size-5" />
+            </button>
           )}
         </div>
-        {showDown && (
-          <button
-            onClick={jumpToLatest}
-            className="absolute right-4 bottom-4 rounded-full bg-white p-2.5 shadow-lg ring-1 ring-zinc-200 hover:bg-zinc-50 dark:bg-zinc-800 dark:ring-zinc-700"
-            aria-label="Jump to latest"
-          >
-            <ArrowDown className="size-5" />
-          </button>
-        )}
       </div>
       {c && <ChatPolicyModal open={policyOpen} onClose={() => setPolicyOpen(false)} chat={c} />}
       {c && <MergeChatModal open={mergeOpen} onClose={() => setMergeOpen(false)} chat={c} />}
