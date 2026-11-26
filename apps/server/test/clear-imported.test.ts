@@ -273,6 +273,28 @@ describe('telling which senders are you, after an import could not', () => {
     expect(svc.consolidate.needsOwner(1, chat.chat_id)).toBe(false)
   })
 
+  it('merging an import placeholder into you with the person merge makes its messages yours', () => {
+    const { svc } = setup()
+    const live = svc.merge.liveSource(1)
+    const imp = Number(svc.db.prepare("INSERT INTO sources (account_id, kind, started_at, state) VALUES (1, 'tg_export_html', 1, 'done')").run().lastInsertRowid)
+    svc.merge.observeUser(1, live, { userId: 1001, firstName: 'Ally' }, 1)
+    svc.merge.observeUser(1, live, { userId: 3004, firstName: 'Dee' }, 1)
+    svc.merge.observeChat(1, live, { chatId: -4004, kind: 'basic_group', title: 'Old club' }, 1)
+    const ghost = syntheticUserId('html|-4004|Ally Old')
+    svc.merge.observeUser(1, imp, { userId: ghost, userType: 'unknown', firstName: 'Ally', lastName: 'Old' }, 1)
+    const msg = (n: number, sender: number) =>
+      svc.merge.upsertMessage(1, imp, {
+        chatId: -4004, messageId: n * 2 ** 20, date: T0 + n, senderUserId: sender, isOutgoing: false, kind: 'text', text: `m${n}`, replyTo: null, forward: null, extra: null, media: [],
+      })
+    msg(1, ghost)
+    msg(2, 3004)
+    svc.consolidate.mergeUsers(ghost, 1001)
+    expect(svc.db.prepare('SELECT sender_user_id AS s, is_outgoing AS o FROM messages ORDER BY date').all()).toEqual([
+      { s: 1001, o: 1 },
+      { s: 3004, o: 0 },
+    ])
+  })
+
   it('in a personal chat, picks out your messages that got another sender (as after merging in such an import)', async () => {
     const { svc } = setup()
     const live = svc.merge.liveSource(1)

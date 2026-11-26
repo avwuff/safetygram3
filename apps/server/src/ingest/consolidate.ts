@@ -263,6 +263,10 @@ export class Consolidator {
         .all(from.user_id) as { id: number; chat_id: number; date: number; text: string | null; kind: string }[]
       const setSender = this.db.prepare('UPDATE messages SET sender_user_id = ?, fingerprint = ? WHERE id = ?')
       for (const m of sent) setSender.run(into.user_id, messageFingerprint(m.chat_id, m.date, into.user_id, m.text, m.kind), m.id)
+      // Merged into an account's own person: in that account, those messages were sent by you.
+      this.db
+        .prepare('UPDATE messages SET is_outgoing = 1 WHERE sender_user_id = ? AND is_outgoing = 0 AND account_id IN (SELECT account_id FROM accounts WHERE tg_user_id = ?)')
+        .run(into.user_id, into.user_id)
 
       let chatsMerged = 0
       // Personal chats: merge into the other person's chat in the same account, or just re-point.
