@@ -43,6 +43,20 @@ function setup() {
 const count = (svc: ReturnType<typeof testServices>, sql: string, ...args: unknown[]) =>
   (svc.db.prepare(sql).get(...args) as { n: number }).n
 
+describe('renaming group chats', () => {
+  it('shows a name you set instead of the Telegram title, which keeps being updated, and clears it', () => {
+    const { svc, c, live } = setup()
+    svc.merge.observeChat(1, live, { chatId: -600, kind: 'supergroup', peerUserId: null, title: 'Climbing club' })
+    c.renameChat(1, -600, '  Climbing   (old) ')
+    expect(svc.dir.chatTitle(1, -600)).toBe('Climbing (old)')
+    svc.merge.observeChat(1, live, { chatId: -600, kind: 'supergroup', peerUserId: null, title: 'Climbers' })
+    expect(svc.dir.chatTitle(1, -600)).toBe('Climbing (old)')
+    c.renameChat(1, -600, null)
+    expect(svc.dir.chatTitle(1, -600)).toBe('Climbers')
+    expect(() => c.renameChat(1, BOB, 'x')).toThrow(/rename the person/)
+  })
+})
+
 describe('renaming people', () => {
   it('shows a custom name instead of the Telegram one, and clears it', () => {
     const { svc, c } = setup()

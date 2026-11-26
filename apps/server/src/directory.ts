@@ -70,10 +70,11 @@ export class Directory {
   }
 
   chatTitle(accountId: number, chatId: number): string {
-    const c = this.db.prepare('SELECT kind, title, peer_user_id FROM chats WHERE account_id = ? AND chat_id = ?').get(accountId, chatId) as
-      | { kind: ChatKind; title: string | null; peer_user_id: number | null }
+    const c = this.db.prepare('SELECT kind, title, custom_title, peer_user_id FROM chats WHERE account_id = ? AND chat_id = ?').get(accountId, chatId) as
+      | { kind: ChatKind; title: string | null; custom_title: string | null; peer_user_id: number | null }
       | undefined
     if (!c) return `Chat ${chatId}`
+    if (c.custom_title) return c.custom_title
     if (PERSONAL.has(c.kind) && c.peer_user_id) {
       const who = this.identity(c.peer_user_id)
       if (who) return who.deletedAt ? `${who.displayName} (deleted account)` : who.displayName

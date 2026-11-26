@@ -1,6 +1,6 @@
-import type { DuplicateCandidateDTO, NameRecoveryDTO, PersonSummaryDTO } from '@safetygram/shared'
+import type { DuplicateCandidateDTO, MediaRepairDTO, NameRecoveryDTO, PersonSummaryDTO } from '@safetygram/shared'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ArrowLeftRight, ArrowRight, Check, Ghost, Merge, RefreshCw, UserCheck, X } from 'lucide-react'
+import { ArrowLeftRight, ArrowRight, Check, Ghost, ImageOff, Merge, RefreshCw, UserCheck, Wrench, X } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router'
 import { Avatar, Badge, Button, Card, cx, Empty, ErrorBox, Loading, PageHeader, Tabs } from '../components/ui'
@@ -14,6 +14,7 @@ export function ToolsPage() {
       <div className="space-y-6">
         <DeletedNames />
         <Duplicates />
+        <RepairMedia />
       </div>
     </>
   )
@@ -34,6 +35,61 @@ function PersonChip({ p, className }: { p: PersonSummaryDTO; className?: string 
         </div>
       </div>
     </Link>
+  )
+}
+
+// ----------------------------------------------------------- repair media
+
+function RepairMedia() {
+  const qc = useQueryClient()
+  const check = useMutation({ mutationFn: () => api.post<MediaRepairDTO>('/api/tools/repair-media', { dryRun: true }) })
+  const repair = useMutation({
+    mutationFn: () => api.post<MediaRepairDTO>('/api/tools/repair-media', {}),
+    onSuccess: () => {
+      check.reset()
+      return qc.invalidateQueries({ queryKey: ['messages'] })
+    },
+  })
+  const found = check.data
+  const fixable = found ? found.relinked + found.found : 0
+  return (
+    <Card
+      title="Repair media"
+      actions={
+        found && fixable > 0 ? (
+          <Button variant="primary" size="sm" busy={repair.isPending} onClick={() => repair.mutate()}>
+            <Wrench className="size-4" /> Repair {fmtNum(fixable)}
+          </Button>
+        ) : (
+          <Button size="sm" busy={check.isPending} onClick={() => (repair.reset(), check.mutate())}>
+            <ImageOff className="size-4" /> Check
+          </Button>
+        )
+      }
+    >
+      <p className="mb-3 text-sm text-zinc-500">
+        Finds photos and files that are saved but not shown, for example messages that, after merging two copies of a chat, showed the copy that was never
+        downloaded. Nothing has to be imported again.
+      </p>
+      <ErrorBox error={check.error ?? repair.error} />
+      {found && (
+        <ul className="space-y-1 text-sm">
+          <li>{fmtNum(found.relinked)} attachment(s) that another copy of the same message has the file for</li>
+          <li>{fmtNum(found.found)} file(s) in the media folder not marked as saved</li>
+          {found.missing > 0 && (
+            <li className="text-amber-600 dark:text-amber-400">
+              {fmtNum(found.missing)} file(s) marked as saved but missing from the media folder (can't be repaired here; importing the backup again restores them)
+            </li>
+          )}
+          {fixable === 0 && <li className="text-emerald-600 dark:text-emerald-400">Nothing to repair.</li>}
+        </ul>
+      )}
+      {repair.data && (
+        <p className="text-sm text-emerald-600 dark:text-emerald-400">
+          Repaired {fmtNum(repair.data.relinked + repair.data.found)} attachment(s).
+        </p>
+      )}
+    </Card>
   )
 }
 

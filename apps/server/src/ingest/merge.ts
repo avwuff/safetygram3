@@ -1,4 +1,5 @@
 import type { ChatKind } from '@safetygram/shared'
+import { combineMessageMedia } from '../media/repair.ts'
 import type Database from 'better-sqlite3'
 import { type DB, tx } from '../db/db.ts'
 import { GONE_FROM_BACKUP } from './backup-gaps.ts'
@@ -620,11 +621,13 @@ export class MergeEngine {
       if (only) rows = rows.filter((r) => r.message_id !== null && only.has(r.message_id))
       if (rows.length === 0) return { moved: 0, dropped: 0 }
       this.ensureChat(accountId, toChatId)
-      const taken = this.s('SELECT 1 FROM messages WHERE account_id = ? AND chat_id = ? AND message_id = ?')
+      const taken = this.s('SELECT id FROM messages WHERE account_id = ? AND chat_id = ? AND message_id = ?')
       let moved = 0
       let dropped = 0
       for (const r of rows) {
-        if (r.message_id !== null && taken.get(accountId, toChatId, r.message_id)) {
+        const twin = r.message_id === null ? undefined : (taken.get(accountId, toChatId, r.message_id) as { id: number } | undefined)
+        if (twin) {
+          combineMessageMedia(this.db, twin.id, r.id) // the copy there gets this one's files
           this.s('DELETE FROM message_versions WHERE message_rowid = ?').run(r.id)
           this.s('DELETE FROM message_media WHERE message_rowid = ?').run(r.id)
           this.s('DELETE FROM message_sources WHERE message_rowid = ?').run(r.id)

@@ -10,6 +10,7 @@ import {
   IMPORT_FORMATS,
   PEOPLE_SORTS,
   type ChatMergePlanDTO,
+  type MediaRepairDTO,
   type SessionDTO,
   type StreamEvent,
 } from '@safetygram/shared'
@@ -241,6 +242,14 @@ export async function buildServer({ svc, accounts, imports = new ImportManager(s
     return q.messagePage(p.account, p.chat, qs)
   })
 
+  /** Set or clear the name shown for a group or channel. */
+  app.patch('/api/chats/:account/:chat', async (req) => {
+    const p = z.object({ account: id, chat: id }).parse(req.params)
+    const b = z.object({ customTitle: z.string().max(128).nullable() }).parse(req.body)
+    consolidate.renameChat(p.account, p.chat, b.customTitle)
+    return q.chat(p.account, p.chat)
+  })
+
   app.put('/api/chats/:account/:chat/policy', async (req) => {
     const p = z.object({ account: id, chat: id }).parse(req.params)
     svc.settings.setChatPolicy(p.account, p.chat, req.body ? ChatPolicySchema.parse(req.body) : null)
@@ -373,6 +382,14 @@ export async function buildServer({ svc, accounts, imports = new ImportManager(s
 
   /** People records that may be one person split across several. */
   app.get('/api/tools/duplicates', async () => peopleTools.duplicates())
+
+  /** Media whose file is on disk but not shown (e.g. after merging chats); `dryRun` only counts. */
+  app.post('/api/tools/repair-media', async (req): Promise<MediaRepairDTO> => {
+    const b = z.object({ dryRun: z.boolean().optional() }).parse(req.body ?? {})
+    const r = svc.media.repair({ dryRun: b.dryRun })
+    if (!b.dryRun) req.log.info(r, 'media repaired')
+    return r
+  })
 
   /** "Not the same person": stop suggesting this pair. */
   app.post('/api/tools/duplicates/dismiss', async (req) => {
