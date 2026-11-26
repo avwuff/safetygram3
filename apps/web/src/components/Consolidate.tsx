@@ -67,6 +67,54 @@ export function RenamePersonModal({ person, open, onClose }: { person: IdentityD
   )
 }
 
+// ------------------------------------------------------------------- chats
+
+export function RenameChatModal({ chat, open, onClose }: { chat: ChatDTO; open: boolean; onClose: () => void }) {
+  const refresh = useRefreshAll()
+  const [name, setName] = useState(chat.customTitle ?? '')
+  useEffect(() => {
+    if (open) setName(chat.customTitle ?? '')
+  }, [open, chat.customTitle])
+  const save = useMutation({
+    mutationFn: (customTitle: string | null) => api.patch(`/api/chats/${chat.accountId}/${chat.chatId}`, { customTitle }),
+    onSuccess: async () => {
+      await refresh()
+      onClose()
+    },
+  })
+  return (
+    <Modal open={open} onClose={onClose} title="Rename chat">
+      <form
+        className="space-y-4"
+        onSubmit={(e) => {
+          e.preventDefault()
+          save.mutate(name.trim() || null)
+        }}
+      >
+        <Field
+          label="Name to show"
+          hint={
+            chat.telegramTitle
+              ? `Shown instead of the title Telegram last gave (“${chat.telegramTitle}”), which is still recorded. Leave empty to use that again.`
+              : 'Telegram gave no title for this chat. Leave empty to show its id.'
+          }
+        >
+          <Input autoFocus value={name} maxLength={128} onChange={(e) => setName(e.target.value)} placeholder="e.g. Climbing club (old group)" />
+        </Field>
+        <ErrorBox error={save.error} />
+        <div className="flex justify-end gap-2">
+          <Button type="button" variant="ghost" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button type="submit" variant="primary" busy={save.isPending}>
+            Save
+          </Button>
+        </div>
+      </form>
+    </Modal>
+  )
+}
+
 type Person = IdentityDTO & { lastActiveAt: number | null; messageCount: number }
 
 export function MergePersonModal({ person, open, onClose }: { person: IdentityDTO; open: boolean; onClose: () => void }) {

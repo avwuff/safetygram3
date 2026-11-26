@@ -116,8 +116,8 @@ export class NameIndex {
     const privates = new Tiers()
     const groups = new Tiers()
     const all = this.db
-      .prepare(`SELECT chat_id, kind, peer_user_id, title FROM chats WHERE account_id = ? AND kind <> 'secret'`)
-      .all(this.accountId) as (NamedChat & { title: string | null })[]
+      .prepare(`SELECT chat_id, kind, peer_user_id, title, custom_title FROM chats WHERE account_id = ? AND kind <> 'secret'`)
+      .all(this.accountId) as (NamedChat & { title: string | null; custom_title: string | null })[]
     const byPeer = new Map<number, number[]>()
     for (const c of all) {
       rows.set(c.chat_id, { chat_id: c.chat_id, kind: c.kind, peer_user_id: c.peer_user_id })
@@ -128,6 +128,7 @@ export class NameIndex {
         else byPeer.set(c.peer_user_id, [c.chat_id])
       } else {
         groups.add('now', key(c.title), c.chat_id)
+        groups.add('now', key(c.custom_title), c.chat_id)
       }
     }
     for (const s of this.db

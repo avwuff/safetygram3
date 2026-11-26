@@ -97,7 +97,8 @@ export class Queries {
       .prepare(
         `SELECT mm.message_rowid, mm.role, md.id, md.kind, md.state, md.mime, md.size, md.width, md.height, md.duration, md.file_name
          FROM message_media mm JOIN media md ON md.id = mm.media_id
-         WHERE mm.message_rowid IN (SELECT value FROM json_each(?))`,
+         WHERE mm.message_rowid IN (SELECT value FROM json_each(?))
+         ORDER BY mm.message_rowid, md.state = 'stored' DESC, mm.media_id`, // one with a file first: it is the one shown
       )
       .all(JSON.stringify(rowids)) as {
       message_rowid: number
@@ -252,8 +253,8 @@ export class Queries {
     if (opts.loggedOnly) where.push('c.message_count > 0')
     if (opts.q) {
       const like = `%${opts.q}%`
-      where.push(`(c.title LIKE ? OR ${PERSON_NAME_MATCH('c.peer_user_id')})`)
-      args.push(like, ...Array(PERSON_NAME_PARAMS).fill(like))
+      where.push(`(c.title LIKE ? OR c.custom_title LIKE ? OR ${PERSON_NAME_MATCH('c.peer_user_id')})`)
+      args.push(like, like, ...Array(PERSON_NAME_PARAMS).fill(like))
     }
     const rows = this.db
       .prepare(
@@ -283,6 +284,8 @@ export class Queries {
       chatId: r.chat_id,
       kind: r.kind,
       title: this.dir.chatTitle(r.account_id, r.chat_id),
+      customTitle: r.custom_title,
+      telegramTitle: r.title,
       photoMediaId: peer?.photoMediaId ?? r.photo_media_id,
       peer,
       messageCount: r.message_count,
@@ -501,6 +504,7 @@ interface ChatRow {
   kind: ChatKind
   peer_user_id: number | null
   title: string | null
+  custom_title: string | null
   photo_media_id: number | null
   message_count: number
   deleted_count: number

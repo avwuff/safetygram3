@@ -125,8 +125,11 @@ function chatNames(db: DB, accountId: number, chatId: number, peerUserId: number
     }>)
       add(all, s.first_name, s.last_name)
   } else {
-    const c = db.prepare('SELECT title FROM chats WHERE account_id = ? AND chat_id = ?').get(accountId, chatId) as { title: string | null } | undefined
+    const c = db.prepare('SELECT title, custom_title FROM chats WHERE account_id = ? AND chat_id = ?').get(accountId, chatId) as
+      | { title: string | null; custom_title: string | null }
+      | undefined
     add(current, c?.title ?? null)
+    add(current, c?.custom_title ?? null)
     for (const s of db.prepare('SELECT DISTINCT title FROM chat_snapshots WHERE account_id = ? AND chat_id = ?').iterate(accountId, chatId) as IterableIterator<{
       title: string | null
     }>)

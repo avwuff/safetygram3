@@ -1,11 +1,11 @@
 import type { ChatDTO, MessageDTO, MessagePage } from '@safetygram/shared'
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useVirtualizer } from '@tanstack/react-virtual'
-import { ArrowDown, ArrowLeft, CalendarDays, DownloadCloud, Merge, MessagesSquare, Search, SlidersHorizontal, Trash2 } from 'lucide-react'
+import { ArrowDown, ArrowLeft, CalendarDays, DownloadCloud, Merge, MessagesSquare, Pencil, Search, SlidersHorizontal, Trash2 } from 'lucide-react'
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router'
 import { ChatPolicyModal } from '../components/ChatPolicy'
-import { MergeChatModal, PersonActions, isUnresolved } from '../components/Consolidate'
+import { MergeChatModal, PersonActions, RenameChatModal, isUnresolved } from '../components/Consolidate'
 import { MessageBubble } from '../components/Message'
 import { Avatar, Badge, Button, cx, Empty, Input, Loading, Spinner, Tabs } from '../components/ui'
 import { api, qs } from '../lib/api'
@@ -146,6 +146,7 @@ function ChatView({ accountId, chatId }: { accountId: number; chatId: number }) 
   const [policyOpen, setPolicyOpen] = useState(false)
   const [jumpOpen, setJumpOpen] = useState(false)
   const [mergeOpen, setMergeOpen] = useState(false)
+  const [renameOpen, setRenameOpen] = useState(false)
 
   const chat = useQuery({
     queryKey: ['chat', accountId, chatId],
@@ -254,6 +255,7 @@ function ChatView({ accountId, chatId }: { accountId: number; chatId: number }) 
               <div className="flex items-center gap-2">
                 <h2 className="truncate font-semibold">{c.title}</h2>
                 <Badge>{KIND_LABEL[c.kind]}</Badge>
+                {c.customTitle && <Badge title={c.telegramTitle ? `Telegram calls it “${c.telegramTitle}”` : 'A name you set'}>renamed</Badge>}
                 {c.wipedAt && (
                   <Badge tone="red" title={`Chat deleted ${fmtFull(c.wipedAt)}`}>
                     <Trash2 className="size-3" /> deleted {fmtFull(c.wipedAt)}
@@ -279,6 +281,11 @@ function ChatView({ accountId, chatId }: { accountId: number; chatId: number }) 
                 <div className="hidden items-center gap-1 sm:flex">
                   <PersonActions person={c.peer} />
                 </div>
+              )}
+              {isGroup && (
+                <Button variant="ghost" size="sm" onClick={() => setRenameOpen(true)} title="Rename this chat">
+                  <Pencil className="size-4" />
+                </Button>
               )}
               <Button variant="ghost" size="sm" onClick={() => setMergeOpen(true)} title="Merge with another copy of this chat">
                 <Merge className="size-4" />
@@ -358,6 +365,7 @@ function ChatView({ accountId, chatId }: { accountId: number; chatId: number }) 
       </div>
       {c && <ChatPolicyModal open={policyOpen} onClose={() => setPolicyOpen(false)} chat={c} />}
       {c && <MergeChatModal open={mergeOpen} onClose={() => setMergeOpen(false)} chat={c} />}
+      {c && isGroup && <RenameChatModal open={renameOpen} onClose={() => setRenameOpen(false)} chat={c} />}
     </div>
   )
 }

@@ -4,6 +4,7 @@ import type { DB } from '../db/db.ts'
 import type { Logger } from '../log.ts'
 import type { SettingsStore } from '../settings.ts'
 import { errMessage, now } from '../util.ts'
+import { type MediaRepairResult, repairMedia } from './repair.ts'
 import { type MediaStore, pickExt } from './store.ts'
 
 /** Everything known about where a media file lives on Telegram, for one account. */
@@ -401,6 +402,11 @@ export class MediaService {
   stopSweeper(): void {
     if (this.sweepTimer) clearInterval(this.sweepTimer)
     this.sweepTimer = null
+  }
+
+  /** See repairMedia. */
+  repair(opts: { dryRun?: boolean } = {}): MediaRepairResult {
+    return repairMedia(this.db, this.store, opts)
   }
 
   filePath(mediaId: number): { path: string; mime: string | null; fileName: string | null } | null {

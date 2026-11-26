@@ -1,4 +1,5 @@
 import type { ChatKind } from '@safetygram/shared'
+import { combineMessageMedia } from '../media/repair.ts'
 import { type DB, tx } from '../db/db.ts'
 import { SYNTHETIC_CHAT_BASE, SYNTHETIC_USER_BASE } from '../import/util.ts'
 import { normalizeText, now } from '../util.ts'
@@ -35,6 +36,7 @@ interface ChatRow {
   kind: ChatKind
   peer_user_id: number | null
   title: string | null
+  custom_title: string | null
   photo_media_id: number | null
   first_seen_at: number
   last_message_at: number | null
@@ -99,6 +101,16 @@ export class Consolidator {
     if (clean && clean.length > 128) throw new ConsolidateError('Name is too long')
     const r = this.db.prepare('UPDATE users SET custom_name = ? WHERE user_id = ?').run(clean, id)
     if (r.changes === 0) throw new ConsolidateError(`Person ${userId} not found`)
+  }
+
+  /** Set or clear the name shown for a group or channel (personal chats show their person's name: rename the person). */
+  renameChat(accountId: number, chatId: number, name: string | null): void {
+    const c = this.chat(accountId, this.merge.chatId(accountId, chatId))
+    if (!c) throw new ConsolidateError('Chat not found')
+    if (PERSONAL.has(c.kind)) throw new ConsolidateError('A personal chat shows its person’s name: rename the person instead')
+    const clean = name?.replace(/\s+/g, ' ').trim() || null
+    if (clean && clean.length > 128) throw new ConsolidateError('Name is too long')
+    this.db.prepare('UPDATE chats SET custom_title = ? WHERE account_id = ? AND chat_id = ?').run(clean, accountId, c.chat_id)
   }
 
   /** Can `userId` be merged into someone else? Only records that can't be updated by Telegram any more. */
@@ -420,14 +432,14 @@ export class Consolidator {
     this.db
       .prepare(
         `UPDATE chats SET
-           title = coalesce(title, ?), photo_media_id = coalesce(photo_media_id, ?), peer_user_id = coalesce(peer_user_id, ?),
+           title = coalesce(title, ?), custom_title = coalesce(custom_title, ?), photo_media_id = coalesce(photo_media_id, ?), peer_user_id = coalesce(peer_user_id, ?),
            first_seen_at = min(first_seen_at, ?),
            message_count = (SELECT count(*) FROM messages m WHERE m.account_id = chats.account_id AND m.chat_id = chats.chat_id),
            deleted_count = (SELECT count(*) FROM messages m WHERE m.account_id = chats.account_id AND m.chat_id = chats.chat_id AND m.deleted_at IS NOT NULL),
            last_message_at = (SELECT max(m.date) FROM messages m WHERE m.account_id = chats.account_id AND m.chat_id = chats.chat_id)
          WHERE account_id = ? AND chat_id = ?`,
       )
-      .run(PERSONAL.has(keep.kind) ? null : drop.title, drop.photo_media_id, drop.peer_user_id, drop.first_seen_at, acc, keepId)
+      .run(PERSONAL.has(keep.kind) ? null : drop.title, PERSONAL.has(keep.kind) ? null : drop.custom_title, drop.photo_media_id, drop.peer_user_id, drop.first_seen_at, acc, keepId)
     this.db.prepare('DELETE FROM chats WHERE account_id = ? AND chat_id = ?').run(acc, dropId)
     // Backups of the two chats can now be compared with each other.
     new BackupGaps(this.db).recheckChat(acc, keepId)
@@ -482,7 +494,7 @@ export class Consolidator {
       source_id: number
     }[]
     for (const v of versions) if (normalizeText(v.text)) this.merge.addVersion(keepId, v.source_id, v.text, v.version_at, null)
-    this.db.prepare('INSERT OR IGNORE INTO message_media (message_rowid, media_id, role) SELECT ?, media_id, role FROM message_media WHERE message_rowid = ?').run(keepId, dropId)
+    combineMessageMedia(this.db, keepId, dropId)
     this.db.prepare('INSERT OR IGNORE INTO message_sources (message_rowid, source_id) SELECT ?, source_id FROM message_sources WHERE message_rowid = ?').run(keepId, dropId)
     this.db.prepare('DELETE FROM message_versions WHERE message_rowid = ?').run(dropId)
     this.db.prepare('DELETE FROM message_media WHERE message_rowid = ?').run(dropId)

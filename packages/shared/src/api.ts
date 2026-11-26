@@ -66,11 +66,26 @@ export interface IdentityDTO {
   displayName: string
 }
 
+/** What repairing media did (or would do, for a dry run). */
+export interface MediaRepairDTO {
+  /** Media given a file another copy of the same attachment had. */
+  relinked: number
+  /** Media marked stored again because its file is in the store. */
+  found: number
+  /** Media marked stored whose file is gone (not changed). */
+  missing: number
+}
+
 export interface ChatDTO {
   accountId: number
   chatId: number
   kind: ChatKind
+  /** The name shown: one the user set, else Telegram's. */
   title: string
+  /** A name the user set (groups and channels). */
+  customTitle: string | null
+  /** The title Telegram last gave (groups and channels). */
+  telegramTitle: string | null
   photoMediaId: number | null
   peer: IdentityDTO | null
   messageCount: number
