@@ -201,6 +201,12 @@ function AlertsSection({ s, set, dirty }: SectionProps & { dirty: boolean }) {
               <option value="off">Don't alert (still recorded)</option>
             </Select>
           </Field>
+          <Switch
+            checked={a.groupMessageDeletions}
+            onChange={(v) => upd((x) => void (x.groupMessageDeletions = v))}
+            label="Deleted messages in groups and channels"
+            hint="Show them on the Alerts page and the dashboard, and alert on them as above. Off by default: people delete their own messages in groups all the time. They are still marked deleted in the chat either way."
+          />
           <div className="space-y-3">
             <div className="text-sm font-medium">Deleted accounts</div>
             <Switch checked={a.accountDeletion.privatePartners} onChange={(v) => upd((x) => void (x.accountDeletion.privatePartners = v))} label="People you've chatted with privately" />

@@ -32,6 +32,9 @@ interface EventRow {
 }
 
 const FEED_ONLY = new Set<EventKind>(['name_changed', 'username_changed'])
+/** Events about messages deleted in a group or channel (left out unless alerts.groupMessageDeletions). */
+const GROUP_DELETION = `(kind = 'messages_deleted' AND EXISTS (SELECT 1 FROM chats c WHERE c.account_id = events.account_id AND c.chat_id = events.chat_id
+  AND c.kind IN ('basic_group', 'supergroup', 'channel')))`
 const fmtCount = (n: unknown) => (typeof n === 'number' ? n.toLocaleString('en-US') : '?')
 const fmtDate = (ms: unknown) => (typeof ms === 'number' ? new Date(ms).toISOString().slice(0, 16).replace('T', ' ') + ' UTC' : '?')
 
@@ -58,16 +61,25 @@ export class EventService {
 
   record(e: NewEvent): EventDTO {
     const at = e.at ?? this.clock()
-    const silent = e.silent || FEED_ONLY.has(e.kind)
+    const hidden = e.kind === 'messages_deleted' && !this.settings.getGlobal().alerts.groupMessageDeletions && this.isGroup(e.accountId, e.chatId ?? null)
+    const silent = e.silent || hidden || FEED_ONLY.has(e.kind)
     const id = Number(
       this.db
         .prepare('INSERT INTO events (account_id, at, chat_id, user_id, kind, detail_json, silent) VALUES (?, ?, ?, ?, ?, ?, ?)')
         .run(e.accountId, at, e.chatId ?? null, e.userId ?? null, e.kind, JSON.stringify(e.detail ?? {}), silent ? 1 : 0).lastInsertRowid,
     )
     const dto = this.get(id)!
-    this.bus.emit({ type: 'event', event: dto })
+    // A hidden one still changes what the chat shows (the deleted messages), but isn't news.
+    if (hidden) this.bus.emit({ type: 'message', accountId: e.accountId, chatId: e.chatId! })
+    else this.bus.emit({ type: 'event', event: dto })
     if (!silent && this.isInstant(e.kind)) void this.alert([dto])
     return dto
+  }
+
+  private isGroup(accountId: number, chatId: number | null): boolean {
+    if (chatId === null) return false
+    const c = this.db.prepare('SELECT kind FROM chats WHERE account_id = ? AND chat_id = ?').get(accountId, chatId) as { kind: string } | undefined
+    return c?.kind === 'basic_group' || c?.kind === 'supergroup' || c?.kind === 'channel'
   }
 
   private isInstant(kind: EventKind): boolean {
@@ -96,6 +108,7 @@ export class EventService {
     if (opts.accountId) (where.push('account_id = ?'), args.push(opts.accountId))
     if (opts.userId) (where.push('user_id = ?'), args.push(opts.userId))
     if (opts.chatId) (where.push('chat_id = ?'), args.push(opts.chatId))
+    if (!this.settings.getGlobal().alerts.groupMessageDeletions) where.push(`NOT ${GROUP_DELETION}`)
     const sql = `SELECT * FROM events ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY id DESC LIMIT ?`
     args.push(Math.min(opts.limit ?? 50, 200))
     return (this.db.prepare(sql).all(...args) as EventRow[]).map((r) => this.toDTO(r))
@@ -216,7 +229,10 @@ export class EventService {
   async flushDigest(): Promise<void> {
     if (this.settings.getGlobal().alerts.messageDeletions !== 'hourly') return
     const rows = this.db
-      .prepare("SELECT * FROM events WHERE kind = 'messages_deleted' AND alerted_at IS NULL AND silent = 0 ORDER BY id")
+      .prepare(
+        `SELECT * FROM events WHERE kind = 'messages_deleted' AND alerted_at IS NULL AND silent = 0
+         ${this.settings.getGlobal().alerts.groupMessageDeletions ? '' : `AND NOT ${GROUP_DELETION}`} ORDER BY id`,
+      )
       .all() as EventRow[]
     if (!rows.length) return
     const byAccount = new Map<number, EventRow[]>()
