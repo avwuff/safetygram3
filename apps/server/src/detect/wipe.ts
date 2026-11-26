@@ -97,7 +97,7 @@ export class WipeDetector {
   /** Rowids the merge engine just marked deleted from a permanent deletion. */
   onDeleted(chatId: number, rowids: number[]): void {
     if (!rowids.length) return
-    this.bucket(chatId).deletedRowids.push(...rowids)
+    for (const r of rowids) this.bucket(chatId).deletedRowids.push(r)
   }
 
   onLastMessageNull(chatId: number): void {
