@@ -202,7 +202,12 @@ export function PersonPage() {
           <ul className="space-y-1">
             {u.chats.map((c) => (
               <li key={`${c.accountId}:${c.chatId}`}>
-                <Link to={`/chats/${c.accountId}/${c.chatId}`} className="flex items-center gap-2 rounded-lg px-2 py-1.5 text-sm hover:bg-zinc-100 dark:hover:bg-zinc-800">
+                <Link
+                  // In a group, only this person's messages.
+                  to={`/chats/${c.accountId}/${c.chatId}${c.kind === 'private' || c.kind === 'secret' ? '' : `?sender=${u.identity.userId}`}`}
+                  title={c.kind === 'private' || c.kind === 'secret' ? undefined : `Show only ${u.identity.displayName}’s messages in this chat`}
+                  className="flex items-center gap-2 rounded-lg px-2 py-1.5 text-sm hover:bg-zinc-100 dark:hover:bg-zinc-800"
+                >
                   <Badge>{KIND_LABEL[c.kind]}</Badge>
                   <span className="truncate">{c.title}</span>
                   <span className="ml-auto text-xs text-zinc-500">{fmtNum(c.messageCount)} messages</span>

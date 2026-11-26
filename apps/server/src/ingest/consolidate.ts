@@ -161,7 +161,7 @@ export class Consolidator {
     const rows = this.db
       .prepare(
         `SELECT sender_user_id AS id, count(*) AS n, sum(is_outgoing) AS out FROM messages
-         WHERE account_id = ? AND chat_id = ? AND sender_user_id IS NOT NULL GROUP BY sender_user_id ORDER BY n DESC LIMIT 50`,
+         WHERE account_id = ? AND chat_id = ? AND sender_user_id IS NOT NULL GROUP BY sender_user_id ORDER BY n DESC LIMIT 2000`,
       )
       .all(accountId, c.chat_id) as { id: number; n: number; out: number }[]
     const samples = this.db.prepare(

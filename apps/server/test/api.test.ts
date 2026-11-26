@@ -53,6 +53,17 @@ describe('Queries', () => {
     expect(next.messages[0]!.messageId! / 2 ** 20).toBe(16)
   })
 
+  it("shows only one person's messages, paging with the filter kept", () => {
+    const ids = (p: { messages: { messageId: number | null }[] }) => p.messages.map((m) => m.messageId! / 2 ** 20)
+    const page = q.messagePage(1, CHAT, { sender: CHAT, limit: 5 })
+    expect(ids(page)).toEqual([17, 19, 21, 23, 25])
+    expect(ids(q.messagePage(1, CHAT, { sender: CHAT, before: page.older!, limit: 5 }))).toEqual([7, 9, 11, 13, 15])
+    const first = q.messagePage(1, CHAT, { sender: CHAT, start: true, limit: 3 })
+    expect(ids(first)).toEqual([1, 3, 5])
+    expect(ids(q.messagePage(1, CHAT, { sender: CHAT, after: first.newer!, limit: 3 }))).toEqual([7, 9, 11])
+    expect(ids(q.messagePage(1, CHAT, { sender: CHAT, around: 1_700_000_000 + 12 * 60, limit: 4 }))).toEqual([9, 11, 13, 15])
+  })
+
   it('starts at the first message and pages forward', () => {
     const page = q.messagePage(1, CHAT, { start: true, limit: 6 })
     expect(page.messages.map((m) => m.messageId! / 2 ** 20)).toEqual([1, 2, 3, 4, 5, 6])
