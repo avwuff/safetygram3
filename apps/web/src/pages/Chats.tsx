@@ -48,14 +48,31 @@ function ChatList({ selected }: { selected: { accountId: number; chatId: number 
   const [q, setQ] = useState('')
   const [kind, setKind] = useState<KindFilter>('all')
   const [logged, setLogged] = useState(true)
-  const chats = useQuery({
+  // Loaded a page at a time as the list is scrolled.
+  const chats = useInfiniteQuery({
     queryKey: ['chats', accountId, q, kind, logged],
-    queryFn: () => api.get<ChatDTO[]>(`/api/chats${qs({ account: accountId, q, kind: KIND_PARAM[kind], logged, limit: 5000 })}`),
+    initialPageParam: 0,
+    queryFn: ({ pageParam }) => api.get<ChatDTO[]>(`/api/chats${qs({ account: accountId, q, kind: KIND_PARAM[kind], logged, limit: CHAT_PAGE, offset: pageParam })}`),
+    getNextPageParam: (last, all) => (last.length < CHAT_PAGE ? undefined : all.length * CHAT_PAGE),
     placeholderData: (prev) => prev,
   })
   const parentRef = useRef<HTMLDivElement>(null)
-  const list = chats.data ?? []
+  const list = useMemo(() => {
+    // A chat that moved up between pages (a new message) would show twice.
+    const seen = new Set<string>()
+    return (chats.data?.pages.flat() ?? []).filter((c) => {
+      const k = `${c.accountId}:${c.chatId}`
+      if (seen.has(k)) return false
+      seen.add(k)
+      return true
+    })
+  }, [chats.data])
   const virt = useVirtualizer({ count: list.length, getScrollElement: () => parentRef.current, estimateSize: () => 64, overscan: 10 })
+  const items = virt.getVirtualItems()
+  const lastShown = items[items.length - 1]?.index ?? 0
+  useEffect(() => {
+    if (lastShown >= list.length - 40 && chats.hasNextPage && !chats.isFetchingNextPage) void chats.fetchNextPage()
+  }, [lastShown, list.length, chats])
 
   return (
     <div className="flex h-full flex-col">
@@ -88,7 +105,7 @@ function ChatList({ selected }: { selected: { accountId: number; chatId: number 
           <Empty title="No chats">{logged ? 'Nothing logged yet for this filter.' : 'No chats match.'}</Empty>
         ) : (
           <div style={{ height: virt.getTotalSize(), position: 'relative' }}>
-            {virt.getVirtualItems().map((v) => {
+            {items.map((v) => {
               const c = list[v.index]!
               const active = selected?.accountId === c.accountId && selected.chatId === c.chatId
               return (
@@ -140,6 +157,7 @@ type PageParam = { before?: string; after?: string; around?: number; start?: str
 const JUMP_BUTTON = 'rounded-full bg-white p-2.5 shadow-lg ring-1 ring-zinc-200 hover:bg-zinc-50 dark:bg-zinc-800 dark:ring-zinc-700'
 
 const PAGE = 80
+const CHAT_PAGE = 200
 
 function ChatView({ accountId, chatId }: { accountId: number; chatId: number }) {
   const [sp, setSp] = useSearchParams()
