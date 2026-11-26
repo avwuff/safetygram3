@@ -1,11 +1,12 @@
 import type { ChatDTO, MessageDTO, MessagePage } from '@safetygram/shared'
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useVirtualizer } from '@tanstack/react-virtual'
-import { ArrowDownToLine, ArrowLeft, ArrowUpToLine, CalendarDays, DownloadCloud, Merge, MessagesSquare, Pencil, Search, SlidersHorizontal, Trash2 } from 'lucide-react'
+import { ArrowDownToLine, ArrowLeft, ArrowUpToLine, CalendarDays, DownloadCloud, Merge, MessagesSquare, Pencil, Search, SlidersHorizontal, Trash2, UserCheck } from 'lucide-react'
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router'
 import { ChatPolicyModal } from '../components/ChatPolicy'
 import { ChatSearch } from '../components/ChatSearch'
+import { OwnerModal } from '../components/OwnerModal'
 import { MergeChatModal, PersonActions, RenameChatModal, isUnresolved } from '../components/Consolidate'
 import { MessageBubble } from '../components/Message'
 import { Avatar, Badge, Button, cx, Empty, Input, Loading, Spinner, Tabs } from '../components/ui'
@@ -133,7 +134,7 @@ interface BackfillStatus {
   oldestDate: number | null
   error?: string
 }
-type ChatDetail = ChatDTO & { backfill: BackfillStatus | null }
+type ChatDetail = ChatDTO & { backfill: BackfillStatus | null; needsOwner: boolean }
 type PageParam = { before?: string; after?: string; around?: number; start?: string }
 
 const JUMP_BUTTON = 'rounded-full bg-white p-2.5 shadow-lg ring-1 ring-zinc-200 hover:bg-zinc-50 dark:bg-zinc-800 dark:ring-zinc-700'
@@ -151,6 +152,7 @@ function ChatView({ accountId, chatId }: { accountId: number; chatId: number }) 
   const [mergeOpen, setMergeOpen] = useState(false)
   const [renameOpen, setRenameOpen] = useState(false)
   const [searchOpen, setSearchOpen] = useState(false)
+  const [ownerOpen, setOwnerOpen] = useState(false)
 
   const chat = useQuery({
     queryKey: ['chat', accountId, chatId],
@@ -367,6 +369,11 @@ function ChatView({ accountId, chatId }: { accountId: number; chatId: number }) 
                   <PersonActions person={c.peer} />
                 </div>
               )}
+              {c.needsOwner && (
+                <Button variant="ghost" size="sm" onClick={() => setOwnerOpen(true)} title="An import couldn't tell which messages here are yours" className="text-amber-600 dark:text-amber-400">
+                  <UserCheck className="size-4" /> Which is me?
+                </Button>
+              )}
               {isGroup && (
                 <Button variant="ghost" size="sm" onClick={() => setRenameOpen(true)} title="Rename this chat">
                   <Pencil className="size-4" />
@@ -471,6 +478,7 @@ function ChatView({ accountId, chatId }: { accountId: number; chatId: number }) 
       </div>
       {c && <ChatPolicyModal open={policyOpen} onClose={() => setPolicyOpen(false)} chat={c} />}
       {c && <MergeChatModal open={mergeOpen} onClose={() => setMergeOpen(false)} chat={c} />}
+      {c && <OwnerModal open={ownerOpen} onClose={() => setOwnerOpen(false)} chat={c} />}
       {c && isGroup && <RenameChatModal open={renameOpen} onClose={() => setRenameOpen(false)} chat={c} />}
     </div>
   )

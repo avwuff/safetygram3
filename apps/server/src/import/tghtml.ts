@@ -3,7 +3,7 @@ import path from 'node:path'
 import type { ChatKind, ForwardDTO } from '@safetygram/shared'
 import { type HTMLElement, parse } from 'node-html-parser'
 import type { MediaRef, MessageRecord } from '../ingest/types.ts'
-import { serverToTdMessageId } from '../util.ts'
+import { normalizeName, serverToTdMessageId } from '../util.ts'
 import { type MessageSample, matchChatByMessages } from './chat-match.ts'
 import { NameIndex } from './name-match.ts'
 import { isHtmlExportDir } from './detect.ts'
@@ -268,6 +268,22 @@ export async function openTgHtml(target: ImportTarget): Promise<ImportReader> {
       let matchedByMessages = 0
       let matchedBySharedMessages = 0
       const index = new NameIndex(db, ctx.accountId)
+      const ownerNames = new Set<string>()
+      if (selfId !== null) {
+        const add = (...parts: (string | null)[]) => {
+          const n = normalizeName(parts.filter(Boolean).join(' '))
+          if (n) ownerNames.add(n)
+        }
+        const u = db.prepare('SELECT first_name, last_name, custom_name FROM users WHERE user_id = ?').get(selfId) as
+          | { first_name: string | null; last_name: string | null; custom_name: string | null }
+          | undefined
+        if (u) (add(u.first_name, u.last_name), add(u.custom_name))
+        for (const s of db.prepare("SELECT DISTINCT first_name, last_name FROM user_snapshots WHERE user_id = ? AND user_type <> 'deleted'").iterate(selfId) as IterableIterator<{
+          first_name: string | null
+          last_name: string | null
+        }>)
+          add(s.first_name, s.last_name)
+      }
       for (const dir of dirs) {
         if (ctx.signal.aborted) return
         const dirPages = pages(dir)
@@ -290,6 +306,7 @@ export async function openTgHtml(target: ImportTarget): Promise<ImportReader> {
         }
         const name = title ?? path.basename(dir)
         const who = attributeSenders(name, names, selfName)
+        for (const n of names.keys()) if (n !== name && ownerNames.has(normalizeName(n))) who.owners.add(n)
         const others = [...names.keys()].filter((n) => !who.owners.has(n))
         if (who.owners.size === 0 && names.has(name) && names.size > 1) ctx.warn(`Could not tell your own messages in «${name}» from the others'`)
         yield { t: 'phase', phase: `Chat: ${name}`, total: null }
@@ -359,6 +376,8 @@ export async function openTgHtml(target: ImportTarget): Promise<ImportReader> {
         const senders = new Map<string, number | null>()
         for (const n of who.owners) senders.set(n, selfId)
         if (peerUserId) for (const n of [name, ...who.peers]) senders.set(n, peerUserId)
+        const aliasOf = (u: number | null) =>
+          u === null ? null : ((db.prepare('SELECT to_user_id FROM user_aliases WHERE from_user_id = ?').get(u) as { to_user_id: number } | undefined)?.to_user_id ?? u)
         const resolve = function* (n: string): Generator<ImportItem, number | null> {
           const known = senders.get(n)
           if (known !== undefined) return known
@@ -390,7 +409,7 @@ export async function openTgHtml(target: ImportTarget): Promise<ImportReader> {
               continue
             }
             const senderUserId = m.from ? yield* resolve(m.from) : null
-            const outgoing = m.from !== null && who.owners.has(m.from)
+            const outgoing = m.from !== null && (who.owners.has(m.from) || (selfId !== null && aliasOf(senderUserId) === selfId))
             const forward: ForwardDTO | null = m.forwardedFrom !== null ? { type: 'unknown', name: m.forwardedFrom, date: 0 } : null
             const rec: MessageRecord = {
               chatId,

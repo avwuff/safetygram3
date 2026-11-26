@@ -113,6 +113,129 @@ export class Consolidator {
     this.db.prepare('UPDATE chats SET custom_title = ? WHERE account_id = ? AND chat_id = ?').run(clean, accountId, c.chat_id)
   }
 
+  /** The account's own Telegram user id (null if it never logged in). */
+  ownerOf(accountId: number): number | null {
+    const r = this.db.prepare('SELECT tg_user_id FROM accounts WHERE account_id = ?').get(accountId) as { tg_user_id: number | null } | undefined
+    return r?.tg_user_id ?? null
+  }
+
+  /**
+   * Does this personal chat have messages from someone who is neither its
+   * person nor the account? Then an import couldn't tell who the account owner
+   * was (their messages got a placeholder sender and show as received).
+   */
+  needsOwner(accountId: number, chatId: number): boolean {
+    const c = this.chat(accountId, this.merge.chatId(accountId, chatId))
+    if (!c) return false
+    if (this.maybePersonal(c)) return true
+    if (!PERSONAL.has(c.kind)) return false
+    const owner = this.ownerOf(accountId)
+    return Boolean(
+      this.db
+        .prepare(
+          `SELECT 1 FROM messages WHERE account_id = ? AND chat_id = ? AND sender_user_id IS NOT NULL
+             AND sender_user_id IS NOT ? AND sender_user_id IS NOT ? AND is_outgoing = 0 LIMIT 1`,
+        )
+        .get(accountId, c.chat_id, c.peer_user_id, owner),
+    )
+  }
+
+  /**
+   * A group an import made up, with a few senders and none of them the
+   * account: likely a personal chat whose owner the import couldn't tell
+   * (then every name looks like another member).
+   */
+  private maybePersonal(c: ChatRow): boolean {
+    if (c.kind !== 'basic_group' || !isSyntheticChat(c.chat_id)) return false
+    const r = this.db
+      .prepare('SELECT count(DISTINCT sender_user_id) AS senders, sum(is_outgoing) AS out FROM messages WHERE account_id = ? AND chat_id = ?')
+      .get(c.account_id, c.chat_id) as { senders: number; out: number | null }
+    return !r.out && r.senders >= 2 && r.senders <= 6
+  }
+
+  /** Who sent messages in a chat, most messages first. */
+  chatSenders(accountId: number, chatId: number): { userId: number; messageCount: number; outgoingCount: number; isOwner: boolean; isPeer: boolean; samples: string[] }[] {
+    const c = this.chat(accountId, this.merge.chatId(accountId, chatId))
+    if (!c) throw new ConsolidateError('Chat not found')
+    const owner = this.ownerOf(accountId)
+    const rows = this.db
+      .prepare(
+        `SELECT sender_user_id AS id, count(*) AS n, sum(is_outgoing) AS out FROM messages
+         WHERE account_id = ? AND chat_id = ? AND sender_user_id IS NOT NULL GROUP BY sender_user_id ORDER BY n DESC LIMIT 50`,
+      )
+      .all(accountId, c.chat_id) as { id: number; n: number; out: number }[]
+    const samples = this.db.prepare(
+      `SELECT text FROM messages WHERE account_id = ? AND chat_id = ? AND sender_user_id = ? AND text IS NOT NULL AND text <> ''
+       ORDER BY date DESC LIMIT 3`,
+    )
+    return rows.map((r) => ({
+      userId: r.id,
+      messageCount: r.n,
+      outgoingCount: r.out,
+      isOwner: r.id === owner,
+      isPeer: r.id === c.peer_user_id,
+      samples: (samples.all(accountId, c.chat_id, r.id) as { text: string }[]).map((s) => (s.text.length > 120 ? `${s.text.slice(0, 117)}…` : s.text)),
+    }))
+  }
+
+  /**
+   * The people `userIds` in this chat are the account owner (as an import
+   * that couldn't tell left them): their messages here become the account's
+   * own, sent by it. Placeholders an import made for them are merged into the
+   * account's person, so their messages elsewhere follow, and importing the
+   * backup again keeps it so.
+   */
+  markOwner(accountId: number, chatId: number, userIds: number[]): { messages: number; merged: number; personal: boolean } {
+    const c = this.chat(accountId, this.merge.chatId(accountId, chatId))
+    if (!c) throw new ConsolidateError('Chat not found')
+    const owner = this.ownerOf(accountId)
+    const ids = [...new Set(userIds.map((u) => this.merge.userId(u)))].filter((u) => u !== owner)
+    if (!ids.length) return { messages: 0, merged: 0, personal: false }
+    if (c.peer_user_id !== null && ids.includes(c.peer_user_id)) throw new ConsolidateError('That is the other person in this chat; they can’t also be you')
+    const r = tx(this.db, () => {
+      let messages = 0
+      const rows = this.db.prepare('SELECT id, date, text, kind FROM messages WHERE account_id = ? AND chat_id = ? AND sender_user_id = ?')
+      const set = this.db.prepare('UPDATE messages SET sender_user_id = ?, is_outgoing = 1, fingerprint = ? WHERE id = ?')
+      for (const u of ids) {
+        for (const m of rows.all(accountId, c.chat_id, u) as { id: number; date: number; text: string | null; kind: string }[]) {
+          const sender = owner ?? u
+          set.run(sender, messageFingerprint(c.chat_id, m.date, sender, m.text, m.kind), m.id)
+          messages++
+        }
+      }
+      let merged = 0
+      if (owner !== null && this.user(owner)) {
+        for (const u of ids) {
+          const who = this.user(u)
+          if (who && this.canMergeAway(who)) {
+            this.mergeUsers(u, owner)
+            merged++
+          }
+        }
+        // The account's own messages are always sent by it.
+        this.db.prepare('UPDATE messages SET is_outgoing = 1 WHERE account_id = ? AND sender_user_id = ? AND is_outgoing = 0').run(accountId, owner)
+      }
+      // A made-up group with one other person left: it is a personal chat with them.
+      let personal = false
+      if (this.maybePersonalAfter(c)) {
+        const others = this.db
+          .prepare('SELECT DISTINCT sender_user_id AS id FROM messages WHERE account_id = ? AND chat_id = ? AND is_outgoing = 0 AND sender_user_id IS NOT NULL')
+          .all(accountId, c.chat_id) as { id: number }[]
+        if (others.length === 1) {
+          this.db.prepare("UPDATE chats SET kind = 'private', peer_user_id = ? WHERE account_id = ? AND chat_id = ?").run(others[0]!.id, accountId, c.chat_id)
+          personal = true
+        }
+      }
+      return { messages, merged, personal }
+    })
+    this.merge.reloadAliases()
+    return r
+  }
+
+  private maybePersonalAfter(c: ChatRow): boolean {
+    return c.kind === 'basic_group' && isSyntheticChat(c.chat_id)
+  }
+
   /** Can `userId` be merged into someone else? Only records that can't be updated by Telegram any more. */
   canMergeAway(u: Pick<UserRow, 'user_id' | 'deleted_at' | 'first_name' | 'last_name' | 'username'>): boolean {
     return u.deleted_at !== null || isSyntheticUser(u.user_id) || !(u.first_name || u.last_name || u.username)

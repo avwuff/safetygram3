@@ -237,3 +237,65 @@ describe('re-importing an HTML export of a group', () => {
     expect(chatCount(GROUP)).toBe(7)
   })
 })
+
+describe('telling which senders are you, after an import could not', () => {
+  // You appear under two old names, neither the account's, so the import can't tell.
+  const from = (n: number) => (n % 3 === 0 ? 'Bob Builder' : n % 3 === 1 ? 'Ally Old' : 'Ally Older')
+
+  it('makes their messages yours, merges the placeholders into you, and a re-import keeps it', async () => {
+    const { svc, importsDir, run } = setup()
+    const folder = writeHtml(importsDir, 'DataExport_2021-02-01', [{ title: 'Bob Builder', ids: [1, 2, 3, 4, 5, 6], from }])
+    await run(folder)
+    const chat = svc.db.prepare('SELECT chat_id FROM chats').get() as { chat_id: number }
+    const out = () => (svc.db.prepare('SELECT count(*) AS n FROM messages WHERE chat_id = ? AND is_outgoing = 1 AND sender_user_id = 1001').get(chat.chat_id) as { n: number }).n
+    expect(out()).toBe(0)
+    expect(svc.consolidate.needsOwner(1, chat.chat_id)).toBe(true)
+
+    const senders = svc.consolidate.chatSenders(1, chat.chat_id)
+    expect(senders).toHaveLength(3)
+    const named = (u: number) => (svc.db.prepare('SELECT first_name FROM users WHERE user_id = ?').get(u) as { first_name: string }).first_name
+    const mine = senders.filter((s) => named(s.userId) === 'Ally').map((s) => s.userId)
+    expect(mine).toHaveLength(2)
+
+    // With you unknown, every name looked like a member: it was imported as a group.
+    expect(svc.db.prepare('SELECT kind FROM chats WHERE chat_id = ?').get(chat.chat_id)).toEqual({ kind: 'basic_group' })
+    expect(svc.consolidate.markOwner(1, chat.chat_id, mine)).toEqual({ messages: 4, merged: 2, personal: true })
+    expect(out()).toBe(4)
+    expect(svc.consolidate.needsOwner(1, chat.chat_id)).toBe(false)
+    const fixed = svc.db.prepare('SELECT kind, peer_user_id FROM chats WHERE chat_id = ?').get(chat.chat_id) as { kind: string; peer_user_id: number }
+    expect(fixed.kind).toBe('private')
+    expect(svc.db.prepare('SELECT first_name, last_name FROM users WHERE user_id = ?').get(fixed.peer_user_id)).toEqual({ first_name: 'Bob', last_name: 'Builder' })
+
+    // Your old names are now in your name history: importing again finds you, and the same chat.
+    await run(folder)
+    expect(out()).toBe(4)
+    expect((svc.db.prepare('SELECT count(*) AS n FROM chats').get() as { n: number }).n).toBe(1)
+    expect(svc.consolidate.needsOwner(1, chat.chat_id)).toBe(false)
+  })
+
+  it('in a personal chat, picks out your messages that got another sender (as after merging in such an import)', async () => {
+    const { svc } = setup()
+    const live = svc.merge.liveSource(1)
+    const imp = Number(svc.db.prepare("INSERT INTO sources (account_id, kind, started_at, state) VALUES (1, 'tg_export_html', 1, 'done')").run().lastInsertRowid)
+    svc.merge.observeUser(1, live, { userId: 3003, firstName: 'Carl' }, 1)
+    svc.merge.observeChat(1, live, { chatId: 3003, kind: 'private', peerUserId: 3003 }, 1)
+    const ghost = syntheticUserId('html|3003|Ally Old')
+    svc.merge.observeUser(1, imp, { userId: ghost, userType: 'unknown', firstName: 'Ally', lastName: 'Old' }, 1)
+    const msg = (n: number, sender: number, out: boolean) =>
+      svc.merge.upsertMessage(1, out ? live : imp, {
+        chatId: 3003, messageId: n * 2 ** 20, date: T0 + n, senderUserId: sender, isOutgoing: out, kind: 'text', text: `m${n}`, replyTo: null, forward: null, extra: null, media: [],
+      })
+    msg(1, 1001, true)
+    msg(2, 3003, false)
+    msg(3, ghost, false)
+    expect(svc.consolidate.needsOwner(1, 3003)).toBe(true)
+    expect(() => svc.consolidate.markOwner(1, 3003, [3003])).toThrow(/other person/)
+    expect(svc.consolidate.markOwner(1, 3003, [ghost])).toEqual({ messages: 1, merged: 1, personal: false })
+    expect(svc.db.prepare('SELECT sender_user_id AS s, is_outgoing AS o FROM messages ORDER BY date').all()).toEqual([
+      { s: 1001, o: 1 },
+      { s: 3003, o: 0 },
+      { s: 1001, o: 1 },
+    ])
+    expect(svc.consolidate.needsOwner(1, 3003)).toBe(false)
+  })
+})

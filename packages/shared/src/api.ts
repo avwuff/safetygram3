@@ -342,6 +342,30 @@ export interface ImportCandidateDTO {
 /** A person with the counts the Tools page shows. */
 export type PersonSummaryDTO = IdentityDTO & { messageCount: number; lastActiveAt: number | null }
 
+/** Someone who sent messages in a chat, for telling which of them is the account owner. */
+export interface ChatSenderDTO {
+  person: IdentityDTO
+  messageCount: number
+  /** Of those, recorded as sent by the account. */
+  outgoingCount: number
+  /** The account's own Telegram user. */
+  isOwner: boolean
+  /** The other person in a personal chat. */
+  isPeer: boolean
+  /** A few of their latest texts here. */
+  samples: string[]
+}
+
+/** POST /api/chats/:account/:chat/owner */
+export interface MarkOwnerResultDTO {
+  /** Messages now recorded as the account's own. */
+  messages: number
+  /** Placeholders from imports merged into the account's own person. */
+  merged: number
+  /** A group made up by an import became a personal chat with the one person left. */
+  personal: boolean
+}
+
 /** A deleted account showing no name, whose name history has one. */
 export interface NameRecoveryDTO {
   person: PersonSummaryDTO
