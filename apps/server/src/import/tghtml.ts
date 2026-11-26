@@ -298,7 +298,8 @@ export async function openTgHtml(target: ImportTarget): Promise<ImportReader> {
         // a chat is told apart by its first message instead (ids of personal
         // chats are unique within the account), and matched only by its messages.
         const nameless = isNamelessTitle(name)
-        const firstId = samples.length ? Math.min(...samples.map((s) => s.messageId)) : null
+        // (not Math.min(...ids): spreading a large chat's ids overflows the stack)
+        const firstId = samples.reduce<number | null>((lo, s) => (lo === null || s.messageId < lo ? s.messageId : lo), null)
         const key = nameless ? `html|deleted|${firstId ?? path.basename(dir)}` : `html|${name}`
         const none = { found: null, ambiguous: false } as const
         const groupMatch = nameless ? none : index.groupChat(name)
