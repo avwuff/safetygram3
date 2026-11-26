@@ -1,11 +1,11 @@
-import type { MediaDTO, MessageDTO, MessageVersionDTO } from '@safetygram/shared'
+import type { MediaDTO, MediaRepairOneDTO, MessageDTO, MessageVersionDTO } from '@safetygram/shared'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Download, FileText, History, MapPin, Phone, Reply, Share2, Trash2, UserRound } from 'lucide-react'
+import { CircleCheck, CircleMinus, Download, FileText, History, MapPin, Phone, Reply, Share2, Trash2, UserRound } from 'lucide-react'
 import { Fragment, type ReactNode, useState } from 'react'
 import { Link } from 'react-router'
 import { api } from '../lib/api'
 import { DELETED_HOW, fmtBytes, fmtDuration, fmtFull, fmtTime } from '../lib/format'
-import { Avatar, Badge, Button, cx, Modal, Spinner } from './ui'
+import { Avatar, Badge, Button, cx, ErrorBox, Modal, Spinner } from './ui'
 
 const URL_RE = /(https?:\/\/[^\s<]+[^\s<.,:;"')\]!?])/g
 
@@ -51,12 +51,21 @@ const STATE_LABEL: Record<string, string> = {
   unavailable: 'No longer available on Telegram',
 }
 
-function MediaPlaceholder({ m, label }: { m: MediaDTO; label: string }) {
+function MediaPlaceholder({ m, label, rowid }: { m: MediaDTO; label: string; rowid: number }) {
   const qc = useQueryClient()
   const fetchNow = useMutation({
     mutationFn: () => api.post<{ queued: boolean }>(`/api/media/${m.id}/fetch`),
     onSuccess: () => setTimeout(() => void qc.invalidateQueries({ queryKey: ['messages'] }), 3000),
   })
+  const [repairOpen, setRepairOpen] = useState(false)
+  const repair = useMutation({
+    mutationFn: () => api.post<MediaRepairOneDTO>(`/api/media/${m.id}/repair`, { rowid }),
+    onSettled: () => setRepairOpen(true),
+  })
+  const closeRepair = () => {
+    setRepairOpen(false)
+    if (repair.data?.fixed) void qc.invalidateQueries({ queryKey: ['messages'] })
+  }
   const canFetch = ['pending', 'skipped_policy', 'too_large', 'purged', 'failed'].includes(m.state)
   return (
     <div className="flex items-center gap-3 rounded-lg bg-black/5 px-3 py-2 text-xs dark:bg-white/5">
@@ -74,7 +83,36 @@ function MediaPlaceholder({ m, label }: { m: MediaDTO; label: string }) {
           {fetchNow.data?.queued ? 'Queued' : 'Fetch'}
         </Button>
       )}
+      {m.state !== 'queued' && (
+        <Button size="sm" variant="ghost" busy={repair.isPending} onClick={() => repair.mutate()} title="Look for the file in other copies of this message and in the backups it came from">
+          Repair
+        </Button>
+      )}
       {m.state === 'queued' && <Spinner className="size-4" />}
+      <Modal open={repairOpen} onClose={closeRepair} title={repair.data ? (repair.data.fixed ? 'Repaired' : 'Could not repair') : 'Repair failed'}>
+        <ErrorBox error={repair.error} />
+        {repair.data && (
+          <div className="space-y-3 text-sm">
+            <p className="font-medium">{repair.data.summary}</p>
+            <ol className="space-y-2">
+              {repair.data.steps.map((s, i) => (
+                <li key={i} className="flex gap-2">
+                  {s.ok ? <CircleCheck className="mt-0.5 size-4 shrink-0 text-emerald-600" /> : <CircleMinus className="mt-0.5 size-4 shrink-0 text-zinc-400" />}
+                  <div>
+                    <div className="font-medium">{s.check}</div>
+                    <div className="text-zinc-600 dark:text-zinc-400">{s.result}</div>
+                  </div>
+                </li>
+              ))}
+            </ol>
+          </div>
+        )}
+        <div className="mt-4 flex justify-end">
+          <Button variant="primary" onClick={closeRepair}>
+            {repair.data?.fixed ? 'Show it' : 'Close'}
+          </Button>
+        </div>
+      </Modal>
     </div>
   )
 }
@@ -89,7 +127,7 @@ function MediaView({ msg }: { msg: MessageDTO }) {
         {thumb?.url && (msg.kind === 'video' || msg.kind === 'animation' || msg.kind === 'video_note') && (
           <img src={thumb.url} alt="" className="max-h-40 rounded-lg opacity-60" loading="lazy" />
         )}
-        <MediaPlaceholder m={main} label={msg.kind} />
+        <MediaPlaceholder m={main} label={msg.kind} rowid={msg.rowid} />
       </div>
     )
   }

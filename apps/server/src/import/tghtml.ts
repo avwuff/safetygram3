@@ -27,6 +27,8 @@ export interface HtmlMessage {
   date: number | null
   text: string | null
   kind: string
+  /** The link to the message's file as the export gives it (null: none, e.g. "not included"). */
+  mediaHref?: string | null
   media: MediaRef[]
   replyTo: number | null
   forwardedFrom: string | null
@@ -167,6 +169,7 @@ export function parseHtmlPage(html: string, baseDir: string, prevFrom: string | 
     let text = richText(child(content, 'text'))
     let kind = 'text'
     const media: MediaRef[] = []
+    let mediaHref: string | null = null
     let extra: Record<string, unknown> | null = null
     const wrap = child(content, 'media_wrap')
     if (wrap) {
@@ -181,6 +184,7 @@ export function parseHtmlPage(html: string, baseDir: string, prevFrom: string | 
           extra = { type: k }
         } else {
           const href = a?.getAttribute('href') ?? null
+          mediaHref = href
           const img = a?.querySelector('img')
           const style = img?.getAttribute('style') ?? ''
           const w = /width:\s*(\d+)px/.exec(style)
@@ -205,6 +209,7 @@ export function parseHtmlPage(html: string, baseDir: string, prevFrom: string | 
       text,
       kind,
       media,
+      mediaHref,
       replyTo: replyM ? Number(replyM[1]) : null,
       forwardedFrom,
       extra,
@@ -214,7 +219,7 @@ export function parseHtmlPage(html: string, baseDir: string, prevFrom: string | 
 }
 
 /** Chat folders in an export (each holds messages.html, messages2.html, ...). */
-function chatDirs(root: string): string[] {
+export function chatDirs(root: string): string[] {
   if (isFile(path.join(root, 'messages.html'))) return [root]
   const chats = path.join(root, 'chats')
   if (!isDir(chats)) return []
@@ -225,7 +230,7 @@ function chatDirs(root: string): string[] {
     .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }))
 }
 
-function pages(dir: string): string[] {
+export function pages(dir: string): string[] {
   return fs
     .readdirSync(dir)
     .filter((n) => /^messages\d*\.html$/.test(n))
