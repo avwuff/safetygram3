@@ -180,6 +180,8 @@ export interface MessageVersionDTO {
   versionAt: number
   text: string | null
   sourceId: number
+  /** The files this version showed, when an edit replaced them (else null). */
+  media: MediaDTO[] | null
 }
 
 export interface SearchHit {

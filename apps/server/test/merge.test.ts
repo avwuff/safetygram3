@@ -64,6 +64,26 @@ describe('MergeEngine messages', () => {
     expect(versions).toEqual([{ text: 'meet at 5pm' }, { text: 'meet at 6pm' }])
   })
 
+  it('an edit that replaces the photo keeps the old one with the version that showed it', () => {
+    const photo = (u: string) => [{ role: 'main' as const, kind: 'photo', tgUniqueId: u }]
+    const { rowid } = m.upsertMessage(1, live, msg({ kind: 'photo', text: 'the view', media: photo('p1') }))
+    // A caption edit with the same photo: no file change.
+    m.applyEdit(1, live, msg({ kind: 'photo', text: 'the view!', media: photo('p1'), editDate: 1_700_000_100 }))
+    // The photo replaced, caption unchanged: still a new version.
+    m.applyEdit(1, live, msg({ kind: 'photo', text: 'the view!', media: photo('p2'), editDate: 1_700_000_200 }))
+    const id = (u: string) => (db.prepare('SELECT id FROM media WHERE tg_unique_id = ?').get(u) as { id: number }).id
+    expect(db.prepare('SELECT media_id AS m, role FROM message_media WHERE message_rowid = ? ORDER BY role').all(rowid)).toEqual([
+      { m: id('p2'), role: 'main' },
+      { m: id('p1'), role: 'previous' },
+    ])
+    expect(db.prepare('SELECT text, media_json FROM message_versions WHERE message_rowid = ? ORDER BY version_at').all(rowid)).toEqual([
+      { text: 'the view', media_json: JSON.stringify([id('p1')]) },
+      { text: 'the view!', media_json: JSON.stringify([id('p1')]) },
+      { text: 'the view!', media_json: JSON.stringify([id('p2')]) },
+    ])
+    expect(db.prepare('SELECT edit_count FROM messages WHERE id = ?').get(rowid)).toEqual({ edit_count: 2 })
+  })
+
   it('an import can supply the original text of a message first seen already edited', () => {
     const { rowid } = m.upsertMessage(1, live, msg({ text: 'edited', editDate: 1_700_000_500 }))
     const imp = importSource(db)
