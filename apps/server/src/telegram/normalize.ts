@@ -1,5 +1,6 @@
 import type { ChatKind, ForwardDTO } from '@safetygram/shared'
 import type * as Td from 'tdlib-types'
+import { richMessage } from './rich.ts'
 import type { ChatRecord, MediaRef, MessageRecord, UserPatch, UserType } from '../ingest/types.ts'
 
 /** Convert tdlib objects into normalized records for the MergeEngine. */
@@ -67,6 +68,10 @@ export function contentParts(content: Td.MessageContent): ContentParts {
         media: [],
         extra: content.link_preview ? { linkPreview: { url: content.link_preview.url, title: content.link_preview.title } } : null,
       }
+    case 'messageRichMessage': {
+      const r = richMessage(content.message)
+      return { kind: 'rich', text: r.text, media: r.media, extra: { rich: r.doc } }
+    }
     case 'messageAnimatedEmoji':
       return { kind: 'text', text: content.emoji, media: [], extra: null }
     case 'messagePhoto': {

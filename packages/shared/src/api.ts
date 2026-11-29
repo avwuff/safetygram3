@@ -134,6 +134,8 @@ export interface MediaDTO {
   fileName: string | null
   /** URL to fetch bytes when state === 'stored'. */
   url: string | null
+  /** Telegram's unique file id; a rich message's blocks point at their files by it. */
+  ref: string | null
 }
 
 export interface ForwardDTO {
