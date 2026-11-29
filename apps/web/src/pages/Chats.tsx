@@ -2,7 +2,7 @@ import type { ChatDTO, ChatSenderDTO, MessageDTO, MessagePage, UserDetailDTO } f
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useVirtualizer } from '@tanstack/react-virtual'
 import { ArrowDownToLine, ArrowLeft, ArrowUpToLine, CalendarDays, DownloadCloud, Filter, Merge, MessagesSquare, Pencil, Search, SlidersHorizontal, Trash2, UserCheck, X } from 'lucide-react'
-import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router'
 import { ChatPolicyModal } from '../components/ChatPolicy'
 import { ChatSearch } from '../components/ChatSearch'
@@ -544,29 +544,41 @@ function MessageList({
   focus?: number
   nearRowid: number | null
 }) {
+  // One section per day. Its date heading sticks to the top only while the
+  // section is in view, so the next day's heading pushes it away instead of
+  // piling on top of it.
+  const days = useMemo(() => {
+    const out: { day: string; messages: MessageDTO[] }[] = []
+    for (const m of messages) {
+      const day = new Date(m.date * 1000).toDateString()
+      if (out[out.length - 1]?.day !== day) out.push({ day, messages: [] })
+      out[out.length - 1]!.messages.push(m)
+    }
+    return out
+  }, [messages])
   return (
     <>
-      {messages.map((m, i) => {
-        const prev = messages[i - 1]
-        const newDay = !prev || new Date(prev.date * 1000).toDateString() !== new Date(m.date * 1000).toDateString()
-        const sameSender = prev && !newDay && prev.sender?.userId === m.sender?.userId && prev.senderChatId === m.senderChatId && m.date - prev.date < 600
-        return (
-          <Fragment key={m.rowid}>
-            {newDay && (
-              <div className="sticky top-0 z-10 flex justify-center py-2">
-                <span className="m-day rounded-full bg-black/40 px-3 py-0.5 text-xs font-medium text-white backdrop-blur">{fmtDay(m.date)}</span>
+      {days.map((d) => (
+        <section key={d.day}>
+          <div className="pointer-events-none sticky top-0 z-10 flex justify-center py-2">
+            <span className="m-day pointer-events-auto rounded-full bg-black/40 px-3 py-0.5 text-xs font-medium text-white backdrop-blur">{fmtDay(d.messages[0]!.date)}</span>
+          </div>
+          {d.messages.map((m, i) => {
+            const prev = d.messages[i - 1]
+            const sameSender = prev && prev.sender?.userId === m.sender?.userId && prev.senderChatId === m.senderChatId && m.date - prev.date < 600
+            return (
+              <div
+                key={m.rowid}
+                data-rowid={m.rowid}
+                data-near={m.rowid === nearRowid ? '' : undefined}
+                className={cx(!sameSender && 'mt-1.5', m.rowid === focus && 'animate-pulse bg-amber-300/30')}
+              >
+                <MessageBubble msg={m} showSender={!sameSender} isGroup={isGroup} avatars={avatars} />
               </div>
-            )}
-            <div
-              data-rowid={m.rowid}
-              data-near={m.rowid === nearRowid ? '' : undefined}
-              className={cx(!sameSender && 'mt-1.5', m.rowid === focus && 'animate-pulse bg-amber-300/30')}
-            >
-              <MessageBubble msg={m} showSender={!sameSender} isGroup={isGroup} avatars={avatars} />
-            </div>
-          </Fragment>
-        )
-      })}
+            )
+          })}
+        </section>
+      ))}
     </>
   )
 }

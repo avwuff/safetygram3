@@ -42,7 +42,7 @@
   --m-head-4: var(--m-lilac-soft);
   --m-head-5: var(--m-orange-soft);
   --m-head-text: var(--m-text);
-  --m-confetti: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='240' height='240'%3E%3Cg opacity='.55' fill='none' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='32' cy='36' r='9' fill='%23ff5fa2'/%3E%3Cpath d='M152 18l18 30h-36z' fill='%23ffcd3c'/%3E%3Cpath d='M58 156q10-14 20 0t20 0t20 0' stroke='%233d5afe' stroke-width='4'/%3E%3Cg fill='%231b1530'%3E%3Ccircle cx='190' cy='118' r='2'/%3E%3Ccircle cx='200' cy='118' r='2'/%3E%3Ccircle cx='210' cy='118' r='2'/%3E%3Ccircle cx='190' cy='128' r='2'/%3E%3Ccircle cx='200' cy='128' r='2'/%3E%3Ccircle cx='210' cy='128' r='2'/%3E%3C/g%3E%3Crect x='98' y='78' width='15' height='15' fill='%231fc7b0' transform='rotate(25 105 85)'/%3E%3Ccircle cx='196' cy='204' r='10' stroke='%23ff8a5b' stroke-width='4'/%3E%3Cpath d='M18 214l8-10 8 10 8-10 8 10' stroke='%23b49cff' stroke-width='4'/%3E%3Cpath d='M118 196v14M111 203h14' stroke='%231b1530' stroke-width='3'/%3E%3Cpath d='M30 96h22' stroke='%231b1530' stroke-width='3'/%3E%3C/g%3E%3C/svg%3E");
+  --m-confetti: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='600' height='600'%3E%3Cg opacity='.55' fill='none' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='46' cy='58' r='10' fill='%23ff5fa2'/%3E%3Cpath d='M228 34l17 28h-34z' fill='%23ffcd3c'/%3E%3Cpath d='M372 92q9-13 18 0t18 0t18 0t18 0' stroke='%233d5afe' stroke-width='4'/%3E%3Crect x='520' y='40' width='14' height='14' fill='%231fc7b0' transform='rotate(18 527 47)'/%3E%3Ccircle cx='130' cy='176' r='7' stroke='%23ff8a5b' stroke-width='3.5'/%3E%3Cg fill='%231b1530'%3E%3Ccircle cx='292' cy='190' r='2'/%3E%3Ccircle cx='302' cy='190' r='2'/%3E%3Ccircle cx='312' cy='190' r='2'/%3E%3Ccircle cx='292' cy='200' r='2'/%3E%3Ccircle cx='302' cy='200' r='2'/%3E%3Ccircle cx='312' cy='200' r='2'/%3E%3C/g%3E%3Cpath d='M472 212l7-9 7 9 7-9 7 9' stroke='%23b49cff' stroke-width='3.5'/%3E%3Cpath d='M30 300q11-15 22 0t22 0' stroke='%23ff5fa2' stroke-width='4'/%3E%3Crect x='196' y='268' width='22' height='9' rx='2' fill='%233d5afe' transform='rotate(-30 207 272)'/%3E%3Cpath d='M356 316v14M349 323h14' stroke='%231b1530' stroke-width='3'/%3E%3Ccircle cx='560' cy='330' r='12' fill='%23ffcd3c'/%3E%3Cpath d='M96 420l20 6-15 14z' fill='%231fc7b0'/%3E%3Ccircle cx='262' cy='446' r='15' stroke='%23b49cff' stroke-width='4'/%3E%3Cpath d='M418 430h26' stroke='%231b1530' stroke-width='3'/%3E%3Cpath d='M500 470q10-14 20 0t20 0t20 0' stroke='%23ff8a5b' stroke-width='4'/%3E%3Cpath d='M40 540h0M54 540h0M68 540h0' stroke='%231b1530' stroke-width='4'/%3E%3Ccircle cx='176' cy='560' r='6' fill='%23ff5fa2'/%3E%3Cpath d='M330 548l14 22h-28z' fill='%23ff8a5b' transform='rotate(14 330 559)'/%3E%3Crect x='452' y='552' width='12' height='12' stroke='%233d5afe' stroke-width='3' transform='rotate(35 458 558)'/%3E%3Cpath d='M148 92a12 12 0 0 1 24 0' stroke='%231fc7b0' stroke-width='4'/%3E%3C/g%3E%3C/svg%3E");
   --m-confetti-body: 0.45;
 
   /* Re-tint the Tailwind greys and the brand colour the pages use directly. */
@@ -114,7 +114,7 @@
   z-index: -1;
   pointer-events: none;
   background-image: var(--m-confetti);
-  background-size: 240px;
+  background-size: 600px;
   opacity: var(--m-confetti-body);
 }
 :root[data-theme='memphis'] ::selection {
@@ -428,37 +428,10 @@
 /* ---- shell: sidebar, top bar, toasts */
 
 :root[data-theme='memphis'] .m-sidebar {
-  position: relative;
-  overflow: hidden;
   border-right: 3px solid var(--m-line);
   background: var(--m-card);
 }
-/* A big half-circle and some stripes peeking in at the bottom. */
-:root[data-theme='memphis'] .m-sidebar::before {
-  content: '';
-  position: absolute;
-  left: -50px;
-  bottom: -96px;
-  width: 150px;
-  height: 150px;
-  border: 3px solid var(--m-line);
-  border-radius: 50%;
-  background: var(--m-teal);
-}
-:root[data-theme='memphis'] .m-sidebar::after {
-  content: '';
-  position: absolute;
-  right: 14px;
-  bottom: 22px;
-  width: 64px;
-  height: 30px;
-  background: repeating-linear-gradient(-55deg, var(--m-pink) 0 5px, transparent 5px 11px);
-}
-:root[data-theme='memphis'] .m-nav {
-  position: relative;
-  z-index: 1;
-  padding-bottom: 64px;
-}
+
 :root[data-theme='memphis'] .m-logo {
   font-size: 1.4rem;
   font-weight: 800;
@@ -660,7 +633,7 @@
 :root[data-theme='memphis'] .chat-bg {
   background-color: var(--m-paper);
   background-image: linear-gradient(var(--m-veil), var(--m-veil)), var(--m-confetti);
-  background-size: auto, 240px;
+  background-size: auto, 600px;
 }
 :root[data-theme='memphis'] .m-day {
   border: 2px solid var(--m-ink);
