@@ -97,7 +97,7 @@ export class Queries {
       .prepare(
         `SELECT mm.message_rowid, mm.role, md.id, md.kind, md.state, md.mime, md.size, md.width, md.height, md.duration, md.file_name, md.tg_unique_id
          FROM message_media mm JOIN media md ON md.id = mm.media_id
-         WHERE mm.message_rowid IN (SELECT value FROM json_each(?))
+         WHERE mm.message_rowid IN (SELECT value FROM json_each(?)) AND mm.role <> 'previous' -- replaced by an edit: shown in its history
          ORDER BY mm.message_rowid, md.state = 'stored' DESC, mm.media_id`, // one with a file first: it is the one shown
       )
       .all(JSON.stringify(rowids)) as {
@@ -243,14 +243,54 @@ export class Queries {
   }
 
   messageVersions(rowid: number): MessageVersionDTO[] {
-    return (
-      this.db.prepare('SELECT version_at, text, source_id FROM message_versions WHERE message_rowid = ? ORDER BY version_at').all(rowid) as {
-        version_at: number
-        text: string | null
-        source_id: number
-      }[]
-    ).map((v) => ({ versionAt: v.version_at, text: v.text, sourceId: v.source_id }))
+    const rows = this.db
+      .prepare('SELECT version_at, text, source_id, media_json FROM message_versions WHERE message_rowid = ? ORDER BY version_at')
+      .all(rowid) as { version_at: number; text: string | null; source_id: number; media_json: string | null }[]
+    const ids = [...new Set(rows.flatMap((v) => (v.media_json ? (JSON.parse(v.media_json) as number[]) : [])))]
+    const byId = new Map(this.mediaByIds(ids).map((m) => [m.id, m]))
+    return rows.map((v) => ({
+      versionAt: v.version_at,
+      text: v.text,
+      sourceId: v.source_id,
+      media: v.media_json ? (JSON.parse(v.media_json) as number[]).flatMap((id) => byId.get(id) ?? []) : null,
+    }))
   }
+
+  private mediaByIds(ids: number[]): MediaDTO[] {
+    if (!ids.length) return []
+    return (
+      this.db
+        .prepare(
+          `SELECT id, kind, state, mime, size, width, height, duration, file_name, tg_unique_id FROM media WHERE id IN (SELECT value FROM json_each(?))`,
+        )
+        .all(JSON.stringify(ids)) as {
+        id: number
+        kind: string
+        state: MediaState
+        mime: string | null
+        size: number | null
+        width: number | null
+        height: number | null
+        duration: number | null
+        file_name: string | null
+        tg_unique_id: string | null
+      }[]
+    ).map((r) => ({
+      id: r.id,
+      role: 'main',
+      kind: r.kind,
+      state: r.state,
+      mime: r.mime,
+      size: r.size,
+      width: r.width,
+      height: r.height,
+      duration: r.duration,
+      fileName: r.file_name,
+      url: r.state === 'stored' ? `/media/${r.id}` : null,
+      ref: r.tg_unique_id,
+    }))
+  }
+
 
   messageSources(rowid: number): { id: number; kind: string; label: string | null }[] {
     return this.db

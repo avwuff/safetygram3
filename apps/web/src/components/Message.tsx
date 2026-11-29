@@ -224,24 +224,55 @@ function Extra({ msg }: { msg: MessageDTO }) {
 
 function HistoryModal({ msg, onClose }: { msg: MessageDTO; onClose: () => void }) {
   const q = useQuery({
-    queryKey: ['history', msg.rowid],
+    queryKey: ['history', msg.rowid, msg.editCount],
     queryFn: () => api.get<{ versions: MessageVersionDTO[]; sources: { id: number; kind: string; label: string | null }[] }>(`/api/messages/${msg.rowid}/history`),
   })
+  const versions = q.data?.versions ?? []
   return (
-    <Modal open onClose={onClose} title="Message history">
+    <Modal open onClose={onClose} title={`Edit history${versions.length > 1 ? ` (${versions.length - 1} edit${versions.length > 2 ? 's' : ''})` : ''}`}>
       {q.isPending ? (
         <Spinner />
       ) : (
         <div className="space-y-4">
+          <ErrorBox error={q.error} />
           <ol className="space-y-3">
-            {q.data?.versions.map((v, i) => (
-              <li key={v.versionAt} className="rounded-lg bg-zinc-50 p-3 text-sm dark:bg-zinc-800/60">
-                <div className="mb-1 text-xs text-zinc-500">
-                  {i === 0 ? 'Original' : `Edit ${i}`} · {fmtFull(v.versionAt)}
-                </div>
-                <div className="whitespace-pre-wrap">{v.text ?? <em className="opacity-60">(no text)</em>}</div>
-              </li>
-            ))}
+            {versions.map((v, i) => {
+              const current = i === versions.length - 1
+              return (
+                <li
+                  key={v.versionAt}
+                  className={cx('rounded-lg p-3 text-sm', current ? 'bg-zinc-50 ring-1 ring-zinc-200 dark:bg-zinc-800/60 dark:ring-zinc-700' : 'bg-amber-50 dark:bg-amber-900/30')}
+                >
+                  <div className="mb-1 flex flex-wrap items-center gap-x-2 text-xs text-zinc-500">
+                    <span className="font-medium text-zinc-700 dark:text-zinc-300">{i === 0 ? 'Original' : `Edit ${i}`}</span>
+                    {current && <Badge tone="blue">current</Badge>}
+                    <span>
+                      {i === 0 ? 'sent' : 'edited'} {fmtFull(v.versionAt)}
+                    </span>
+                  </div>
+                  {v.media && v.media.length > 0 && (
+                    <div className="mb-2 flex flex-wrap gap-2">
+                      {v.media.map((m) =>
+                        m.url && (m.kind === 'photo' || m.mime?.startsWith('image/')) ? (
+                          <Photo key={m.id} media={m} caption={v.text} style={{ maxHeight: '10rem' }} />
+                        ) : m.url && m.mime?.startsWith('video/') ? (
+                          <video key={m.id} src={m.url} controls preload="metadata" className="max-h-40 rounded-lg bg-black" />
+                        ) : m.url ? (
+                          <a key={m.id} href={downloadUrl(m)} className="flex items-center gap-2 rounded-lg bg-black/5 px-3 py-2 text-xs hover:bg-black/10 dark:bg-white/5">
+                            <Download className="size-4" /> {m.fileName ?? m.kind}
+                          </a>
+                        ) : (
+                          <span key={m.id} className="rounded-lg bg-black/5 px-3 py-2 text-xs opacity-70 dark:bg-white/5">
+                            {m.fileName ?? m.kind}: {STATE_LABEL[m.state] ?? m.state}
+                          </span>
+                        ),
+                      )}
+                    </div>
+                  )}
+                  <div className="whitespace-pre-wrap">{v.text ?? <em className="opacity-60">(no text)</em>}</div>
+                </li>
+              )
+            })}
           </ol>
           <div className="text-xs text-zinc-500">
             Seen in: {q.data?.sources.map((s) => (s.kind === 'live' ? 'live session' : s.label || s.kind)).join(', ')}
@@ -255,6 +286,7 @@ function HistoryModal({ msg, onClose }: { msg: MessageDTO; onClose: () => void }
 export function MessageBubble({ msg, showSender, isGroup, avatars = false }: { msg: MessageDTO; showSender: boolean; isGroup: boolean; avatars?: boolean }) {
   const [history, setHistory] = useState(false)
   const deleted = msg.deletedAt !== null
+  const edited = msg.editCount > 0
   const own = msg.isOutgoing
   if (msg.kind === 'service') {
     return (
@@ -288,11 +320,31 @@ export function MessageBubble({ msg, showSender, isGroup, avatars = false }: { m
       <div
         className={cx(
           'relative max-w-[min(36rem,85%)] rounded-2xl text-[15px] leading-snug shadow-sm',
-          bare ? 'bg-transparent shadow-none' : own ? 'bg-[#e1f7d5] dark:bg-[#2b5278]' : 'bg-white dark:bg-zinc-800',
+          bare
+            ? 'bg-transparent shadow-none'
+            : edited
+              ? 'bg-amber-100 dark:bg-amber-900/50' // edited: its earlier versions are kept
+              : own
+                ? 'bg-[#e1f7d5] dark:bg-[#2b5278]'
+                : 'bg-white dark:bg-zinc-800',
           !bare && 'px-3 py-1.5',
           deleted && 'ring-2 ring-red-500/70',
         )}
       >
+        {edited && (
+          <button
+            type="button"
+            onClick={() => setHistory(true)}
+            className={cx(
+              'absolute -top-2 z-10 flex size-6 items-center justify-center rounded-full bg-amber-400 text-amber-950 shadow ring-2 ring-white hover:bg-amber-300 dark:ring-zinc-900',
+              own ? '-left-2' : '-right-2',
+            )}
+            title={`Edited${msg.editCount > 1 ? ` ${msg.editCount} times` : ''}: show the earlier versions`}
+            aria-label="Show the earlier versions"
+          >
+            <History className="size-3.5" />
+          </button>
+        )}
         {showSender && isGroup && !own && (
           <Link to={msg.sender ? `/people/${msg.sender.userId}` : '#'} className="mb-0.5 block text-sm font-semibold text-brand-600 hover:underline dark:text-brand-100">
             {senderName}
@@ -323,7 +375,7 @@ export function MessageBubble({ msg, showSender, isGroup, avatars = false }: { m
         )}
         <div className={cx('mt-0.5 flex items-center justify-end gap-1.5 text-[11px]', bare ? 'text-zinc-600 dark:text-zinc-400' : 'opacity-60')}>
           {msg.editCount > 0 && (
-            <button onClick={() => setHistory(true)} className="inline-flex items-center gap-0.5 hover:underline" title="Show edit history">
+            <button onClick={() => setHistory(true)} className="inline-flex items-center gap-0.5 font-medium text-amber-700 hover:underline dark:text-amber-300" title="Show the earlier versions">
               <History className="size-3" /> edited{msg.editCount > 1 ? ` ×${msg.editCount}` : ''}
             </button>
           )}

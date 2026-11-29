@@ -695,21 +695,23 @@ export class MergeEngine {
    * Record a text version if it is new for this message. Returns true when a
    * version was added. `versionAt` is unix ms.
    */
-  addVersion(rowid: number, sourceId: number, text: string | null, versionAt: number, raw: unknown): boolean {
+  addVersion(rowid: number, sourceId: number, text: string | null, versionAt: number, raw: unknown, mediaIds?: number[]): boolean {
     const versions = this.s('SELECT version_at, text FROM message_versions WHERE message_rowid = ? ORDER BY version_at').all(rowid) as {
       version_at: number
       text: string | null
     }[]
     const norm = normalizeText(text)
-    if (versions.some((v) => normalizeText(v.text) === norm)) return false
+    // Same text: not new, unless the files changed.
+    if (!mediaIds && versions.some((v) => normalizeText(v.text) === norm)) return false
     let at = versionAt
     while (versions.some((v) => v.version_at === at)) at++
-    this.s('INSERT INTO message_versions (message_rowid, version_at, text, raw, source_id) VALUES (?, ?, ?, ?, ?)').run(
+    this.s('INSERT INTO message_versions (message_rowid, version_at, text, raw, source_id, media_json) VALUES (?, ?, ?, ?, ?, ?)').run(
       rowid,
       at,
       text,
       packJson(raw),
       sourceId,
+      mediaIds ? JSON.stringify(mediaIds) : null,
     )
     versions.push({ version_at: at, text })
     versions.sort((a, b) => a.version_at - b.version_at)
@@ -740,10 +742,31 @@ export class MergeEngine {
       ) as { id: number } | undefined
       if (!row) return null
       const versionAt = rec.editDate ? rec.editDate * 1000 : this.clock()
-      const versionAdded = this.addVersion(row.id, sourceId, rec.text, versionAt, rec.raw)
+      const refs = rec.media.map((ref) => ({ ref, mediaId: this.registerMedia(accountId, ref).mediaId }))
+      // The edit replaced the files (not just the caption): keep the old ones with the version that showed them.
+      const mains = (ids: number[]) => [...new Set(ids)].sort((a, b) => a - b)
+      const had = mains(
+        (this.s("SELECT media_id AS id FROM message_media WHERE message_rowid = ? AND role = 'main'").all(row.id) as { id: number }[]).map((r) => r.id),
+      )
+      const now = mains(refs.filter((r) => r.ref.role === 'main').map((r) => r.mediaId))
+      const replaced = had.length > 0 && now.length > 0 && JSON.stringify(had) !== JSON.stringify(now)
+      if (replaced) {
+        // Every version so far that didn't say otherwise showed these.
+        this.s('UPDATE message_versions SET media_json = ? WHERE message_rowid = ? AND media_json IS NULL').run(JSON.stringify(had), row.id)
+        const keep = new Set(now)
+        for (const role of ['main', 'thumbnail', 'cover']) {
+          const old = (this.s('SELECT media_id AS id FROM message_media WHERE message_rowid = ? AND role = ?').all(row.id, role) as { id: number }[]).filter(
+            (r) => !keep.has(r.id),
+          )
+          for (const o of old) {
+            this.s("INSERT OR IGNORE INTO message_media (message_rowid, media_id, role) VALUES (?, ?, 'previous')").run(row.id, o.id)
+            this.s('DELETE FROM message_media WHERE message_rowid = ? AND media_id = ? AND role = ?').run(row.id, o.id, role)
+          }
+        }
+      }
+      const versionAdded = this.addVersion(row.id, sourceId, rec.text, versionAt, rec.raw, replaced ? now : undefined)
       const mediaIds: number[] = []
-      for (const ref of rec.media) {
-        const { mediaId } = this.registerMedia(accountId, ref)
+      for (const { ref, mediaId } of refs) {
         if (this.s('INSERT OR IGNORE INTO message_media (message_rowid, media_id, role) VALUES (?, ?, ?)').run(row.id, mediaId, ref.role).changes)
           mediaIds.push(mediaId)
       }
