@@ -1,7 +1,7 @@
 import { useQueryClient } from '@tanstack/react-query'
 import { ArchiveRestore, Bell, Gauge, LogOut, Menu, MessagesSquare, Search, Settings, ShieldCheck, Trash2, UserRound, Users, Wrench, X } from 'lucide-react'
-import { useState } from 'react'
-import { Link, NavLink, Outlet, useLocation } from 'react-router'
+import { useLayoutEffect, useRef, useState } from 'react'
+import { Link, NavLink, Outlet, useLocation, useNavigationType } from 'react-router'
 import { api } from '../lib/api'
 import { useAppState } from '../lib/state'
 import { useTheme } from '../lib/theme'
@@ -84,6 +84,13 @@ export function Layout() {
   // The chat view fills the window; a chat's info page is an ordinary page.
   const fullBleed = loc.pathname.startsWith('/chats') && !loc.pathname.endsWith('/info')
 
+  // A new page starts at the top; Back and Forward leave it to the page to put its place back.
+  const mainRef = useRef<HTMLElement>(null)
+  const navType = useNavigationType()
+  useLayoutEffect(() => {
+    if (navType !== 'POP' && mainRef.current) mainRef.current.scrollTop = 0
+  }, [loc.pathname, navType])
+
   return (
     <div className="flex h-full">
       <aside className="m-sidebar hidden w-56 shrink-0 border-r border-zinc-200 bg-white lg:block dark:border-zinc-800 dark:bg-zinc-900">{sidebar}</aside>
@@ -103,7 +110,7 @@ export function Layout() {
           {theme === 'memphis' ? <Shapes small /> : <ShieldCheck className="size-5 text-brand-600" />}
           <span className="m-logo font-semibold">Safetygram</span>
         </div>
-        <main className={cx('min-h-0 flex-1', fullBleed ? 'overflow-hidden' : 'overflow-y-auto')}>
+        <main ref={mainRef} className={cx('min-h-0 flex-1', fullBleed ? 'overflow-hidden' : 'overflow-y-auto')}>
           {fullBleed ? (
             <Outlet />
           ) : (

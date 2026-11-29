@@ -516,6 +516,8 @@ export class Queries {
   users(opts: {
     q?: string
     deletedOnly?: boolean
+    /** Only people with a logged one-to-one chat; counts are that chat's messages (both sides). */
+    privateOnly?: boolean
     sort?: PeopleSort
     limit?: number
     offset?: number
@@ -530,12 +532,16 @@ export class Queries {
       const like = `%${opts.q}%`
       args.push(like, opts.q.trim(), ...Array(PERSON_NAME_PARAMS).fill(like))
     }
+    const privateCount = `(SELECT coalesce(sum(c.message_count), 0) FROM chats c WHERE c.peer_user_id = u.user_id AND c.kind IN ('private', 'secret', 'bot'))`
+    if (opts.privateOnly) where.push(`${privateCount} > 0`)
     // Only people we have context for: personal chats, contacts, or senders of logged messages.
-    where.push(`(u.is_contact = 1 OR EXISTS (SELECT 1 FROM chats c WHERE c.peer_user_id = u.user_id)
+    else
+      where.push(`(u.is_contact = 1 OR EXISTS (SELECT 1 FROM chats c WHERE c.peer_user_id = u.user_id)
       OR EXISTS (SELECT 1 FROM messages m WHERE m.sender_user_id = u.user_id))`)
+    const count = opts.privateOnly ? privateCount : '(SELECT count(*) FROM messages m WHERE m.sender_user_id = u.user_id)'
     const rows = this.db
       .prepare(
-        `SELECT u.*, (SELECT count(*) FROM messages m WHERE m.sender_user_id = u.user_id) AS message_count,
+        `SELECT u.*, ${count} AS message_count,
            (SELECT count(*) FROM user_aliases a WHERE a.to_user_id = u.user_id) AS merged_count FROM users u
          WHERE ${where.join(' AND ')}
          ORDER BY ${PEOPLE_ORDER[opts.sort ?? (opts.deletedOnly ? 'deleted' : 'active')]}, u.user_id LIMIT ? OFFSET ?`,

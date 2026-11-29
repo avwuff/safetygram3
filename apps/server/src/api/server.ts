@@ -367,8 +367,8 @@ export async function buildServer({ svc, accounts, imports = new ImportManager(s
   // ------------------------------------------------------------------ people
 
   app.get('/api/users', async (req) => {
-    const qs = z.object({ q: z.string().optional(), deleted: flag, sort: z.enum(PEOPLE_SORTS).optional(), limit: optInt, offset: optInt }).parse(req.query)
-    return q.users({ q: qs.q, deletedOnly: qs.deleted, sort: qs.sort, limit: qs.limit, offset: qs.offset })
+    const qs = z.object({ q: z.string().optional(), deleted: flag, private: flag, sort: z.enum(PEOPLE_SORTS).optional(), limit: optInt, offset: optInt }).parse(req.query)
+    return q.users({ q: qs.q, deletedOnly: qs.deleted, privateOnly: qs.private, sort: qs.sort, limit: qs.limit, offset: qs.offset })
   })
 
   app.get('/api/users/:id', async (req) => {
