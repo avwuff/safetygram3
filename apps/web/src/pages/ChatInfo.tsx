@@ -30,14 +30,22 @@ const MESSAGE_KIND: Record<string, string> = {
 
 const day = (unixSec: number) => new Date(unixSec * 1000).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' })
 
-function Stat({ label, value, sub }: { label: string; value: string; sub?: string }) {
+/** An overview tile (the same as the dashboard's, so themes style it alike). */
+function Stat({ label, value, sub, c }: { label: string; value: string; sub?: string; c: number }) {
   return (
-    <div className="rounded-xl bg-white p-4 ring-1 ring-zinc-200 dark:bg-zinc-900 dark:ring-zinc-800">
-      <div className="text-xs font-medium text-zinc-500">{label}</div>
-      <div className="mt-1 text-xl font-semibold tabular-nums">{value}</div>
-      {sub && <div className="mt-0.5 text-xs text-zinc-500">{sub}</div>}
+    <div data-c={c} className="m-stat h-full rounded-xl bg-white p-4 ring-1 ring-zinc-200 dark:bg-zinc-900 dark:ring-zinc-800">
+      <div className="m-stat-label text-xs font-medium text-zinc-500">{label}</div>
+      <div className="m-stat-value mt-1 truncate text-2xl font-semibold tabular-nums">{value}</div>
+      {sub && <div className="m-stat-sub relative z-10 mt-0.5 truncate text-xs text-zinc-500">{sub}</div>}
     </div>
   )
+}
+
+/** "3 years" / "5 months" / "12 days". */
+function duration(days: number): string {
+  if (days >= 730) return `${(days / 365.25).toFixed(1)} years`
+  if (days >= 60) return `${Math.round(days / 30.44)} months`
+  return `${days} day${days === 1 ? '' : 's'}`
 }
 
 /** What is known about a group or channel: names over time, members, activity. */
@@ -60,7 +68,7 @@ export function ChatInfoPage() {
       <div className="flex items-center gap-4">
         <Avatar id={c.chatId} name={c.title} mediaId={c.photoMediaId} size={72} />
         <div className="min-w-0">
-          <h1 className="text-xl font-semibold">{c.title}</h1>
+          <h1 className="m-title text-xl font-semibold tracking-tight">{c.title}</h1>
           <div className="mt-1 flex flex-wrap items-center gap-2 text-sm text-zinc-500">
             <Badge>{KIND_LABEL[c.kind]}</Badge>
             <span>ID {c.chatId}</span>
@@ -81,13 +89,18 @@ export function ChatInfoPage() {
         </div>
       </div>
 
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
-        <Stat label="Messages" value={fmtNum(info.stats.messages)} sub={info.stats.activeDays ? `on ${fmtNum(info.stats.activeDays)} days` : undefined} />
-        <Stat label="Deleted" value={fmtNum(info.stats.deleted)} sub={info.stats.messages ? `${((info.stats.deleted / info.stats.messages) * 100).toFixed(1)}%` : undefined} />
-        <Stat label="Edited" value={fmtNum(info.stats.edited)} />
-        <Stat label="With media" value={fmtNum(info.stats.withMedia)} />
-        <Stat label="Members seen" value={fmtNum(info.memberCount)} sub={info.joins || info.leaves ? `${fmtNum(info.joins)} joins · ${fmtNum(info.leaves)} leaves` : undefined} />
-        <Stat label="Logged over" value={span ? `${fmtNum(span)} days` : '—'} />
+      <div className="grid grid-cols-2 gap-4 sm:grid-cols-3">
+        <Stat c={0} label="Messages" value={fmtNum(info.stats.messages)} sub={info.stats.activeDays ? `on ${fmtNum(info.stats.activeDays)} days` : undefined} />
+        <Stat
+          c={2}
+          label="Deleted"
+          value={fmtNum(info.stats.deleted)}
+          sub={info.stats.messages ? `${((info.stats.deleted / info.stats.messages) * 100).toFixed(1)}% of messages` : undefined}
+        />
+        <Stat c={1} label="Edited" value={fmtNum(info.stats.edited)} />
+        <Stat c={3} label="With media" value={fmtNum(info.stats.withMedia)} />
+        <Stat c={5} label="Members seen" value={fmtNum(info.memberCount)} sub={info.joins || info.leaves ? `${fmtNum(info.joins)} joins · ${fmtNum(info.leaves)} leaves` : undefined} />
+        <Stat c={6} label="Logged over" value={span ? duration(span) : '—'} />
       </div>
 
       <Card title="Timeline">
@@ -129,10 +142,10 @@ export function ChatInfoPage() {
                 <Link to={`${chatUrl}?at=${Math.floor(new Date(y.year, 0, 1).getTime() / 1000)}`} className="w-12 shrink-0 tabular-nums hover:underline">
                   {y.year}
                 </Link>
-                <div className="h-4 flex-1 overflow-hidden rounded bg-zinc-100 dark:bg-zinc-800">
+                <div className="m-bar h-4 flex-1 overflow-hidden rounded bg-zinc-100 dark:bg-zinc-800">
                   <div className="flex h-full" style={{ width: `${(y.count / maxYear) * 100}%` }}>
-                    <div className="h-full bg-brand-500" style={{ width: `${((y.count - y.deleted) / y.count) * 100}%` }} />
-                    <div className="h-full bg-red-400" style={{ width: `${(y.deleted / y.count) * 100}%` }} title={`${fmtNum(y.deleted)} deleted`} />
+                    <div className="m-bar-fill h-full bg-brand-500" style={{ width: `${((y.count - y.deleted) / y.count) * 100}%` }} />
+                    <div className="m-bar-del h-full bg-red-400" style={{ width: `${(y.deleted / y.count) * 100}%` }} title={`${fmtNum(y.deleted)} deleted`} />
                   </div>
                 </div>
                 <span className="w-28 shrink-0 text-right text-xs text-zinc-500 tabular-nums">
@@ -169,7 +182,7 @@ export function ChatInfoPage() {
                             )}
                           </div>
                           <div className="text-xs text-zinc-500">
-                            {i === 0 ? 'First seen' : prev?.title !== t.title ? 'Renamed by' : photoChanged ? 'New photo by' : 'Seen'} {fmtFull(t.observedAt)} · {t.source}
+                            {i === 0 ? 'First seen' : prev?.title !== t.title ? 'Renamed, seen' : photoChanged ? 'New photo, seen' : 'Seen'} {fmtFull(t.observedAt)} · {t.source}
                           </div>
                         </div>
                       </li>
@@ -180,11 +193,11 @@ export function ChatInfoPage() {
               {info.renames.length > 0 && (
                 <div>
                   <div className="mb-1 text-xs font-medium text-zinc-500">Renames announced in the chat</div>
-                  <ul className="space-y-1 text-sm">
+                  <ul className="space-y-2 text-sm">
                     {info.renames.map((r, i) => (
-                      <li key={i} className="flex flex-wrap items-baseline gap-x-2">
-                        <span className="text-xs whitespace-nowrap text-zinc-500">{fmtFull(r.date * 1000)}</span>
-                        <span>
+                      <li key={i}>
+                        <div className="text-xs text-zinc-500">{fmtFull(r.date * 1000)}</div>
+                        <div>
                           {r.by ? (
                             <Link to={`/people/${r.by.userId}`} className="font-medium hover:underline">
                               {r.by.displayName}
@@ -193,7 +206,7 @@ export function ChatInfoPage() {
                             'Someone'
                           )}{' '}
                           renamed it to <span className="font-medium">“{r.title}”</span>
-                        </span>
+                        </div>
                       </li>
                     ))}
                   </ul>
@@ -233,7 +246,13 @@ export function ChatInfoPage() {
 
       <Card
         title={`Members seen (${fmtNum(info.memberCount)})`}
-        actions={info.members.length > 10 ? <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Find a member" className="w-48" /> : undefined}
+        actions={
+          info.members.length > 10 ? (
+            <div className="w-56 shrink-0">
+              <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Find a member" />
+            </div>
+          ) : undefined
+        }
       >
         {info.members.length === 0 ? (
           <Empty title="No one seen sending messages here" />
