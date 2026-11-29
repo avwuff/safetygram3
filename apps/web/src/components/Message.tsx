@@ -6,6 +6,7 @@ import { Link } from 'react-router'
 import { api } from '../lib/api'
 import { DELETED_HOW, fmtBytes, fmtDuration, fmtFull, fmtTime } from '../lib/format'
 import { downloadUrl, PhotoViewer } from './MediaViewer'
+import { RichMessage } from './RichMessage'
 import { Avatar, Badge, Button, cx, ErrorBox, Modal, Spinner } from './ui'
 
 const URL_RE = /(https?:\/\/[^\s<]+[^\s<.,:;"')\]!?])/g
@@ -52,7 +53,7 @@ const STATE_LABEL: Record<string, string> = {
   unavailable: 'No longer available on Telegram',
 }
 
-function MediaPlaceholder({ m, label, rowid }: { m: MediaDTO; label: string; rowid: number }) {
+export function MediaPlaceholder({ m, label, rowid }: { m: MediaDTO; label: string; rowid: number }) {
   const qc = useQueryClient()
   const fetchNow = useMutation({
     mutationFn: () => api.post<{ queued: boolean }>(`/api/media/${m.id}/fetch`),
@@ -118,7 +119,7 @@ function MediaPlaceholder({ m, label, rowid }: { m: MediaDTO; label: string; row
   )
 }
 
-function Photo({ media, caption, style }: { media: MediaDTO; caption: string | null; style?: CSSProperties }) {
+export function Photo({ media, caption, style }: { media: MediaDTO; caption: string | null; style?: CSSProperties }) {
   const [open, setOpen] = useState(false)
   return (
     <>
@@ -308,13 +309,14 @@ export function MessageBubble({ msg, showSender, isGroup, avatars = false }: { m
             <Reply className="size-3" /> reply
           </div>
         )}
-        {msg.media.length > 0 && (
+        {msg.kind === 'rich' && <RichMessage msg={msg} />}
+        {msg.media.length > 0 && msg.kind !== 'rich' && (
           <div className={cx(msg.text && 'mb-1')}>
             <MediaView msg={msg} />
           </div>
         )}
         <Extra msg={msg} />
-        {msg.text && msg.kind !== 'sticker' && (
+        {msg.text && msg.kind !== 'sticker' && msg.kind !== 'rich' && (
           <div className="break-words whitespace-pre-wrap">
             <Linkified text={msg.text} />
           </div>

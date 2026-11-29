@@ -461,6 +461,37 @@ export class MergeEngine {
     })
   }
 
+  /**
+   * Replace a stored message's content with `rec`'s, as if it had been
+   * understood that way from the start (no edit is recorded): for a message
+   * type that wasn't supported when it was saved, or one Telegram first sent
+   * shortened. Its files are linked as usual.
+   */
+  reinterpret(accountId: number, sourceId: number, rec: MessageRecord): MessageResult | null {
+    return tx(this.db, () => {
+      const row = this.s('SELECT id, text, sender_user_id, sender_chat_id, date FROM messages WHERE account_id = ? AND chat_id = ? AND message_id = ?').get(
+        accountId,
+        rec.chatId,
+        rec.messageId,
+      ) as { id: number; text: string | null; sender_user_id: number | null; sender_chat_id: number | null; date: number } | undefined
+      if (!row) return null
+      const sender = row.sender_user_id ?? row.sender_chat_id ?? null
+      this.s(
+        `UPDATE messages SET kind = ?, text = ?, search_text = ?, extra_json = ?, raw = coalesce(?, raw), fingerprint = ? WHERE id = ?`,
+      ).run(
+        rec.kind,
+        rec.text,
+        rec.text,
+        rec.extra ? JSON.stringify(rec.extra) : null,
+        packJson(rec.raw),
+        messageFingerprint(rec.chatId, row.date, sender, rec.text, rec.kind),
+        row.id,
+      )
+      this.s('UPDATE message_versions SET text = ? WHERE message_rowid = ? AND text IS ?').run(rec.text, row.id, row.text)
+      return this.upsertMessage(accountId, sourceId, { ...rec, date: row.date, versionless: true })
+    })
+  }
+
   private findExisting(accountId: number, rec: MessageRecord, sender: number | null): { id: number; message_id: number | null } | null {
     if (rec.messageId !== null) {
       const row = this.s('SELECT id, message_id FROM messages WHERE account_id = ? AND chat_id = ? AND message_id = ?').get(

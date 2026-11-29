@@ -8,7 +8,7 @@ import { WipeDetector } from '../detect/wipe.ts'
 import { isSyntheticChat } from '../ingest/consolidate.ts'
 import type { Logger } from '../log.ts'
 import type { Services } from '../services.ts'
-import { errMessage, now, sleep } from '../util.ts'
+import { errMessage, now, sleep, unpackJson } from '../util.ts'
 import { normalizeChat, normalizeContent, normalizeMessage, normalizeUser, statusSeenAt } from './normalize.ts'
 import { type FileLookup, FileMismatchError, StaleFileRefError } from '../media/service.ts'
 import { createLanes, type Lanes, stopLanes } from './ratelimit.ts'
@@ -264,6 +264,7 @@ export class AccountRuntime {
       }
     }
     this.log.info({ chats: this.chatKinds.size }, 'chat list loaded')
+    this.upgradeRichMessages()
     this.scheduleBackgroundJobs()
   }
 
@@ -411,6 +412,7 @@ export class AccountRuntime {
       { accountId: this.id, chatId: m.chat_id, chatKind: kind, messageKind: rec.kind, selfDestructing: rec.selfDestructing },
       res.mediaIds,
     )
+    this.completeIfShort(m.chat_id, m.id, m.content)
     if (res.inserted) {
       this.log.debug({ chatId: m.chat_id, messageId: m.id, kind: rec.kind }, 'message logged')
       this.svc.bus.emit({ type: 'message', accountId: this.id, chatId: m.chat_id })
@@ -421,9 +423,61 @@ export class AccountRuntime {
     const rec = normalizeContent(chatId, messageId, content, null)
     const res = this.svc.merge.applyEdit(this.id, this.sourceId, rec)
     if (!res) return
+    this.completeIfShort(chatId, messageId, content)
     const kind = this.kindOf(chatId)
     this.svc.media.handleMessageMedia({ accountId: this.id, chatId, chatKind: kind, messageKind: rec.kind }, res.mediaIds)
     if (res.versionAdded) this.svc.bus.emit({ type: 'message', accountId: this.id, chatId })
+  }
+
+  // ----------------------------------------------------------- rich messages
+
+  /** Telegram sends long rich messages shortened: fetch the rest and put it in place. */
+  private completeIfShort(chatId: number, messageId: number, content: Td.MessageContent): void {
+    if (content._ !== 'messageRichMessage' || content.message.is_full) return
+    void this.bg('history', { _: 'getFullRichMessage', chat_id: chatId, message_id: messageId }, 5)
+      .then((full) => this.reinterpret(chatId, messageId, { _: 'messageRichMessage', message: full }))
+      .catch((e) => {
+        if (!this.abort.signal.aborted) this.log.warn({ chatId, messageId, err: errMessage(e) }, 'could not get the full rich message')
+      })
+  }
+
+  /** Store `content` as what the message always said (no edit recorded). */
+  private reinterpret(chatId: number, messageId: number, content: Td.MessageContent): void {
+    const rec = normalizeContent(chatId, messageId, content, null)
+    const res = this.svc.merge.reinterpret(this.id, this.sourceId, rec)
+    if (!res) return
+    this.svc.media.handleMessageMedia({ accountId: this.id, chatId, chatKind: this.kindOf(chatId), messageKind: rec.kind }, res.mediaIds)
+    this.svc.bus.emit({ type: 'message', accountId: this.id, chatId })
+  }
+
+  /**
+   * Rich messages saved before they were supported (as "unsupported") are
+   * read again from what was saved of them; shortened ones are completed.
+   */
+  private upgradeRichMessages(): void {
+    const rows = this.svc.db
+      .prepare(
+        `SELECT chat_id, message_id, kind, raw FROM messages WHERE account_id = ? AND message_id IS NOT NULL AND (
+           (kind = 'other' AND json_extract(extra_json, '$.type') = 'messageRichMessage')
+           OR (kind = 'rich' AND json_extract(extra_json, '$.rich.partial')))`,
+      )
+      .all(this.id) as { chat_id: number; message_id: number; kind: string; raw: Buffer | null }[]
+    let upgraded = 0
+    for (const r of rows) {
+      try {
+        const raw = unpackJson<Td.message | Td.MessageContent>(r.raw)
+        const content = raw && '_' in raw && raw._ === 'message' ? raw.content : (raw as Td.MessageContent | null)
+        if (content?._ !== 'messageRichMessage') continue
+        if (r.kind === 'other') {
+          this.reinterpret(r.chat_id, r.message_id, content)
+          upgraded++
+        }
+        this.completeIfShort(r.chat_id, r.message_id, content)
+      } catch (e) {
+        this.log.warn({ chatId: r.chat_id, messageId: r.message_id, err: errMessage(e) }, 'could not read a saved rich message')
+      }
+    }
+    if (rows.length) this.log.info({ upgraded, found: rows.length }, 'rich messages upgraded')
   }
 
   // --------------------------------------------------------- tdlib queries
@@ -586,6 +640,7 @@ export class AccountRuntime {
             const rec = normalizeMessage(m)
             const res = this.svc.merge.upsertMessage(this.id, this.sourceId, rec)
             this.svc.media.handleMessageMedia({ accountId: this.id, chatId, chatKind: kind, messageKind: rec.kind }, res.mediaIds)
+            this.completeIfShort(m.chat_id, m.id, m.content)
             status.fetched++
             if (res.inserted) status.inserted++
             status.oldestDate = m.date

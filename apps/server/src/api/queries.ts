@@ -95,7 +95,7 @@ export class Queries {
     if (!rowids.length) return out
     const rows = this.db
       .prepare(
-        `SELECT mm.message_rowid, mm.role, md.id, md.kind, md.state, md.mime, md.size, md.width, md.height, md.duration, md.file_name
+        `SELECT mm.message_rowid, mm.role, md.id, md.kind, md.state, md.mime, md.size, md.width, md.height, md.duration, md.file_name, md.tg_unique_id
          FROM message_media mm JOIN media md ON md.id = mm.media_id
          WHERE mm.message_rowid IN (SELECT value FROM json_each(?))
          ORDER BY mm.message_rowid, md.state = 'stored' DESC, mm.media_id`, // one with a file first: it is the one shown
@@ -112,6 +112,7 @@ export class Queries {
       height: number | null
       duration: number | null
       file_name: string | null
+      tg_unique_id: string | null
     }[]
     for (const r of rows) {
       const list = out.get(r.message_rowid) ?? []
@@ -127,6 +128,7 @@ export class Queries {
         duration: r.duration,
         fileName: r.file_name,
         url: r.state === 'stored' ? `/media/${r.id}` : null,
+        ref: r.tg_unique_id,
       })
       out.set(r.message_rowid, list)
     }
