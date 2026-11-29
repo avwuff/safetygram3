@@ -242,6 +242,13 @@ export async function buildServer({ svc, accounts, imports = new ImportManager(s
     return { ...c, backfill, needsOwner: consolidate.needsOwner(p.account, c.chatId) }
   })
 
+  app.get('/api/chats/:account/:chat/info', async (req) => {
+    const p = z.object({ account: id, chat: id }).parse(req.params)
+    const info = q.chatInfo(p.account, p.chat)
+    if (!info) throw new NotFoundError('chat not found')
+    return info
+  })
+
   app.get('/api/chats/:account/:chat/messages', async (req) => {
     const p = z.object({ account: id, chat: id }).parse(req.params)
     const qs = z

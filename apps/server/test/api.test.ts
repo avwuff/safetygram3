@@ -64,6 +64,34 @@ describe('Queries', () => {
     expect(ids(q.messagePage(1, CHAT, { sender: CHAT, around: 1_700_000_000 + 12 * 60, limit: 4 }))).toEqual([9, 11, 13, 15])
   })
 
+  it('describes a group: titles over time, who renamed it, members and activity', () => {
+    const t = testServices()
+    const live = t.merge.liveSource(1)
+    const G = -100777
+    t.merge.observeUser(1, live, { userId: 41, userType: 'regular', firstName: 'Ann' })
+    t.merge.observeUser(1, live, { userId: 42, userType: 'regular', firstName: 'Ben' })
+    t.merge.observeChat(1, live, { chatId: G, kind: 'supergroup', title: 'Hikers' }, 1_600_000_000_000)
+    t.merge.observeChat(1, live, { chatId: G, kind: 'supergroup', title: 'Hikers' }, 1_600_000_500_000)
+    t.merge.observeChat(1, live, { chatId: G, kind: 'supergroup', title: 'Trail crew' }, 1_700_000_000_000)
+    const say = (n: number, from: number, date: number, over: Record<string, unknown> = {}) =>
+      t.merge.upsertMessage(1, live, { chatId: G, messageId: serverToTdMessageId(n), date, senderUserId: from, isOutgoing: false, kind: 'text', text: `m${n}`, media: [], ...over })
+    say(1, 41, 1_600_000_000)
+    say(2, 42, 1_650_000_000)
+    say(3, 41, 1_700_000_000)
+    say(4, 42, 1_700_000_100, { kind: 'service', text: 'changed the title to "Trail crew"', extra: { type: 'messageChatChangeTitle' } })
+    t.merge.markDeleted(1, G, [serverToTdMessageId(2)], 'live_event')
+    const info = new Queries(t.db, t.dir, t.settings).chatInfo(1, G)!
+    expect(info.titles.map((x) => x.title)).toEqual(['Hikers', 'Trail crew'])
+    expect(info.renames).toMatchObject([{ title: 'Trail crew', by: { userId: 42 } }])
+    expect(info.stats).toMatchObject({ messages: 4, deleted: 1, senders: 2 })
+    expect(info.firstMessageAt).toBe(1_600_000_000)
+    expect(info.members.map((m) => [m.person.userId, m.messages, m.deleted])).toEqual([
+      [41, 2, 0],
+      [42, 2, 1],
+    ])
+    expect(info.years.map((y) => y.year)).toEqual([2020, 2022, 2023])
+  })
+
   it('starts at the first message and pages forward', () => {
     const page = q.messagePage(1, CHAT, { start: true, limit: 6 })
     expect(page.messages.map((m) => m.messageId! / 2 ** 20)).toEqual([1, 2, 3, 4, 5, 6])
