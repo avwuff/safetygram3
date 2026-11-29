@@ -111,6 +111,44 @@ export interface ChatDTO {
   resolved: ResolvedPolicy
 }
 
+/** GET /api/chats/:account/:chat/info: what is known about a group or channel. */
+export interface ChatInfoDTO {
+  chat: ChatDTO
+  /** First noticed by Safetygram (unix ms). */
+  firstSeenAt: number
+  /** Unix seconds of the oldest and newest logged message. */
+  firstMessageAt: number | null
+  lastMessageAt: number | null
+  stats: {
+    messages: number
+    deleted: number
+    edited: number
+    /** Messages with a photo, video, file and so on. */
+    withMedia: number
+    /** People who sent at least one message. */
+    senders: number
+    /** Days with at least one message. */
+    activeDays: number
+  }
+  /** Messages by kind (text, photo, ...), most first. */
+  kinds: { kind: string; count: number }[]
+  /** Messages per year, oldest first. */
+  years: { year: number; count: number; deleted: number }[]
+  /** Telegram titles and photos over time, oldest first (each a change). */
+  titles: { observedAt: number; title: string | null; photoMediaId: number | null; source: string }[]
+  /** "changed the title to …" messages in the chat: who renamed it and when. */
+  renames: { date: number; title: string; by: IdentityDTO | null }[]
+  /** Everyone seen sending messages here, most messages first. */
+  members: { person: IdentityDTO; messages: number; deleted: number; firstAt: number; lastAt: number; isOwner: boolean }[]
+  /** Members seen in total (`members` may be cut short). */
+  memberCount: number
+  /** Joins and leaves seen as service messages. */
+  joins: number
+  leaves: number
+  /** Where the messages came from. */
+  sources: { kind: string; label: string | null; messages: number }[]
+}
+
 export type MediaState =
   | 'pending'
   | 'queued'

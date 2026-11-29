@@ -8,6 +8,7 @@ import { api, onUnauthorized } from './lib/api'
 import { AppStateProvider } from './lib/state'
 import { AccountsPage } from './pages/Accounts'
 import { AlertsPage } from './pages/Alerts'
+import { ChatInfoPage } from './pages/ChatInfo'
 import { ChatsPage } from './pages/Chats'
 import { DashboardPage } from './pages/Dashboard'
 import { DeletedPage } from './pages/Deleted'
@@ -34,6 +35,7 @@ export function App() {
           <Route index element={<DashboardPage />} />
           <Route path="chats" element={<ChatsPage />} />
           <Route path="chats/:account/:chat" element={<ChatsPage />} />
+          <Route path="chats/:account/:chat/info" element={<ChatInfoPage />} />
           <Route path="search" element={<SearchPage />} />
           <Route path="deleted" element={<DeletedPage />} />
           <Route path="alerts" element={<AlertsPage />} />

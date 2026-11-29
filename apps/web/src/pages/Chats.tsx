@@ -1,7 +1,7 @@
 import type { ChatDTO, ChatSenderDTO, MessageDTO, MessagePage, UserDetailDTO } from '@safetygram/shared'
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useVirtualizer } from '@tanstack/react-virtual'
-import { ArrowDownToLine, ArrowLeft, ArrowUpToLine, CalendarDays, DownloadCloud, Filter, Merge, MessagesSquare, Pencil, Search, SlidersHorizontal, Trash2, UserCheck, X } from 'lucide-react'
+import { ArrowDownToLine, ArrowLeft, ArrowUpToLine, CalendarDays, DownloadCloud, Filter, Info, Merge, MessagesSquare, Pencil, Search, SlidersHorizontal, Trash2, UserCheck, X } from 'lucide-react'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router'
 import { ChatPolicyModal } from '../components/ChatPolicy'
@@ -357,12 +357,16 @@ function ChatView({ accountId, chatId }: { accountId: number; chatId: number }) 
         </button>
         {c ? (
           <>
-            <Link to={c.peer ? `/people/${c.peer.userId}` : '#'}>
+            <Link to={c.peer ? `/people/${c.peer.userId}` : `/chats/${c.accountId}/${c.chatId}/info`} title={c.peer ? 'About this person' : 'About this chat'}>
               <Avatar id={c.chatId} name={c.title} mediaId={c.photoMediaId ?? c.peer?.photoMediaId} deleted={!!c.peer?.deletedAt} size={38} />
             </Link>
             <div className="min-w-0 flex-1">
               <div className="flex items-center gap-2">
-                <h2 className="m-chattitle truncate font-semibold">{c.title}</h2>
+                <h2 className="m-chattitle truncate font-semibold">
+                  <Link to={c.peer ? `/people/${c.peer.userId}` : `/chats/${c.accountId}/${c.chatId}/info`} className="hover:underline">
+                    {c.title}
+                  </Link>
+                </h2>
                 <Badge>{KIND_LABEL[c.kind]}</Badge>
                 {c.customTitle && <Badge title={c.telegramTitle ? `Telegram calls it “${c.telegramTitle}”` : 'A name you set'}>renamed</Badge>}
                 {c.wipedAt && (
@@ -396,6 +400,13 @@ function ChatView({ accountId, chatId }: { accountId: number; chatId: number }) 
                 <Button variant="ghost" size="sm" onClick={() => setOwnerOpen(true)} title="An import couldn't tell which messages here are yours" className="text-amber-600 dark:text-amber-400">
                   <UserCheck className="size-4" /> Which is me?
                 </Button>
+              )}
+              {isGroup && (
+                <Link to={`/chats/${c.accountId}/${c.chatId}/info`}>
+                  <Button variant="ghost" size="sm" title="About this chat: names over time, members, activity">
+                    <Info className="size-4" />
+                  </Button>
+                </Link>
               )}
               {isGroup && (
                 <Button variant="ghost" size="sm" onClick={() => setRenameOpen(true)} title="Rename this chat">

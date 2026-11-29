@@ -5,6 +5,7 @@ import type {
   IdentityDTO,
   MediaDTO,
   MediaState,
+  ChatInfoDTO,
   MessageDTO,
   MessagePage,
   MessageVersionDTO,
@@ -318,6 +319,87 @@ export class Queries {
       )
       .all(...args, Math.min(opts.limit ?? 200, 1000), opts.offset ?? 0) as ChatRow[]
     return rows.map((r) => this.toChat(r))
+  }
+
+  /** What is known about a chat (meant for groups and channels). */
+  chatInfo(accountId: number, chatId: number, memberLimit = 500): ChatInfoDTO | null {
+    const chat = this.chat(accountId, chatId)
+    if (!chat) return null
+    const c = chat.chatId
+    const one = <T>(sql: string, ...args: unknown[]) => this.db.prepare(sql).get(accountId, c, ...args) as T
+    const all = <T>(sql: string, ...args: unknown[]) => this.db.prepare(sql).all(accountId, c, ...args) as T[]
+    const row = one<{ first_seen_at: number }>('SELECT first_seen_at FROM chats WHERE account_id = ? AND chat_id = ?')
+    const s = one<{ n: number; del: number | null; ed: number | null; first: number | null; last: number | null; senders: number; days: number }>(
+      `SELECT count(*) AS n, sum(deleted_at IS NOT NULL) AS del, sum(edit_count > 0) AS ed, min(date) AS first, max(date) AS last,
+              count(DISTINCT sender_user_id) AS senders, count(DISTINCT date / 86400) AS days
+       FROM messages WHERE account_id = ? AND chat_id = ?`,
+    )
+    const withMedia = one<{ n: number }>(
+      `SELECT count(DISTINCT mm.message_rowid) AS n FROM messages m JOIN message_media mm ON mm.message_rowid = m.id AND mm.role = 'main'
+       WHERE m.account_id = ? AND m.chat_id = ?`,
+    ).n
+    const kinds = all<{ kind: string; count: number }>(
+      'SELECT kind, count(*) AS count FROM messages WHERE account_id = ? AND chat_id = ? GROUP BY kind ORDER BY count DESC',
+    )
+    const years = all<{ year: number; count: number; deleted: number }>(
+      `SELECT CAST(strftime('%Y', date, 'unixepoch') AS INTEGER) AS year, count(*) AS count, sum(deleted_at IS NOT NULL) AS deleted
+       FROM messages WHERE account_id = ? AND chat_id = ? GROUP BY year ORDER BY year`,
+    )
+    // Title and photo changes (a snapshot that changed neither is left out).
+    const snaps = all<{ observed_at: number; title: string | null; photo_media_id: number | null; kind: string; label: string | null }>(
+      `SELECT cs.observed_at, cs.title, cs.photo_media_id, s.kind, s.label FROM chat_snapshots cs LEFT JOIN sources s ON s.id = cs.source_id
+       WHERE cs.account_id = ? AND cs.chat_id = ? ORDER BY cs.observed_at`,
+    )
+    const titles: ChatInfoDTO['titles'] = []
+    for (const r of snaps) {
+      const prev = titles[titles.length - 1]
+      if (prev && prev.title === r.title && prev.photoMediaId === r.photo_media_id) continue
+      titles.push({ observedAt: r.observed_at, title: r.title, photoMediaId: r.photo_media_id, source: r.kind === 'live' ? 'live session' : (r.label ?? r.kind ?? 'unknown') })
+    }
+    const renameRows = all<{ date: number; text: string | null; extra_json: string | null; sender_user_id: number | null }>(
+      `SELECT date, text, extra_json, sender_user_id FROM messages WHERE account_id = ? AND chat_id = ? AND kind = 'service'
+         AND json_extract(extra_json, '$.type') = 'messageChatChangeTitle' ORDER BY date`,
+    )
+    const service = one<{ joins: number | null; leaves: number | null }>(
+      `SELECT sum(json_extract(extra_json, '$.type') IN ('messageChatAddMembers', 'messageChatJoinByLink', 'messageChatJoinByRequest')) AS joins,
+              sum(json_extract(extra_json, '$.type') = 'messageChatDeleteMember') AS leaves
+       FROM messages WHERE account_id = ? AND chat_id = ? AND kind = 'service'`,
+    )
+    const owner = (this.db.prepare('SELECT tg_user_id FROM accounts WHERE account_id = ?').get(accountId) as { tg_user_id: number | null } | undefined)?.tg_user_id ?? null
+    const memberRows = all<{ id: number; n: number; del: number; first: number; last: number }>(
+      `SELECT sender_user_id AS id, count(*) AS n, sum(deleted_at IS NOT NULL) AS del, min(date) AS first, max(date) AS last
+       FROM messages WHERE account_id = ? AND chat_id = ? AND sender_user_id IS NOT NULL
+       GROUP BY sender_user_id ORDER BY n DESC, sender_user_id LIMIT ?`,
+      memberLimit,
+    )
+    const people = this.dir.identities([...memberRows.map((r) => r.id), ...renameRows.flatMap((r) => (r.sender_user_id ? [r.sender_user_id] : []))])
+    const sources = all<{ kind: string; label: string | null; messages: number }>(
+      `SELECT s.kind, s.label, count(*) AS messages FROM messages m JOIN message_sources ms ON ms.message_rowid = m.id JOIN sources s ON s.id = ms.source_id
+       WHERE m.account_id = ? AND m.chat_id = ? GROUP BY s.id ORDER BY messages DESC`,
+    )
+    return {
+      chat,
+      firstSeenAt: row.first_seen_at,
+      firstMessageAt: s.first,
+      lastMessageAt: s.last,
+      stats: { messages: s.n, deleted: s.del ?? 0, edited: s.ed ?? 0, withMedia, senders: s.senders, activeDays: s.days },
+      kinds,
+      years,
+      titles,
+      renames: renameRows.map((r) => {
+        const extra = r.extra_json ? (JSON.parse(r.extra_json) as { title?: string }) : {}
+        const title = extra.title ?? /"(.*)"$/.exec(r.text ?? '')?.[1] ?? r.text ?? ''
+        return { date: r.date, title, by: r.sender_user_id ? (people.get(r.sender_user_id) ?? null) : null }
+      }),
+      members: memberRows.flatMap((r) => {
+        const person = people.get(r.id)
+        return person ? [{ person, messages: r.n, deleted: r.del, firstAt: r.first, lastAt: r.last, isOwner: r.id === owner }] : []
+      }),
+      memberCount: s.senders,
+      joins: service.joins ?? 0,
+      leaves: service.leaves ?? 0,
+      sources,
+    }
   }
 
   /** A chat; a merged-away chat id gives the chat it was merged into. */
