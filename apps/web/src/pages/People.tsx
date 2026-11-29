@@ -1,12 +1,13 @@
 import type { IdentityDTO, PeopleSort, UserDetailDTO } from '@safetygram/shared'
 import { useQuery } from '@tanstack/react-query'
 import { ArrowDown, ArrowUp, Ghost, Merge, Search, Users } from 'lucide-react'
-import { useState } from 'react'
-import { Link, useParams } from 'react-router'
+import { useLayoutEffect, useRef } from 'react'
+import { Link, useLocation, useParams, useSearchParams } from 'react-router'
 import { PersonActions } from '../components/Consolidate'
 import { Avatar, Badge, Card, cx, Empty, Input, Loading, PageHeader, Select, Tabs } from '../components/ui'
 import { api, qs } from '../lib/api'
 import { fmtAgo, fmtFull, fmtNum, KIND_LABEL } from '../lib/format'
+import { useRememberedScroll } from '../lib/memory'
 
 type Person = IdentityDTO & { lastActiveAt: number | null; messageCount: number; mergedCount: number }
 
@@ -19,22 +20,41 @@ const SORT_LABEL: Record<PeopleSort, string> = {
   name: 'Name (A–Z)',
 }
 
+type PeopleTab = 'all' | 'private' | 'deleted'
+const TABS: PeopleTab[] = ['all', 'private', 'deleted']
+
 export function PeoplePage() {
-  const [q, setQ] = useState('')
-  const [tab, setTab] = useState<'all' | 'deleted'>('all')
-  const [chosen, setSort] = useState<PeopleSort | null>(null)
-  const sort: PeopleSort = chosen ?? (tab === 'deleted' ? 'deleted' : 'active')
+  // The search, tab and sort live in the address, so Back comes back to them.
+  const [sp, setSp] = useSearchParams()
+  const q = sp.get('q') ?? ''
+  const tab: PeopleTab = TABS.find((t) => t === sp.get('tab')) ?? 'all'
+  const chosen = (Object.keys(SORT_LABEL) as PeopleSort[]).find((s) => s === sp.get('sort')) ?? null
+  const set = (changes: Record<string, string | null>) =>
+    setSp(
+      (prev) => {
+        const next = new URLSearchParams(prev)
+        for (const [k, v] of Object.entries(changes)) v ? next.set(k, v) : next.delete(k)
+        return next
+      },
+      { replace: true },
+    )
+  const setQ = (v: string) => set({ q: v || null })
+  const setSort = (s: PeopleSort) => set({ sort: s })
+  const timeSort: PeopleSort = tab === 'deleted' ? 'deleted' : 'active'
+  const sort: PeopleSort = chosen === 'active' || chosen === 'deleted' ? timeSort : (chosen ?? timeSort)
   const res = useQuery({
     queryKey: ['users', q, tab, sort],
-    queryFn: () => api.get<Person[]>(`/api/users${qs({ q, deleted: tab === 'deleted', sort, limit: 500 })}`),
+    queryFn: () => api.get<Person[]>(`/api/users${qs({ q, deleted: tab === 'deleted', private: tab === 'private', sort, limit: 500 })}`),
     placeholderData: (p) => p,
   })
-  const timeSort: PeopleSort = tab === 'deleted' ? 'deleted' : 'active'
   const sorts = (Object.keys(SORT_LABEL) as PeopleSort[]).filter((s) => s === timeSort || (s !== 'active' && s !== 'deleted'))
-  const onTab = (t: 'all' | 'deleted') => {
-    setTab(t)
-    if (chosen === 'active' || chosen === 'deleted') setSort(null)
-  }
+  const onTab = (t: PeopleTab) => set({ tab: t === 'all' ? null : t, ...(chosen === 'active' || chosen === 'deleted' ? { sort: null } : {}) })
+  // The page scrolls in the layout's <main>; its place is kept for this history entry.
+  const main = useRef<HTMLElement | null>(null)
+  useLayoutEffect(() => {
+    main.current = document.querySelector('main')
+  }, [])
+  useRememberedScroll(`people.${useLocation().key}`, main, !res.isPending)
   return (
     <>
       <PageHeader title="People" subtitle="Everyone you've talked to. Names are kept even after someone deletes their account." />
@@ -48,6 +68,7 @@ export function PeoplePage() {
           onChange={onTab}
           options={[
             { value: 'all', label: 'Everyone' },
+            { value: 'private', label: 'Private chats' },
             { value: 'deleted', label: 'Deleted accounts' },
           ]}
         />
@@ -65,12 +86,12 @@ export function PeoplePage() {
         {res.isPending ? (
           <Loading />
         ) : !res.data?.length ? (
-          <Empty icon={tab === 'deleted' ? <Ghost className="size-8" /> : <Users className="size-8" />} title={tab === 'deleted' ? 'No deleted accounts' : 'Nobody found'} />
+          <Empty icon={tab === 'deleted' ? <Ghost className="size-8" /> : <Users className="size-8" />} title={tab === 'deleted' ? 'No deleted accounts' : tab === 'private' ? 'No private chats logged' : 'Nobody found'} />
         ) : (
           <>
             <div className="flex items-center gap-3 border-b border-zinc-100 px-4 py-2 text-xs font-medium text-zinc-500 dark:border-zinc-800">
               <SortHeader className="flex-1" label="Person" sort={sort} asc="name" onSort={setSort} />
-              <SortHeader className="w-24 justify-end" label="Messages" sort={sort} desc="messages_desc" asc="messages_asc" onSort={setSort} />
+              <SortHeader className="w-24 justify-end" label={tab === 'private' ? 'In private' : 'Messages'} sort={sort} desc="messages_desc" asc="messages_asc" onSort={setSort} />
               <SortHeader className="w-20 justify-end" label="Merged" sort={sort} desc="merged" onSort={setSort} />
               <SortHeader className="w-32 justify-end" label={tab === 'deleted' ? 'Deleted' : 'Last active'} sort={sort} desc={timeSort} onSort={setSort} />
             </div>
@@ -88,7 +109,12 @@ export function PeoplePage() {
                       </div>
                       <div className="truncate text-xs text-zinc-500">{[p.username && `@${p.username}`, p.phone && `+${p.phone}`].filter(Boolean).join(' · ')}</div>
                     </div>
-                    <span className="w-24 shrink-0 text-right text-sm tabular-nums">{fmtNum(p.messageCount)}</span>
+                    <span
+                      className="w-24 shrink-0 text-right text-sm tabular-nums"
+                      title={tab === 'private' ? 'Messages in your private chat with them, from both of you' : 'Messages they sent, in any chat'}
+                    >
+                      {fmtNum(p.messageCount)}
+                    </span>
                     <span className="w-20 shrink-0 text-right text-sm">
                       {p.mergedCount > 0 ? (
                         <span

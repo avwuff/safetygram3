@@ -166,6 +166,15 @@ describe('Queries', () => {
     expect(ids('name')).toEqual([12, 13, 11])
     expect(ids('merged')).toEqual([13, 12, 11])
     expect(qq.users({ sort: 'merged' }).map((u) => u.mergedCount)).toEqual([2, 1, 0])
+    // Private chats only: counts are the whole one-to-one chat, including my side.
+    svc.merge.observeUser(1, live, { userId: 14, userType: 'regular', firstName: 'Dana' })
+    svc.merge.observeChat(1, live, { chatId: -500, kind: 'supergroup', title: 'Group' })
+    for (const [i, from] of [14, 14, 14, 14, 14, 11].entries())
+      svc.merge.upsertMessage(1, live, { chatId: -500, messageId: serverToTdMessageId(9000 + i), date: 1_700_000_100 + i, senderUserId: from, isOutgoing: false, kind: 'text', text: 'g', media: [] })
+    svc.merge.upsertMessage(1, live, { chatId: 12, messageId: serverToTdMessageId(9100), date: 1_700_000_200, senderUserId: null, isOutgoing: true, kind: 'text', text: 'mine', media: [] })
+    expect(ids('messages_desc')).toEqual([14, 11, 13, 12])
+    const priv = qq.users({ privateOnly: true, sort: 'messages_desc' })
+    expect(priv.map((u) => [u.userId, u.messageCount])).toEqual([[11, 3], [12, 2], [13, 2]])
   })
 
   it('deleted feed and user detail', () => {

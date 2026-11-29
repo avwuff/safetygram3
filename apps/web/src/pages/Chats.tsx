@@ -12,6 +12,7 @@ import { MessageBubble } from '../components/Message'
 import { Avatar, Badge, Button, cx, Empty, Input, Loading, Spinner, Tabs } from '../components/ui'
 import { api, qs } from '../lib/api'
 import { fmtDay, fmtFull, fmtListDate, fmtNum, KIND_LABEL } from '../lib/format'
+import { rememberedScroll, useRemembered, useRememberedScroll } from '../lib/memory'
 import { useAppState } from '../lib/state'
 
 type KindFilter = 'all' | 'personal' | 'groups' | 'channels'
@@ -45,9 +46,10 @@ export function ChatsPage() {
 
 function ChatList({ selected }: { selected: { accountId: number; chatId: number } | null }) {
   const { accountId, accounts } = useAppState()
-  const [q, setQ] = useState('')
-  const [kind, setKind] = useState<KindFilter>('all')
-  const [logged, setLogged] = useState(true)
+  // Kept for this browser tab, so leaving the chats and coming back finds the list as it was.
+  const [q, setQ] = useRemembered('chats.q', '')
+  const [kind, setKind] = useRemembered<KindFilter>('chats.kind', 'all')
+  const [logged, setLogged] = useRemembered('chats.logged', true)
   // Loaded a page at a time as the list is scrolled.
   const chats = useInfiniteQuery({
     queryKey: ['chats', accountId, q, kind, logged],
@@ -67,7 +69,15 @@ function ChatList({ selected }: { selected: { accountId: number; chatId: number 
       return true
     })
   }, [chats.data])
-  const virt = useVirtualizer({ count: list.length, getScrollElement: () => parentRef.current, estimateSize: () => 64, overscan: 10 })
+  const scrollKey = `chats.${accountId}`
+  const virt = useVirtualizer({
+    count: list.length,
+    getScrollElement: () => parentRef.current,
+    estimateSize: () => 64,
+    overscan: 10,
+    initialOffset: () => rememberedScroll(scrollKey),
+  })
+  useRememberedScroll(scrollKey, parentRef, list.length > 0)
   const items = virt.getVirtualItems()
   const lastShown = items[items.length - 1]?.index ?? 0
   useEffect(() => {
