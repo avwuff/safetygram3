@@ -77,6 +77,7 @@ export function Layout() {
           <LogOut className="size-4.5" /> Sign out
         </button>
       </div>
+      {theme === 'memphis' && <SidebarArt />}
     </nav>
   )
 
@@ -137,6 +138,25 @@ function Shapes({ small }: { small?: boolean }) {
       <path d="M22 36 31 18 39 36Z" fill="var(--m-yellow)" stroke="var(--m-line)" strokeWidth="2.5" strokeLinejoin="round" />
       <path d="M3 33c3-4 5 4 8 0s5 4 8 0" fill="none" stroke="var(--m-blue)" strokeWidth="2.5" strokeLinecap="round" />
       <rect x="27" y="3" width="9" height="9" fill="var(--m-teal)" stroke="var(--m-line)" strokeWidth="2.5" transform="rotate(14 31.5 7.5)" />
+    </svg>
+  )
+}
+
+/** Memphis: a row of shapes standing on the bottom edge of the sidebar. */
+function SidebarArt() {
+  return (
+    <svg viewBox="0 0 224 64" className="-mx-3 -mb-3 mt-3 block w-[calc(100%+1.5rem)] shrink-0" preserveAspectRatio="xMidYMax meet" aria-hidden>
+      <g stroke="var(--m-line)" strokeWidth="2.5" strokeLinejoin="round">
+        <path d="M12 66a32 32 0 0 1 64 0z" fill="var(--m-yellow)" />
+        <path d="M28 66a16 16 0 0 1 32 0z" fill="var(--m-pink)" />
+        <path d="M138 66l27-44 27 44z" fill="var(--m-teal)" />
+        <circle cx="207" cy="24" r="7" fill="var(--m-lilac)" />
+        <rect x="196" y="47" width="22" height="8" rx="1.5" fill="var(--m-orange)" transform="rotate(-24 207 51)" />
+      </g>
+      <g fill="var(--m-line)">
+        {[0, 1, 2].flatMap((r) => [0, 1, 2].map((c) => <circle key={`${r}${c}`} cx={92 + c * 9} cy={18 + r * 9} r="2" />))}
+      </g>
+      <path d="M84 56q8-10 16 0t16 0t16 0" fill="none" stroke="var(--m-blue)" strokeWidth="3.5" strokeLinecap="round" />
     </svg>
   )
 }
