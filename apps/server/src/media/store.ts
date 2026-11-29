@@ -25,6 +25,55 @@ const MIME_EXT: Record<string, string> = {
   'application/x-tgsticker': 'tgs',
 }
 
+const EXT_MIME: Record<string, string> = {
+  ...Object.fromEntries(Object.entries(MIME_EXT).map(([m, e]) => [e, m])),
+  jpeg: 'image/jpeg',
+  mp3: 'audio/mpeg',
+  oga: 'audio/ogg',
+  opus: 'audio/ogg',
+  txt: 'text/plain',
+}
+
+/** Known file signatures, for files stored without a type. */
+const MAGIC: [number[], string, number?][] = [
+  [[0xff, 0xd8, 0xff], 'image/jpeg'],
+  [[0x89, 0x50, 0x4e, 0x47], 'image/png'],
+  [[0x47, 0x49, 0x46, 0x38], 'image/gif'],
+  [[0x57, 0x45, 0x42, 0x50], 'image/webp', 8],
+  [[0x66, 0x74, 0x79, 0x70], 'video/mp4', 4],
+  [[0x1a, 0x45, 0xdf, 0xa3], 'video/webm'],
+  [[0x4f, 0x67, 0x67, 0x53], 'audio/ogg'],
+  [[0x25, 0x50, 0x44, 0x46], 'application/pdf'],
+]
+
+/**
+ * The type of a stored file: as recorded, else from its extension, else from
+ * its first bytes (exports often don't say).
+ */
+export function mimeOf(file: string, ext: string, mime: string | null): string | null {
+  if (mime && mime !== 'application/octet-stream') return mime
+  if (EXT_MIME[ext]) return EXT_MIME[ext]
+  let head: Buffer
+  try {
+    const fd = fs.openSync(file, 'r')
+    try {
+      head = Buffer.alloc(16)
+      fs.readSync(fd, head, 0, 16, 0)
+    } finally {
+      fs.closeSync(fd)
+    }
+  } catch {
+    return mime
+  }
+  for (const [sig, type, at = 0] of MAGIC) if (sig.every((b, i) => head[at + i] === b)) return type
+  return mime
+}
+
+/** The extension for a type (for naming downloads). */
+export function extOfMime(mime: string | null): string | null {
+  return (mime && MIME_EXT[mime]) || null
+}
+
 export function pickExt(opts: { fileName?: string | null; mime?: string | null; localPath?: string | null }): string {
   const fromName = (p?: string | null) => {
     const e = p ? path.extname(p).slice(1).toLowerCase() : ''
