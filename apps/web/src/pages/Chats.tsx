@@ -27,7 +27,7 @@ export function ChatsPage() {
   const selected = params.account && params.chat ? { accountId: Number(params.account), chatId: Number(params.chat) } : null
   return (
     <div className="flex h-full">
-      <div className={cx('w-full shrink-0 border-r border-zinc-200 bg-white md:w-80 dark:border-zinc-800 dark:bg-zinc-900', selected && 'hidden md:block')}>
+      <div className={cx('m-chatlist w-full shrink-0 border-r border-zinc-200 bg-white md:w-80 dark:border-zinc-800 dark:bg-zinc-900', selected && 'hidden md:block')}>
         <ChatList selected={selected} />
       </div>
       <div className={cx('min-w-0 flex-1', !selected && 'hidden md:block')}>
@@ -76,7 +76,7 @@ function ChatList({ selected }: { selected: { accountId: number; chatId: number 
 
   return (
     <div className="flex h-full flex-col">
-      <div className="space-y-2 border-b border-zinc-200 p-3 dark:border-zinc-800">
+      <div className="m-chatlist-head space-y-2 border-b border-zinc-200 p-3 dark:border-zinc-800">
         <div className="relative">
           <Search className="pointer-events-none absolute top-2.5 left-2.5 size-4 text-zinc-400" />
           <Input placeholder="Filter chats" value={q} onChange={(e) => setQ(e.target.value)} className="pl-8" />
@@ -113,7 +113,7 @@ function ChatList({ selected }: { selected: { accountId: number; chatId: number 
                   key={`${c.accountId}:${c.chatId}`}
                   to={`/chats/${c.accountId}/${c.chatId}`}
                   style={{ position: 'absolute', top: 0, left: 0, right: 0, height: v.size, transform: `translateY(${v.start}px)` }}
-                  className={cx('flex items-center gap-3 px-3', active ? 'bg-brand-50 dark:bg-brand-500/15' : 'hover:bg-zinc-50 dark:hover:bg-zinc-800/60')}
+                  className={cx('m-chatrow flex items-center gap-3 px-3', active ? 'm-chatrow-on bg-brand-50 dark:bg-brand-500/15' : 'hover:bg-zinc-50 dark:hover:bg-zinc-800/60')}
                 >
                   <Avatar id={c.chatId} name={c.title} mediaId={c.photoMediaId ?? c.peer?.photoMediaId} deleted={!!c.peer?.deletedAt} size={44} />
                   <div className="min-w-0 flex-1">
@@ -154,7 +154,7 @@ interface BackfillStatus {
 type ChatDetail = ChatDTO & { backfill: BackfillStatus | null; needsOwner: boolean }
 type PageParam = { before?: string; after?: string; around?: number; start?: string }
 
-const JUMP_BUTTON = 'rounded-full bg-white p-2.5 shadow-lg ring-1 ring-zinc-200 hover:bg-zinc-50 dark:bg-zinc-800 dark:ring-zinc-700'
+const JUMP_BUTTON = 'm-jump rounded-full bg-white p-2.5 shadow-lg ring-1 ring-zinc-200 hover:bg-zinc-50 dark:bg-zinc-800 dark:ring-zinc-700'
 
 const PAGE = 80
 const CHAT_PAGE = 200
@@ -351,7 +351,7 @@ function ChatView({ accountId, chatId }: { accountId: number; chatId: number }) 
 
   return (
     <div className="flex h-full flex-col">
-      <header className="flex items-center gap-3 border-b border-zinc-200 bg-white px-3 py-2 dark:border-zinc-800 dark:bg-zinc-900">
+      <header className="m-chathead flex items-center gap-3 border-b border-zinc-200 bg-white px-3 py-2 dark:border-zinc-800 dark:bg-zinc-900">
         <button onClick={() => navigate('/chats')} className="rounded p-1 hover:bg-zinc-100 md:hidden dark:hover:bg-zinc-800" aria-label="Back">
           <ArrowLeft className="size-5" />
         </button>
@@ -362,7 +362,7 @@ function ChatView({ accountId, chatId }: { accountId: number; chatId: number }) 
             </Link>
             <div className="min-w-0 flex-1">
               <div className="flex items-center gap-2">
-                <h2 className="truncate font-semibold">{c.title}</h2>
+                <h2 className="m-chattitle truncate font-semibold">{c.title}</h2>
                 <Badge>{KIND_LABEL[c.kind]}</Badge>
                 {c.customTitle && <Badge title={c.telegramTitle ? `Telegram calls it “${c.telegramTitle}”` : 'A name you set'}>renamed</Badge>}
                 {c.wipedAt && (
@@ -467,7 +467,7 @@ function ChatView({ accountId, chatId }: { accountId: number; chatId: number }) 
         />
       )}
       {jumpOpen && (
-        <div className="flex items-center gap-2 border-b border-zinc-200 bg-white px-3 py-2 dark:border-zinc-800 dark:bg-zinc-900">
+        <div className="m-chatbar flex items-center gap-2 border-b border-zinc-200 bg-white px-3 py-2 dark:border-zinc-800 dark:bg-zinc-900">
           <span className="text-sm">Jump to</span>
           <Input
             type="date"
@@ -554,7 +554,7 @@ function MessageList({
           <Fragment key={m.rowid}>
             {newDay && (
               <div className="sticky top-0 z-10 flex justify-center py-2">
-                <span className="rounded-full bg-black/40 px-3 py-0.5 text-xs font-medium text-white backdrop-blur">{fmtDay(m.date)}</span>
+                <span className="m-day rounded-full bg-black/40 px-3 py-0.5 text-xs font-medium text-white backdrop-blur">{fmtDay(m.date)}</span>
               </div>
             )}
             <div
@@ -601,7 +601,7 @@ function SenderFilter({
   const n = q.trim().toLowerCase()
   const list = (senders.data ?? []).filter((s) => !n || s.person.displayName.toLowerCase().includes(n) || s.person.username?.toLowerCase().includes(n))
   return (
-    <div className="border-b border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-900">
+    <div className="m-chatbar border-b border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-900">
       {sender !== undefined && (
         <div className="flex items-center gap-2 px-3 py-2 text-sm">
           <Filter className="size-4 shrink-0 text-brand-600" />

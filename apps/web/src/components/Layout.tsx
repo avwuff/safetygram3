@@ -4,6 +4,7 @@ import { useState } from 'react'
 import { Link, NavLink, Outlet, useLocation } from 'react-router'
 import { api } from '../lib/api'
 import { useAppState } from '../lib/state'
+import { useTheme } from '../lib/theme'
 import { cx } from './ui'
 
 const NAV = [
@@ -24,6 +25,7 @@ export function Layout() {
   const [open, setOpen] = useState(false)
   const qc = useQueryClient()
   const loc = useLocation()
+  const [theme] = useTheme()
   const needsLogin = accounts.some((a) => a.auth.step !== 'ready' && a.state !== 'paused' && a.state !== 'logged_out')
 
   const logout = async () => {
@@ -32,15 +34,15 @@ export function Layout() {
   }
 
   const sidebar = (
-    <nav className="flex h-full flex-col gap-1 p-3">
-      <Link to="/" className="mb-3 flex items-center gap-2 px-2 py-1 text-lg font-semibold">
-        <ShieldCheck className="size-6 text-brand-600" /> Safetygram
+    <nav className="m-nav flex h-full flex-col gap-1 overflow-y-auto p-3">
+      <Link to="/" className="m-logo mb-3 flex items-center gap-2 px-2 py-1 text-lg font-semibold">
+        {theme === 'memphis' ? <Shapes /> : <ShieldCheck className="size-6 text-brand-600" />} Safetygram
       </Link>
       {accounts.length > 1 && (
         <select
           value={accountId ?? ''}
           onChange={(e) => setAccountId(e.target.value ? Number(e.target.value) : null)}
-          className="mb-2 rounded-lg border-0 bg-zinc-100 px-2 py-1.5 text-sm ring-0 dark:bg-zinc-800"
+          className="m-field mb-2 rounded-lg border-0 bg-zinc-100 px-2 py-1.5 text-sm ring-0 dark:bg-zinc-800"
           aria-label="Account"
         >
           <option value="">All accounts</option>
@@ -51,26 +53,27 @@ export function Layout() {
           ))}
         </select>
       )}
-      {NAV.map(({ to, label, icon: Icon, end }) => (
+      {NAV.map(({ to, label, icon: Icon, end }, i) => (
         <NavLink
           key={to}
           to={to}
           end={end}
           onClick={() => setOpen(false)}
+          data-c={i % 6}
           className={({ isActive }) =>
             cx(
-              'flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-colors',
+              'm-navlink flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-colors',
               isActive ? 'bg-brand-50 text-brand-700 dark:bg-brand-500/15 dark:text-brand-100' : 'text-zinc-600 hover:bg-zinc-100 dark:text-zinc-400 dark:hover:bg-zinc-800',
             )
           }
         >
-          <Icon className="size-4.5" />
+          <Icon className="m-navicon size-4.5" />
           {label}
           {to === '/accounts' && needsLogin && <span className="ml-auto size-2 rounded-full bg-amber-500" title="An account needs attention" />}
         </NavLink>
       ))}
       <div className="mt-auto">
-        <button onClick={logout} className="flex w-full items-center gap-3 rounded-lg px-3 py-2 text-sm text-zinc-500 hover:bg-zinc-100 dark:hover:bg-zinc-800">
+        <button onClick={logout} className="m-navlink flex w-full items-center gap-3 rounded-lg px-3 py-2 text-sm text-zinc-500 hover:bg-zinc-100 dark:hover:bg-zinc-800">
           <LogOut className="size-4.5" /> Sign out
         </button>
       </div>
@@ -81,22 +84,22 @@ export function Layout() {
 
   return (
     <div className="flex h-full">
-      <aside className="hidden w-56 shrink-0 border-r border-zinc-200 bg-white lg:block dark:border-zinc-800 dark:bg-zinc-900">{sidebar}</aside>
+      <aside className="m-sidebar hidden w-56 shrink-0 border-r border-zinc-200 bg-white lg:block dark:border-zinc-800 dark:bg-zinc-900">{sidebar}</aside>
       {open && (
         <div className="fixed inset-0 z-40 flex lg:hidden" onClick={() => setOpen(false)}>
-          <aside className="w-64 bg-white shadow-xl dark:bg-zinc-900" onClick={(e) => e.stopPropagation()}>
+          <aside className="m-sidebar w-64 bg-white shadow-xl dark:bg-zinc-900" onClick={(e) => e.stopPropagation()}>
             {sidebar}
           </aside>
-          <div className="flex-1 bg-black/30" />
+          <div className="m-scrim flex-1 bg-black/30" />
         </div>
       )}
       <div className="flex min-w-0 flex-1 flex-col">
-        <div className="flex items-center gap-2 border-b border-zinc-200 bg-white px-3 py-2 lg:hidden dark:border-zinc-800 dark:bg-zinc-900">
+        <div className="m-topbar flex items-center gap-2 border-b border-zinc-200 bg-white px-3 py-2 lg:hidden dark:border-zinc-800 dark:bg-zinc-900">
           <button onClick={() => setOpen(true)} className="rounded p-1.5 hover:bg-zinc-100 dark:hover:bg-zinc-800" aria-label="Menu">
             <Menu className="size-5" />
           </button>
-          <ShieldCheck className="size-5 text-brand-600" />
-          <span className="font-semibold">Safetygram</span>
+          {theme === 'memphis' ? <Shapes small /> : <ShieldCheck className="size-5 text-brand-600" />}
+          <span className="m-logo font-semibold">Safetygram</span>
         </div>
         <main className={cx('min-h-0 flex-1', fullBleed ? 'overflow-hidden' : 'overflow-y-auto')}>
           {fullBleed ? (
@@ -110,7 +113,7 @@ export function Layout() {
       </div>
       <div className="pointer-events-none fixed right-4 bottom-4 z-50 flex w-80 flex-col gap-2">
         {toasts.map((t) => (
-          <div key={t.id} className="pointer-events-auto rounded-xl bg-zinc-900 p-3 text-sm text-white shadow-lg ring-1 ring-white/10">
+          <div key={t.id} className="m-toast pointer-events-auto rounded-xl bg-zinc-900 p-3 text-sm text-white shadow-lg ring-1 ring-white/10">
             <div className="flex items-start gap-2">
               <Link to={t.link ?? '/alerts'} onClick={() => dismissToast(t.id)} className="flex-1 font-medium hover:underline">
                 {t.title}
@@ -123,5 +126,17 @@ export function Layout() {
         ))}
       </div>
     </div>
+  )
+}
+
+/** The Memphis logo mark: a few loose shapes. */
+function Shapes({ small }: { small?: boolean }) {
+  return (
+    <svg viewBox="0 0 40 40" className={small ? 'size-6' : 'size-8'} aria-hidden>
+      <circle cx="14" cy="15" r="10" fill="var(--m-pink)" stroke="var(--m-line)" strokeWidth="2.5" />
+      <path d="M22 36 31 18 39 36Z" fill="var(--m-yellow)" stroke="var(--m-line)" strokeWidth="2.5" strokeLinejoin="round" />
+      <path d="M3 33c3-4 5 4 8 0s5 4 8 0" fill="none" stroke="var(--m-blue)" strokeWidth="2.5" strokeLinecap="round" />
+      <rect x="27" y="3" width="9" height="9" fill="var(--m-teal)" stroke="var(--m-line)" strokeWidth="2.5" transform="rotate(14 31.5 7.5)" />
+    </svg>
   )
 }

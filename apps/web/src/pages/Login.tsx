@@ -7,13 +7,13 @@ import { api } from '../lib/api'
 function Shell({ title, subtitle, children }: { title: string; subtitle: ReactNode; children: ReactNode }) {
   return (
     <div className="flex min-h-full items-center justify-center p-6">
-      <div className="w-full max-w-sm space-y-6">
+      <div className="m-login w-full max-w-sm space-y-6">
         <div className="text-center">
-          <ShieldCheck className="mx-auto size-12 text-brand-600" />
-          <h1 className="mt-3 text-2xl font-semibold tracking-tight">{title}</h1>
+          <ShieldCheck className="m-login-mark mx-auto size-12 text-brand-600" />
+          <h1 className="m-title mt-3 text-2xl font-semibold tracking-tight">{title}</h1>
           <p className="mt-1 text-sm text-zinc-500">{subtitle}</p>
         </div>
-        <div className="rounded-xl bg-white p-6 shadow-sm ring-1 ring-zinc-200 dark:bg-zinc-900 dark:ring-zinc-800">{children}</div>
+        <div className="m-card rounded-xl bg-white p-6 shadow-sm ring-1 ring-zinc-200 dark:bg-zinc-900 dark:ring-zinc-800">{children}</div>
       </div>
     </div>
   )
