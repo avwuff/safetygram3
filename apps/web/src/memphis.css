@@ -1,0 +1,748 @@
+/* ==========================================================================
+   Memphis theme, the default. Settings → Appearance switches to "Classic"
+   (index.css alone). Everything here hangs off <html data-theme="memphis">
+   and the m-* hook classes the components carry, which do nothing in
+   Classic. These rules are unlayered, so they win over Tailwind utilities.
+   ========================================================================== */
+
+:root[data-theme='memphis'] {
+  --m-paper: #fff3dc;
+  --m-card: #fffdf7;
+  --m-line: #1b1530;
+  --m-text: #1b1530;
+  --m-ink: #1b1530; /* text on the bright fills, in light and dark alike */
+
+  --m-pink: #ff5fa2;
+  --m-yellow: #ffcd3c;
+  --m-teal: #1fc7b0;
+  --m-blue: #3d5afe;
+  --m-sky: #86b4ff;
+  --m-orange: #ff8a5b;
+  --m-lilac: #b49cff;
+  --m-lime: #c3e86a;
+  --m-red: #ff4a3d;
+
+  --m-pink-soft: #ffd9ea;
+  --m-yellow-soft: #fff0bd;
+  --m-teal-soft: #c9f3ea;
+  --m-blue-soft: #dce2ff;
+  --m-orange-soft: #ffe0d1;
+  --m-lilac-soft: #ece4ff;
+  --m-red-soft: #ffcfc9;
+
+  --m-own: #c9f3ea;
+  --m-edited: #fff0bd;
+  --m-title-bar: var(--m-yellow);
+  --m-panel: var(--m-yellow-soft);
+  --m-veil: rgb(255 243 220 / 0.15);
+  /* Card headers, in turn. Pastel in light, the full colour in dark. */
+  --m-head-1: var(--m-pink-soft);
+  --m-head-2: var(--m-yellow-soft);
+  --m-head-3: var(--m-teal-soft);
+  --m-head-4: var(--m-lilac-soft);
+  --m-head-5: var(--m-orange-soft);
+  --m-head-text: var(--m-text);
+  --m-confetti: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='240' height='240'%3E%3Cg opacity='.55' fill='none' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='32' cy='36' r='9' fill='%23ff5fa2'/%3E%3Cpath d='M152 18l18 30h-36z' fill='%23ffcd3c'/%3E%3Cpath d='M58 156q10-14 20 0t20 0t20 0' stroke='%233d5afe' stroke-width='4'/%3E%3Cg fill='%231b1530'%3E%3Ccircle cx='190' cy='118' r='2'/%3E%3Ccircle cx='200' cy='118' r='2'/%3E%3Ccircle cx='210' cy='118' r='2'/%3E%3Ccircle cx='190' cy='128' r='2'/%3E%3Ccircle cx='200' cy='128' r='2'/%3E%3Ccircle cx='210' cy='128' r='2'/%3E%3C/g%3E%3Crect x='98' y='78' width='15' height='15' fill='%231fc7b0' transform='rotate(25 105 85)'/%3E%3Ccircle cx='196' cy='204' r='10' stroke='%23ff8a5b' stroke-width='4'/%3E%3Cpath d='M18 214l8-10 8 10 8-10 8 10' stroke='%23b49cff' stroke-width='4'/%3E%3Cpath d='M118 196v14M111 203h14' stroke='%231b1530' stroke-width='3'/%3E%3Cpath d='M30 96h22' stroke='%231b1530' stroke-width='3'/%3E%3C/g%3E%3C/svg%3E");
+  --m-confetti-body: 0.45;
+
+  /* Re-tint the Tailwind greys and the brand colour the pages use directly. */
+  --color-zinc-50: #fff6e6;
+  --color-zinc-100: #fbecd2;
+  --color-zinc-200: #ecd9b8;
+  --color-zinc-300: #d8c19c;
+  --color-zinc-400: #ab977c;
+  --color-zinc-500: #85725f;
+  --color-zinc-600: #5a4b4e;
+  --color-zinc-700: #3f3352;
+  --color-zinc-800: #2e2548;
+  --color-zinc-900: #241c3d;
+  --color-zinc-950: #171129;
+  --color-brand-50: #e9ecff;
+  --color-brand-100: #d4dbff;
+  --color-brand-500: #4a63ff;
+  --color-brand-600: #3249ec;
+  --color-brand-700: #2536c2;
+
+  --font-sans: 'Bricolage Grotesque Variable', ui-sans-serif, system-ui, sans-serif;
+  scrollbar-color: var(--color-zinc-400) transparent;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root[data-theme='memphis'] {
+    --m-paper: #1a1430;
+    --m-card: #251d40;
+    --m-line: #07050f;
+    --m-text: #fbefd9;
+
+    --m-pink-soft: #5a2346;
+    --m-yellow-soft: #4f3f15;
+    --m-teal-soft: #134a45;
+    --m-blue-soft: #26307a;
+    --m-orange-soft: #5c2e1a;
+    --m-lilac-soft: #3d3072;
+    --m-red-soft: #5e1f22;
+
+    --m-own: #3d3072;
+    --m-edited: #574a12;
+    --m-title-bar: #c2306f;
+    --m-confetti-body: 0.14;
+    --m-panel: #30264f;
+    --m-veil: rgb(26 20 48 / 0.72);
+    --m-head-1: var(--m-pink);
+    --m-head-2: var(--m-yellow);
+    --m-head-3: var(--m-teal);
+    --m-head-4: var(--m-lilac);
+    --m-head-5: var(--m-orange);
+    --m-head-text: var(--m-ink);
+    --color-brand-600: #8193ff;
+    --color-brand-700: #a3b0ff;
+    scrollbar-color: var(--color-zinc-600) transparent;
+  }
+}
+
+/* ---- page */
+
+:root[data-theme='memphis'] body {
+  background-color: var(--m-paper);
+  color: var(--m-text);
+  font-family: var(--font-sans);
+}
+:root[data-theme='memphis'] body::before {
+  content: '';
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background-image: var(--m-confetti);
+  background-size: 240px;
+  opacity: var(--m-confetti-body);
+}
+:root[data-theme='memphis'] ::selection {
+  background: var(--m-pink);
+  color: var(--m-ink);
+}
+:root[data-theme='memphis'] :focus-visible {
+  outline: 3px solid var(--m-blue);
+  outline-offset: 2px;
+}
+:root[data-theme='memphis'] input[type='checkbox'],
+:root[data-theme='memphis'] input[type='radio'] {
+  accent-color: var(--m-pink);
+}
+:root[data-theme='memphis'] mark {
+  background: var(--m-yellow);
+  color: var(--m-ink);
+  border-radius: 3px;
+}
+
+/* ---- headings: a slightly crooked highlighter stroke under page titles */
+
+:root[data-theme='memphis'] .m-title {
+  position: relative;
+  z-index: 0;
+  display: inline-block;
+  font-size: 2.1rem;
+  font-weight: 800;
+  line-height: 1.1;
+  letter-spacing: -0.035em;
+}
+:root[data-theme='memphis'] .m-title::before {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  left: -0.15em;
+  right: -0.25em;
+  bottom: 0.05em;
+  height: 0.42em;
+  background: var(--m-title-bar);
+  transform: rotate(-1.3deg);
+}
+:root[data-theme='memphis'] .m-subtitle {
+  font-weight: 500;
+}
+
+/* ---- buttons: outlined, hard shadow, they press in */
+
+:root[data-theme='memphis'] .m-btn {
+  border: 2px solid var(--m-line);
+  border-radius: 10px;
+  font-weight: 700;
+  box-shadow: 3px 3px 0 var(--m-line);
+  transition:
+    transform 0.08s,
+    box-shadow 0.08s,
+    background-color 0.15s;
+}
+:root[data-theme='memphis'] .m-btn:hover:not(:disabled) {
+  transform: translate(-1px, -1px);
+  box-shadow: 4px 4px 0 var(--m-line);
+}
+:root[data-theme='memphis'] .m-btn:active:not(:disabled) {
+  transform: translate(2px, 2px);
+  box-shadow: 1px 1px 0 var(--m-line);
+}
+:root[data-theme='memphis'] .m-btn-sm {
+  border-radius: 8px;
+  box-shadow: 2px 2px 0 var(--m-line);
+}
+:root[data-theme='memphis'] .m-btn-primary {
+  background: var(--m-pink);
+  color: var(--m-ink);
+}
+:root[data-theme='memphis'] .m-btn-primary:hover:not(:disabled) {
+  background: #ff78b2;
+}
+:root[data-theme='memphis'] .m-btn-secondary {
+  background: var(--m-card);
+}
+:root[data-theme='memphis'] .m-btn-secondary:hover:not(:disabled) {
+  background: var(--m-yellow-soft);
+}
+:root[data-theme='memphis'] .m-btn-danger {
+  background: var(--m-red);
+  color: var(--m-ink);
+}
+:root[data-theme='memphis'] .m-btn-ghost {
+  border-color: transparent;
+  box-shadow: none;
+}
+:root[data-theme='memphis'] .m-btn-ghost:hover:not(:disabled) {
+  background: var(--m-yellow-soft);
+  border-color: var(--m-line);
+  box-shadow: 2px 2px 0 var(--m-line);
+}
+:root[data-theme='memphis'] .m-btn-ghost:active:not(:disabled) {
+  box-shadow: none;
+}
+
+/* ---- form fields */
+
+:root[data-theme='memphis'] .m-field {
+  border: 2px solid var(--m-line);
+  border-radius: 10px;
+  background-color: var(--m-card);
+  color: var(--m-text);
+  box-shadow: none;
+  transition: box-shadow 0.1s;
+}
+:root[data-theme='memphis'] .m-field:focus {
+  outline: none;
+  box-shadow: 3px 3px 0 var(--m-blue);
+}
+:root[data-theme='memphis'] .m-label {
+  font-weight: 700;
+  color: var(--m-text);
+}
+:root[data-theme='memphis'] .m-switch {
+  width: 40px;
+  height: 22px;
+  border: 2px solid var(--m-line);
+  background: var(--m-card);
+}
+:root[data-theme='memphis'] .m-switch[aria-checked='true'] {
+  background: var(--m-teal);
+}
+:root[data-theme='memphis'] .m-switch-knob {
+  top: 2px;
+  width: 14px;
+  height: 14px;
+  border: 2px solid var(--m-line);
+  background: var(--m-yellow);
+  box-shadow: none;
+  translate: 2px 0; /* Tailwind moves it with `translate`, so this replaces that */
+}
+:root[data-theme='memphis'] .m-switch[aria-checked='true'] .m-switch-knob {
+  background: var(--m-card);
+  translate: 20px 0;
+}
+
+/* ---- tabs */
+
+:root[data-theme='memphis'] .m-tabs {
+  gap: 2px;
+  padding: 3px;
+  border: 2px solid var(--m-line);
+  border-radius: 999px;
+  background: var(--m-card);
+  box-shadow: 3px 3px 0 var(--m-line);
+}
+:root[data-theme='memphis'] .m-tab {
+  padding: 2px 11px;
+  border-radius: 999px;
+  font-weight: 700;
+  color: var(--m-text);
+  opacity: 0.75;
+}
+:root[data-theme='memphis'] .m-tab:hover {
+  opacity: 1;
+  background: var(--m-yellow-soft);
+}
+:root[data-theme='memphis'] .m-tab-on,
+:root[data-theme='memphis'] .m-tab-on:hover {
+  opacity: 1;
+  background: var(--m-yellow);
+  color: var(--m-ink);
+  box-shadow: inset 0 0 0 2px var(--m-line);
+}
+
+/* ---- cards: each one's header takes the next colour along */
+
+:root[data-theme='memphis'] .m-card {
+  border: 2.5px solid var(--m-line);
+  border-radius: 14px;
+  background: var(--m-card);
+  box-shadow: 5px 5px 0 var(--m-line);
+}
+:root[data-theme='memphis'] .m-card-head {
+  border-bottom: 2.5px solid var(--m-line);
+  border-radius: 11px 11px 0 0;
+  background: var(--m-head-1);
+  color: var(--m-head-text);
+}
+:root[data-theme='memphis'] .m-card-head a {
+  color: var(--m-head-text);
+  font-weight: 700;
+  text-decoration: underline;
+  text-decoration-thickness: 2px;
+  text-underline-offset: 3px;
+}
+:root[data-theme='memphis'] .m-card-head h2 {
+  font-size: 1rem;
+  font-weight: 800;
+}
+:root[data-theme='memphis'] .m-card:nth-of-type(5n + 2) > .m-card-head {
+  background: var(--m-head-2);
+}
+:root[data-theme='memphis'] .m-card:nth-of-type(5n + 3) > .m-card-head {
+  background: var(--m-head-3);
+}
+:root[data-theme='memphis'] .m-card:nth-of-type(5n + 4) > .m-card-head {
+  background: var(--m-head-4);
+}
+:root[data-theme='memphis'] .m-card:nth-of-type(5n + 5) > .m-card-head {
+  background: var(--m-head-5);
+}
+
+/* ---- badges */
+
+:root[data-theme='memphis'] .m-badge {
+  border: 1.5px solid var(--m-line);
+  border-radius: 999px;
+  padding: 0 7px;
+  font-weight: 700;
+  color: var(--m-text);
+  background: var(--color-zinc-100);
+}
+@media (prefers-color-scheme: dark) {
+  :root[data-theme='memphis'] .m-badge {
+    background: var(--color-zinc-800);
+  }
+}
+:root[data-theme='memphis'] .m-badge-red {
+  background: var(--m-red-soft);
+}
+:root[data-theme='memphis'] .m-badge-amber {
+  background: var(--m-yellow-soft);
+}
+:root[data-theme='memphis'] .m-badge-green {
+  background: var(--m-teal-soft);
+}
+:root[data-theme='memphis'] .m-badge-blue {
+  background: var(--m-blue-soft);
+}
+:root[data-theme='memphis'] .m-badge-violet {
+  background: var(--m-lilac-soft);
+}
+
+/* ---- empty, error, callout */
+
+:root[data-theme='memphis'] .m-empty-icon {
+  display: grid;
+  place-items: center;
+  width: 84px;
+  height: 84px;
+  margin-bottom: 6px;
+  border: 2.5px solid var(--m-line);
+  border-radius: 50%;
+  background: var(--m-yellow);
+  color: var(--m-ink);
+  box-shadow: 6px 5px 0 var(--m-pink);
+  transform: rotate(-6deg);
+}
+:root[data-theme='memphis'] .m-empty-title {
+  font-size: 1.15rem;
+  font-weight: 800;
+  color: var(--m-text);
+}
+:root[data-theme='memphis'] .m-error {
+  border: 2px solid var(--m-line);
+  border-radius: 10px;
+  background: var(--m-red-soft);
+  color: var(--m-text);
+  font-weight: 600;
+  box-shadow: 3px 3px 0 var(--m-line);
+}
+:root[data-theme='memphis'] .m-callout {
+  border: 2.5px solid var(--m-line);
+  background: var(--m-yellow);
+  color: var(--m-ink);
+  font-weight: 700;
+  box-shadow: 4px 4px 0 var(--m-line);
+}
+:root[data-theme='memphis'] .m-callout:hover {
+  background: #ffd85e;
+}
+
+/* ---- modal */
+
+:root[data-theme='memphis'] .m-overlay {
+  background: rgb(27 21 48 / 0.55);
+}
+:root[data-theme='memphis'] .m-modal {
+  border: 3px solid var(--m-line);
+  border-radius: 16px;
+  background: var(--m-card);
+  box-shadow: 8px 8px 0 var(--m-pink);
+}
+:root[data-theme='memphis'] .m-modal-head {
+  border-bottom: 3px solid var(--m-line);
+  background: var(--m-yellow);
+  color: var(--m-ink);
+}
+:root[data-theme='memphis'] .m-modal-head h2 {
+  font-weight: 800;
+}
+:root[data-theme='memphis'] .m-modal-head button {
+  color: var(--m-ink);
+}
+:root[data-theme='memphis'] .m-modal-head button:hover {
+  background: rgb(255 255 255 / 0.5);
+}
+
+/* ---- avatars */
+
+:root[data-theme='memphis'] .m-avatar {
+  box-shadow: 0 0 0 2px var(--m-line);
+}
+
+/* ---- shell: sidebar, top bar, toasts */
+
+:root[data-theme='memphis'] .m-sidebar {
+  position: relative;
+  overflow: hidden;
+  border-right: 3px solid var(--m-line);
+  background: var(--m-card);
+}
+/* A big half-circle and some stripes peeking in at the bottom. */
+:root[data-theme='memphis'] .m-sidebar::before {
+  content: '';
+  position: absolute;
+  left: -50px;
+  bottom: -96px;
+  width: 150px;
+  height: 150px;
+  border: 3px solid var(--m-line);
+  border-radius: 50%;
+  background: var(--m-teal);
+}
+:root[data-theme='memphis'] .m-sidebar::after {
+  content: '';
+  position: absolute;
+  right: 14px;
+  bottom: 22px;
+  width: 64px;
+  height: 30px;
+  background: repeating-linear-gradient(-55deg, var(--m-pink) 0 5px, transparent 5px 11px);
+}
+:root[data-theme='memphis'] .m-nav {
+  position: relative;
+  z-index: 1;
+  padding-bottom: 64px;
+}
+:root[data-theme='memphis'] .m-logo {
+  font-size: 1.4rem;
+  font-weight: 800;
+  letter-spacing: -0.04em;
+}
+:root[data-theme='memphis'] .m-navlink {
+  --c: var(--m-pink);
+  --c-soft: var(--m-pink-soft);
+  border: 2px solid transparent;
+  border-radius: 10px;
+  color: var(--m-text);
+  font-weight: 650;
+}
+:root[data-theme='memphis'] .m-navlink[data-c='1'] {
+  --c: var(--m-yellow);
+  --c-soft: var(--m-yellow-soft);
+}
+:root[data-theme='memphis'] .m-navlink[data-c='2'] {
+  --c: var(--m-teal);
+  --c-soft: var(--m-teal-soft);
+}
+:root[data-theme='memphis'] .m-navlink[data-c='3'] {
+  --c: var(--m-sky);
+  --c-soft: var(--m-blue-soft);
+}
+:root[data-theme='memphis'] .m-navlink[data-c='4'] {
+  --c: var(--m-orange);
+  --c-soft: var(--m-orange-soft);
+}
+:root[data-theme='memphis'] .m-navlink[data-c='5'] {
+  --c: var(--m-lilac);
+  --c-soft: var(--m-lilac-soft);
+}
+:root[data-theme='memphis'] .m-navlink:hover {
+  background: var(--c-soft);
+}
+:root[data-theme='memphis'] .m-navlink[aria-current='page'] {
+  border-color: var(--m-line);
+  background: var(--c);
+  color: var(--m-ink);
+  font-weight: 800;
+  box-shadow: 3px 3px 0 var(--m-line);
+  transform: rotate(-1.2deg);
+}
+:root[data-theme='memphis'] .m-navicon {
+  transition: transform 0.15s;
+}
+:root[data-theme='memphis'] .m-navlink:hover .m-navicon {
+  transform: rotate(-14deg) scale(1.12);
+}
+:root[data-theme='memphis'] .m-topbar {
+  border-bottom: 3px solid var(--m-line);
+  background: var(--m-card);
+}
+:root[data-theme='memphis'] .m-scrim {
+  background: rgb(27 21 48 / 0.5);
+}
+:root[data-theme='memphis'] .m-toast {
+  border: 2.5px solid var(--m-ink);
+  border-radius: 12px;
+  background: var(--m-ink);
+  color: #fff3dc;
+  box-shadow: 5px 5px 0 var(--m-pink);
+}
+
+/* ---- overview tiles: each a different colour and shape */
+
+:root[data-theme='memphis'] .m-stat {
+  --c: var(--m-pink);
+  position: relative;
+  overflow: hidden;
+  border: 2.5px solid var(--m-line);
+  border-radius: 14px;
+  background: var(--c);
+  color: var(--m-ink);
+  box-shadow: 5px 5px 0 var(--m-line);
+  transition:
+    transform 0.1s,
+    box-shadow 0.1s;
+}
+:root[data-theme='memphis'] .m-stat[data-c='1'] {
+  --c: var(--m-yellow);
+}
+:root[data-theme='memphis'] .m-stat[data-c='2'] {
+  --c: var(--m-teal);
+}
+:root[data-theme='memphis'] .m-stat[data-c='3'] {
+  --c: var(--m-sky);
+}
+:root[data-theme='memphis'] .m-stat[data-c='4'] {
+  --c: var(--m-orange);
+}
+:root[data-theme='memphis'] .m-stat[data-c='5'] {
+  --c: var(--m-lilac);
+}
+:root[data-theme='memphis'] .m-stat[data-c='6'] {
+  --c: var(--m-lime);
+}
+:root[data-theme='memphis'] .m-stat[data-c='7'] {
+  --c: #ffb3c9;
+}
+/* Ring by default; squares, dots and stripes for the others. */
+:root[data-theme='memphis'] .m-stat::after {
+  content: '';
+  position: absolute;
+  right: -16px;
+  top: -16px;
+  width: 54px;
+  height: 54px;
+  border: 3px solid var(--m-ink);
+  border-radius: 50%;
+}
+:root[data-theme='memphis'] .m-stat[data-c='1']::after,
+:root[data-theme='memphis'] .m-stat[data-c='5']::after {
+  right: 10px;
+  top: 10px;
+  width: 22px;
+  height: 22px;
+  border-radius: 0;
+  background: #fffdf7;
+  transform: rotate(22deg);
+}
+:root[data-theme='memphis'] .m-stat[data-c='2']::after,
+:root[data-theme='memphis'] .m-stat[data-c='6']::after {
+  right: 10px;
+  top: 12px;
+  width: 44px;
+  height: 18px;
+  border: 0;
+  border-radius: 0;
+  background: radial-gradient(var(--m-ink) 2px, transparent 2.5px) 0 0 / 9px 9px;
+}
+:root[data-theme='memphis'] .m-stat[data-c='3']::after,
+:root[data-theme='memphis'] .m-stat[data-c='7']::after {
+  right: 8px;
+  top: 10px;
+  width: 46px;
+  height: 14px;
+  border: 0;
+  border-radius: 0;
+  background: repeating-linear-gradient(-60deg, var(--m-ink) 0 3px, transparent 3px 8px);
+}
+:root[data-theme='memphis'] .m-stat-label {
+  position: relative;
+  z-index: 1;
+  color: var(--m-ink);
+  font-size: 0.7rem;
+  font-weight: 800;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  opacity: 0.75;
+}
+:root[data-theme='memphis'] .m-stat-value {
+  font-size: 1.9rem;
+  font-weight: 800;
+  letter-spacing: -0.03em;
+}
+:root[data-theme='memphis'] .m-stat-link:hover {
+  opacity: 1;
+}
+:root[data-theme='memphis'] .m-stat-link:hover .m-stat {
+  transform: translate(-2px, -2px) rotate(-0.6deg);
+  box-shadow: 7px 7px 0 var(--m-line);
+}
+
+/* ---- chats */
+
+:root[data-theme='memphis'] .m-chatlist {
+  border-right: 3px solid var(--m-line);
+  background: var(--m-card);
+}
+:root[data-theme='memphis'] .m-chatlist-head {
+  border-bottom: 2.5px solid var(--m-line);
+  background: var(--m-panel);
+}
+:root[data-theme='memphis'] .m-chatrow {
+  border-bottom: 1px solid color-mix(in srgb, var(--m-text) 10%, transparent);
+}
+:root[data-theme='memphis'] .m-chatrow:hover {
+  background: var(--m-pink-soft);
+}
+:root[data-theme='memphis'] .m-chatrow-on,
+:root[data-theme='memphis'] .m-chatrow-on:hover {
+  background: var(--m-teal-soft);
+  box-shadow: inset 6px 0 0 var(--m-pink);
+}
+:root[data-theme='memphis'] .m-chathead {
+  border-bottom: 3px solid var(--m-line);
+  background: var(--m-card);
+}
+:root[data-theme='memphis'] .m-chattitle {
+  font-size: 1.1rem;
+  font-weight: 800;
+}
+:root[data-theme='memphis'] .m-chatbar {
+  border-bottom: 2.5px solid var(--m-line);
+  background: var(--m-lilac-soft);
+}
+:root[data-theme='memphis'] .chat-bg {
+  background-color: var(--m-paper);
+  background-image: linear-gradient(var(--m-veil), var(--m-veil)), var(--m-confetti);
+  background-size: auto, 240px;
+}
+:root[data-theme='memphis'] .m-day {
+  border: 2px solid var(--m-ink);
+  background: var(--m-ink);
+  color: #fff3dc;
+  font-weight: 700;
+  box-shadow: 3px 3px 0 var(--m-pink);
+  backdrop-filter: none;
+  transform: rotate(-1.5deg);
+}
+:root[data-theme='memphis'] .m-jump {
+  border: 2.5px solid var(--m-line);
+  background: var(--m-yellow);
+  color: var(--m-ink);
+  box-shadow: 3px 3px 0 var(--m-line);
+}
+:root[data-theme='memphis'] .m-jump:hover {
+  background: #ffd85e;
+  transform: translate(-1px, -1px);
+}
+
+/* Bubbles: outlined, a hard shadow, one sharp corner on the sender's side. */
+:root[data-theme='memphis'] .m-bubble {
+  border: 2px solid var(--m-line);
+  border-radius: 16px 16px 16px 4px;
+  background-color: var(--m-card);
+  color: var(--m-text);
+  box-shadow: 3px 3px 0 var(--m-line);
+}
+:root[data-theme='memphis'] .m-bubble-own {
+  border-radius: 16px 16px 4px 16px;
+  background-color: var(--m-own);
+}
+/* Edited: yellow, with a pin that opens the earlier versions. */
+:root[data-theme='memphis'] .m-bubble-edited {
+  background-color: var(--m-edited);
+}
+:root[data-theme='memphis'] .m-edited-pin {
+  border: 2px solid var(--m-line);
+  background: var(--m-yellow);
+  color: var(--m-ink);
+  box-shadow: 2px 2px 0 var(--m-line);
+}
+/* Deleted: red outline and a faint hazard stripe, so it reads at a glance. */
+:root[data-theme='memphis'] .m-bubble-deleted {
+  border-color: var(--m-red);
+  box-shadow: 3px 3px 0 var(--m-red);
+  background-image: repeating-linear-gradient(-45deg, transparent 0 10px, rgb(255 74 61 / 0.08) 10px 20px);
+}
+:root[data-theme='memphis'] .m-sender {
+  font-weight: 800;
+}
+:root[data-theme='memphis'] .m-service {
+  border: 1.5px solid var(--m-line);
+  background: var(--m-lilac-soft);
+  color: var(--m-text);
+  font-weight: 600;
+}
+:root[data-theme='memphis'] .m-line:hover {
+  background: var(--m-yellow-soft);
+}
+
+/* ---- sign-in */
+
+:root[data-theme='memphis'] .m-login .m-title {
+  font-size: 2.4rem;
+}
+:root[data-theme='memphis'] .m-login-mark {
+  width: 64px;
+  height: 64px;
+  padding: 12px;
+  border: 3px solid var(--m-line);
+  border-radius: 50%;
+  background: var(--m-pink);
+  color: var(--m-ink);
+  box-shadow: 5px 5px 0 var(--m-line);
+  transform: rotate(-8deg);
+}
+
+/* ---- theme picker previews (Settings → Appearance) */
+
+.theme-pick[aria-pressed='true'] {
+  outline: 3px solid var(--color-brand-500);
+  outline-offset: 3px;
+}

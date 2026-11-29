@@ -291,7 +291,7 @@ export function MessageBubble({ msg, showSender, isGroup, avatars = false }: { m
   if (msg.kind === 'service') {
     return (
       <div className="flex justify-center py-1">
-        <span className={cx('rounded-full bg-black/10 px-3 py-0.5 text-xs text-zinc-700 dark:bg-white/10 dark:text-zinc-300', deleted && 'line-through')}>
+        <span className={cx('m-service rounded-full bg-black/10 px-3 py-0.5 text-xs text-zinc-700 dark:bg-white/10 dark:text-zinc-300', deleted && 'line-through')}>
           {msg.sender?.displayName ?? msg.senderChatTitle ?? 'Someone'} {msg.text}
         </span>
       </div>
@@ -320,6 +320,9 @@ export function MessageBubble({ msg, showSender, isGroup, avatars = false }: { m
       <div
         className={cx(
           'relative max-w-[min(36rem,85%)] rounded-2xl text-[15px] leading-snug shadow-sm',
+          !bare && (own ? 'm-bubble m-bubble-own' : 'm-bubble'),
+          !bare && edited && 'm-bubble-edited',
+          deleted && 'm-bubble-deleted',
           bare
             ? 'bg-transparent shadow-none'
             : edited
@@ -336,7 +339,7 @@ export function MessageBubble({ msg, showSender, isGroup, avatars = false }: { m
             type="button"
             onClick={() => setHistory(true)}
             className={cx(
-              'absolute -top-2 z-10 flex size-6 items-center justify-center rounded-full bg-amber-400 text-amber-950 shadow ring-2 ring-white hover:bg-amber-300 dark:ring-zinc-900',
+              'm-edited-pin absolute -top-2 z-10 flex size-6 items-center justify-center rounded-full bg-amber-400 text-amber-950 shadow ring-2 ring-white hover:bg-amber-300 dark:ring-zinc-900',
               own ? '-left-2' : '-right-2',
             )}
             title={`Edited${msg.editCount > 1 ? ` ${msg.editCount} times` : ''}: show the earlier versions`}
@@ -346,7 +349,7 @@ export function MessageBubble({ msg, showSender, isGroup, avatars = false }: { m
           </button>
         )}
         {showSender && isGroup && !own && (
-          <Link to={msg.sender ? `/people/${msg.sender.userId}` : '#'} className="mb-0.5 block text-sm font-semibold text-brand-600 hover:underline dark:text-brand-100">
+          <Link to={msg.sender ? `/people/${msg.sender.userId}` : '#'} className="m-sender mb-0.5 block text-sm font-semibold text-brand-600 hover:underline dark:text-brand-100">
             {senderName}
             {msg.sender?.deletedAt ? ' 👻' : ''}
           </Link>
@@ -397,7 +400,7 @@ export function MessageLine({ msg, chatTitle, snippet }: { msg: MessageDTO; chat
   return (
     <Link
       to={`/chats/${msg.accountId}/${msg.chatId}?at=${msg.date}&focus=${msg.rowid}`}
-      className="block rounded-lg px-4 py-3 hover:bg-zinc-50 dark:hover:bg-zinc-800/60"
+      className="m-line block rounded-lg px-4 py-3 hover:bg-zinc-50 dark:hover:bg-zinc-800/60"
     >
       <div className="flex items-center gap-2 text-xs text-zinc-500">
         <span className="truncate font-medium text-zinc-700 dark:text-zinc-300">{chatTitle}</span>

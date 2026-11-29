@@ -26,8 +26,9 @@ export function Button({
       {...rest}
       disabled={rest.disabled || busy}
       className={cx(
-        'inline-flex items-center justify-center gap-1.5 rounded-lg font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-60',
-        size === 'sm' ? 'px-2.5 py-1 text-xs' : 'px-3.5 py-2 text-sm',
+        'm-btn inline-flex items-center justify-center gap-1.5 rounded-lg font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-60',
+        `m-btn-${variant}`,
+        size === 'sm' ? 'm-btn-sm px-2.5 py-1 text-xs' : 'px-3.5 py-2 text-sm',
         VARIANTS[variant],
         className,
       )}
@@ -39,7 +40,7 @@ export function Button({
 }
 
 const fieldCls =
-  'w-full rounded-lg border-0 bg-white px-3 py-2 text-sm ring-1 ring-zinc-300 placeholder:text-zinc-400 focus:ring-2 focus:ring-brand-500 focus:outline-none dark:bg-zinc-900 dark:ring-zinc-700'
+  'm-field w-full rounded-lg border-0 bg-white px-3 py-2 text-sm ring-1 ring-zinc-300 placeholder:text-zinc-400 focus:ring-2 focus:ring-brand-500 focus:outline-none dark:bg-zinc-900 dark:ring-zinc-700'
 
 export function Input({ className, ...rest }: InputHTMLAttributes<HTMLInputElement>) {
   return <input {...rest} className={cx(fieldCls, className)} />
@@ -56,7 +57,7 @@ export function Select({ className, children, ...rest }: SelectHTMLAttributes<HT
 export function Field({ label, hint, children }: { label: ReactNode; hint?: ReactNode; children: ReactNode }) {
   return (
     <label className="block space-y-1.5">
-      <span className="text-sm font-medium text-zinc-700 dark:text-zinc-300">{label}</span>
+      <span className="m-label text-sm font-medium text-zinc-700 dark:text-zinc-300">{label}</span>
       {children}
       {hint && <span className="block text-xs text-zinc-500">{hint}</span>}
     </label>
@@ -73,11 +74,11 @@ export function Switch({ checked, onChange, label, hint, disabled }: { checked: 
         disabled={disabled}
         onClick={() => onChange(!checked)}
         className={cx(
-          'relative mt-0.5 inline-flex h-5 w-9 shrink-0 rounded-full transition-colors',
+          'm-switch relative mt-0.5 inline-flex h-5 w-9 shrink-0 rounded-full transition-colors',
           checked ? 'bg-brand-600' : 'bg-zinc-300 dark:bg-zinc-700',
         )}
       >
-        <span className={cx('absolute top-0.5 size-4 rounded-full bg-white shadow transition-transform', checked ? 'translate-x-4.5' : 'translate-x-0.5')} />
+        <span className={cx('m-switch-knob absolute top-0.5 size-4 rounded-full bg-white shadow transition-transform', checked ? 'translate-x-4.5' : 'translate-x-0.5')} />
       </button>
       {(label || hint) && (
         <span className="min-w-0">
@@ -91,9 +92,9 @@ export function Switch({ checked, onChange, label, hint, disabled }: { checked: 
 
 export function Card({ title, actions, children, className }: { title?: ReactNode; actions?: ReactNode; children: ReactNode; className?: string }) {
   return (
-    <section className={cx('rounded-xl bg-white ring-1 ring-zinc-200 dark:bg-zinc-900 dark:ring-zinc-800', className)}>
+    <section className={cx('m-card rounded-xl bg-white ring-1 ring-zinc-200 dark:bg-zinc-900 dark:ring-zinc-800', className)}>
       {(title || actions) && (
-        <header className="flex items-center justify-between gap-3 border-b border-zinc-200 px-5 py-3 dark:border-zinc-800">
+        <header className="m-card-head flex items-center justify-between gap-3 border-b border-zinc-200 px-5 py-3 dark:border-zinc-800">
           <h2 className="text-sm font-semibold">{title}</h2>
           {actions}
         </header>
@@ -114,7 +115,7 @@ const TONES: Record<Tone, string> = {
 }
 export function Badge({ tone = 'zinc', children, title }: { tone?: Tone; children: ReactNode; title?: string }) {
   return (
-    <span title={title} className={cx('inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-xs font-medium whitespace-nowrap', TONES[tone])}>
+    <span title={title} className={cx('m-badge inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-xs font-medium whitespace-nowrap', `m-badge-${tone}`, TONES[tone])}>
       {children}
     </span>
   )
@@ -134,9 +135,9 @@ export function Loading() {
 
 export function Empty({ icon, title, children }: { icon?: ReactNode; title: ReactNode; children?: ReactNode }) {
   return (
-    <div className="flex flex-col items-center justify-center gap-2 px-6 py-16 text-center text-zinc-500">
-      {icon && <div className="text-zinc-400">{icon}</div>}
-      <p className="font-medium text-zinc-700 dark:text-zinc-300">{title}</p>
+    <div className="m-empty flex flex-col items-center justify-center gap-2 px-6 py-16 text-center text-zinc-500">
+      {icon && <div className="m-empty-icon text-zinc-400">{icon}</div>}
+      <p className="m-empty-title font-medium text-zinc-700 dark:text-zinc-300">{title}</p>
       {children && <div className="max-w-md text-sm">{children}</div>}
     </div>
   )
@@ -144,7 +145,7 @@ export function Empty({ icon, title, children }: { icon?: ReactNode; title: Reac
 
 export function ErrorBox({ error }: { error: unknown }) {
   if (!error) return null
-  return <div className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700 dark:bg-red-500/10 dark:text-red-300">{String((error as Error).message ?? error)}</div>
+  return <div className="m-error rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700 dark:bg-red-500/10 dark:text-red-300">{String((error as Error).message ?? error)}</div>
 }
 
 export function Modal({ open, onClose, title, children, wide }: { open: boolean; onClose: () => void; title: ReactNode; children: ReactNode; wide?: boolean }) {
@@ -156,12 +157,12 @@ export function Modal({ open, onClose, title, children, wide }: { open: boolean;
   }, [open, onClose])
   if (!open) return null
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" onMouseDown={onClose}>
+    <div className="m-overlay fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" onMouseDown={onClose}>
       <div
-        className={cx('max-h-[90vh] w-full overflow-auto rounded-xl bg-white shadow-xl dark:bg-zinc-900', wide ? 'max-w-3xl' : 'max-w-lg')}
+        className={cx('m-modal max-h-[90vh] w-full overflow-auto rounded-xl bg-white shadow-xl dark:bg-zinc-900', wide ? 'max-w-3xl' : 'max-w-lg')}
         onMouseDown={(e) => e.stopPropagation()}
       >
-        <header className="sticky top-0 flex items-center justify-between border-b border-zinc-200 bg-white px-5 py-3 dark:border-zinc-800 dark:bg-zinc-900">
+        <header className="m-modal-head sticky top-0 z-10 flex items-center justify-between border-b border-zinc-200 bg-white px-5 py-3 dark:border-zinc-800 dark:bg-zinc-900">
           <h2 className="font-semibold">{title}</h2>
           <button onClick={onClose} className="rounded p-1 text-zinc-500 hover:bg-zinc-100 dark:hover:bg-zinc-800" aria-label="Close">
             <X className="size-4" />
@@ -178,9 +179,9 @@ export function Avatar({ id, name, mediaId, deleted, size = 40 }: { id: number; 
   return (
     <span className={cx('relative inline-flex shrink-0', deleted && 'grayscale opacity-70')} style={style}>
       {mediaId ? (
-        <img src={`/media/${mediaId}`} alt="" className="size-full rounded-full object-cover" loading="lazy" onError={(e) => (e.currentTarget.style.display = 'none')} />
+        <img src={`/media/${mediaId}`} alt="" className="m-avatar size-full rounded-full object-cover" loading="lazy" onError={(e) => (e.currentTarget.style.display = 'none')} />
       ) : (
-        <span className={cx('flex size-full items-center justify-center rounded-full font-semibold text-white', avatarColor(id))}>{initials(name)}</span>
+        <span className={cx('m-avatar flex size-full items-center justify-center rounded-full font-semibold text-white', avatarColor(id))}>{initials(name)}</span>
       )}
       {deleted && (
         <span className="absolute -right-0.5 -bottom-0.5 rounded-full bg-white text-[10px] leading-none dark:bg-zinc-900" title="Deleted account">
@@ -193,10 +194,10 @@ export function Avatar({ id, name, mediaId, deleted, size = 40 }: { id: number; 
 
 export function PageHeader({ title, subtitle, actions }: { title: ReactNode; subtitle?: ReactNode; actions?: ReactNode }) {
   return (
-    <div className="flex flex-wrap items-end justify-between gap-3 pb-5">
+    <div className="m-page-head flex flex-wrap items-end justify-between gap-3 pb-5">
       <div>
-        <h1 className="text-xl font-semibold tracking-tight">{title}</h1>
-        {subtitle && <p className="mt-0.5 text-sm text-zinc-500">{subtitle}</p>}
+        <h1 className="m-title text-xl font-semibold tracking-tight">{title}</h1>
+        {subtitle && <p className="m-subtitle mt-0.5 text-sm text-zinc-500">{subtitle}</p>}
       </div>
       {actions && <div className="flex items-center gap-2">{actions}</div>}
     </div>
@@ -205,14 +206,14 @@ export function PageHeader({ title, subtitle, actions }: { title: ReactNode; sub
 
 export function Tabs<T extends string>({ value, onChange, options }: { value: T; onChange: (v: T) => void; options: { value: T; label: ReactNode }[] }) {
   return (
-    <div className="inline-flex rounded-lg bg-zinc-100 p-0.5 dark:bg-zinc-800">
+    <div className="m-tabs inline-flex rounded-lg bg-zinc-100 p-0.5 dark:bg-zinc-800">
       {options.map((o) => (
         <button
           key={o.value}
           onClick={() => onChange(o.value)}
           className={cx(
-            'rounded-md px-3 py-1 text-sm font-medium transition-colors',
-            value === o.value ? 'bg-white shadow-sm dark:bg-zinc-700' : 'text-zinc-600 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100',
+            'm-tab rounded-md px-3 py-1 text-sm font-medium transition-colors',
+            value === o.value ? 'm-tab-on bg-white shadow-sm dark:bg-zinc-700' : 'text-zinc-600 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100',
           )}
         >
           {o.label}

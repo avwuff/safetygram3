@@ -7,8 +7,9 @@ import { ChatPolicyModal, MediaPolicyEditor } from '../components/ChatPolicy'
 import { Badge, Button, Card, ErrorBox, Field, Input, Loading, PageHeader, Select, Switch, Tabs } from '../components/ui'
 import { api } from '../lib/api'
 import { fmtAgo, fmtFull, KIND_LABEL } from '../lib/format'
+import { type Theme, useTheme } from '../lib/theme'
 
-type Section = 'logging' | 'alerts' | 'retention' | 'security'
+type Section = 'logging' | 'alerts' | 'retention' | 'security' | 'appearance'
 
 const POLICY_LABEL: Record<PolicyKind, { title: string; hint: string }> = {
   private: { title: 'Private chats', hint: 'One-on-one conversations.' },
@@ -43,7 +44,7 @@ export function SettingsPage() {
       <PageHeader
         title="Settings"
         actions={
-          section !== 'security' && (
+          section !== 'security' && section !== 'appearance' && (
             <>
               {dirty && (
                 <Button variant="ghost" onClick={() => setDraft(remote.data ?? null)}>
@@ -66,6 +67,7 @@ export function SettingsPage() {
             { value: 'alerts', label: 'Alerts' },
             { value: 'retention', label: 'Retention' },
             { value: 'security', label: 'Security' },
+            { value: 'appearance', label: 'Appearance' },
           ]}
         />
       </div>
@@ -75,6 +77,7 @@ export function SettingsPage() {
         {section === 'alerts' && <AlertsSection s={draft} set={set} dirty={dirty} />}
         {section === 'retention' && <RetentionSection s={draft} set={set} />}
         {section === 'security' && <SecuritySection />}
+        {section === 'appearance' && <AppearanceSection />}
       </div>
     </>
   )
@@ -406,5 +409,74 @@ function SecuritySection() {
         )}
       </Card>
     </>
+  )
+}
+
+const THEMES: { value: Theme; title: string; hint: string }[] = [
+  { value: 'memphis', title: 'Memphis', hint: 'Bold outlines, loud colours and a few shapes.' },
+  { value: 'classic', title: 'Classic', hint: 'Quiet greys and blue.' },
+]
+
+function AppearanceSection() {
+  const [theme, setTheme] = useTheme()
+  return (
+    <Card title="Look">
+      <p className="mb-4 text-sm text-zinc-500">Applies right away, in this browser only. Light or dark follows your system.</p>
+      <div className="grid gap-4 sm:grid-cols-2">
+        {THEMES.map((t) => (
+          <button
+            key={t.value}
+            type="button"
+            aria-pressed={theme === t.value}
+            onClick={() => setTheme(t.value)}
+            className="theme-pick rounded-xl text-left ring-1 ring-zinc-300 transition-transform hover:-translate-y-0.5 dark:ring-zinc-700"
+          >
+            <ThemeSwatch theme={t.value} />
+            <span className="block px-4 py-3">
+              <span className="block font-semibold">{t.title}</span>
+              <span className="block text-xs text-zinc-500">{t.hint}</span>
+            </span>
+          </button>
+        ))}
+      </div>
+    </Card>
+  )
+}
+
+/** A tiny picture of each theme, drawn the same whichever one is on. */
+function ThemeSwatch({ theme }: { theme: Theme }) {
+  if (theme === 'classic')
+    return (
+      <svg viewBox="0 0 200 90" className="block w-full rounded-t-xl" aria-hidden>
+        <rect width="200" height="90" fill="#f4f4f5" />
+        <rect width="52" height="90" fill="#fff" />
+        <rect x="8" y="12" width="36" height="7" rx="3" fill="#dbeafe" />
+        <rect x="8" y="26" width="30" height="5" rx="2.5" fill="#d4d4d8" />
+        <rect x="8" y="37" width="33" height="5" rx="2.5" fill="#d4d4d8" />
+        <rect x="64" y="14" width="56" height="30" rx="6" fill="#fff" stroke="#e4e4e7" />
+        <rect x="128" y="14" width="56" height="30" rx="6" fill="#fff" stroke="#e4e4e7" />
+        <rect x="64" y="54" width="70" height="14" rx="7" fill="#fff" stroke="#e4e4e7" />
+        <rect x="140" y="70" width="44" height="12" rx="6" fill="#2563eb" />
+      </svg>
+    )
+  return (
+    <svg viewBox="0 0 200 90" className="block w-full rounded-t-xl" aria-hidden>
+      <rect width="200" height="90" fill="#fff3dc" />
+      <circle cx="176" cy="16" r="7" fill="#ff5fa2" opacity=".6" />
+      <path d="M96 84q5-7 10 0t10 0t10 0" stroke="#3d5afe" strokeWidth="2.5" fill="none" strokeLinecap="round" opacity=".6" />
+      <rect width="52" height="90" fill="#fffdf7" />
+      <line x1="52" y1="0" x2="52" y2="90" stroke="#1b1530" strokeWidth="2.5" />
+      <circle cx="4" cy="88" r="22" fill="#1fc7b0" stroke="#1b1530" strokeWidth="2" />
+      <rect x="8" y="12" width="36" height="9" rx="3" fill="#ffcd3c" stroke="#1b1530" strokeWidth="1.5" transform="rotate(-2 26 16)" />
+      <rect x="8" y="28" width="30" height="5" rx="2.5" fill="#1b1530" opacity=".25" />
+      <rect x="8" y="39" width="33" height="5" rx="2.5" fill="#1b1530" opacity=".25" />
+      <rect x="67" y="17" width="56" height="28" rx="6" fill="#1b1530" />
+      <rect x="64" y="14" width="56" height="28" rx="6" fill="#ff5fa2" stroke="#1b1530" strokeWidth="2" />
+      <rect x="131" y="17" width="56" height="28" rx="6" fill="#1b1530" />
+      <rect x="128" y="14" width="56" height="28" rx="6" fill="#1fc7b0" stroke="#1b1530" strokeWidth="2" />
+      <path d="M64 54h64a7 7 0 0 1 7 7v0a7 7 0 0 1-7 7H68a4 4 0 0 1-4-4z" fill="#fffdf7" stroke="#1b1530" strokeWidth="2" />
+      <rect x="142" y="72" width="44" height="12" rx="4" fill="#1b1530" />
+      <rect x="140" y="70" width="44" height="12" rx="4" fill="#ff5fa2" stroke="#1b1530" strokeWidth="2" />
+    </svg>
   )
 }
