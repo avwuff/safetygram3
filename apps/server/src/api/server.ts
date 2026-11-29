@@ -484,7 +484,9 @@ export async function buildServer({ svc, accounts, imports = new ImportManager(s
   app.get('/media/:id', async (req, reply) => {
     const f = svc.media.filePath(z.object({ id }).parse(req.params).id)
     if (!f) throw new NotFoundError('media not stored')
-    return sendFileWithRange(req, reply, f.path, f.mime, f.fileName)
+    // ?download: save it rather than show it.
+    const download = (req.query as Record<string, unknown>).download !== undefined
+    return sendFileWithRange(req, reply, f.path, f.mime, f.fileName, download)
   })
 
   // ----------------------------------------------------------------- imports
@@ -556,14 +558,16 @@ export async function buildServer({ svc, accounts, imports = new ImportManager(s
   return app
 }
 
-async function sendFileWithRange(req: FastifyRequest, reply: FastifyReply, file: string, mime: string | null, fileName: string | null) {
+async function sendFileWithRange(req: FastifyRequest, reply: FastifyReply, file: string, mime: string | null, fileName: string | null, download = false) {
   const stat = await fs.promises.stat(file).catch(() => null)
   if (!stat) throw new NotFoundError('media file missing on disk')
   reply.header('accept-ranges', 'bytes')
   reply.header('cache-control', 'private, max-age=31536000, immutable')
   reply.header('content-type', mime || 'application/octet-stream')
   reply.header('x-content-type-options', 'nosniff')
-  if (fileName) reply.header('content-disposition', `inline; filename*=UTF-8''${encodeURIComponent(fileName)}`)
+  if (fileName || download) {
+    reply.header('content-disposition', `${download ? 'attachment' : 'inline'}${fileName ? `; filename*=UTF-8''${encodeURIComponent(fileName)}` : ''}`)
+  }
   const range = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range ?? '')
   if (range && (range[1] || range[2])) {
     let start = range[1] ? Number(range[1]) : stat.size - Number(range[2])

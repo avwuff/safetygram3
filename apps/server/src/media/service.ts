@@ -5,7 +5,7 @@ import type { Logger } from '../log.ts'
 import type { SettingsStore } from '../settings.ts'
 import { errMessage, now } from '../util.ts'
 import { type MediaRepairResult, repairMedia } from './repair.ts'
-import { type MediaStore, pickExt } from './store.ts'
+import { extOfMime, type MediaStore, mimeOf, pickExt } from './store.ts'
 
 /** Everything known about where a media file lives on Telegram, for one account. */
 export interface FileLookup {
@@ -412,6 +412,10 @@ export class MediaService {
   filePath(mediaId: number): { path: string; mime: string | null; fileName: string | null } | null {
     const m = this.row(mediaId)
     if (!m || m.state !== 'stored' || !m.sha256 || !m.ext) return null
-    return { path: this.store.pathFor(m.sha256, m.ext), mime: m.mime, fileName: m.file_name }
+    const file = this.store.pathFor(m.sha256, m.ext)
+    const mime = mimeOf(file, m.ext, m.mime)
+    // Exports often give no name: name it after what it is, with an extension the type agrees with.
+    const ext = m.ext === 'bin' ? (extOfMime(mime) ?? 'bin') : m.ext
+    return { path: file, mime, fileName: m.file_name ?? `${m.kind}-${mediaId}.${ext}` }
   }
 }

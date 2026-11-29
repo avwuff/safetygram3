@@ -1,10 +1,11 @@
 import type { MediaDTO, MediaRepairOneDTO, MessageDTO, MessageVersionDTO } from '@safetygram/shared'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { CircleCheck, CircleMinus, Download, FileText, History, MapPin, Phone, Reply, Share2, Trash2, UserRound } from 'lucide-react'
-import { Fragment, type ReactNode, useState } from 'react'
+import { type CSSProperties, Fragment, type ReactNode, useState } from 'react'
 import { Link } from 'react-router'
 import { api } from '../lib/api'
 import { DELETED_HOW, fmtBytes, fmtDuration, fmtFull, fmtTime } from '../lib/format'
+import { downloadUrl, PhotoViewer } from './MediaViewer'
 import { Avatar, Badge, Button, cx, ErrorBox, Modal, Spinner } from './ui'
 
 const URL_RE = /(https?:\/\/[^\s<]+[^\s<.,:;"')\]!?])/g
@@ -117,6 +118,18 @@ function MediaPlaceholder({ m, label, rowid }: { m: MediaDTO; label: string; row
   )
 }
 
+function Photo({ media, caption, style }: { media: MediaDTO; caption: string | null; style?: CSSProperties }) {
+  const [open, setOpen] = useState(false)
+  return (
+    <>
+      <button type="button" onClick={() => setOpen(true)} className="block cursor-zoom-in" title="View">
+        <img src={media.url!} alt="" loading="lazy" style={style} className="max-h-96 max-w-full rounded-lg bg-black/5 object-contain" />
+      </button>
+      {open && <PhotoViewer media={media} caption={caption} onClose={() => setOpen(false)} />}
+    </>
+  )
+}
+
 function MediaView({ msg }: { msg: MessageDTO }) {
   const main = msg.media.find((m) => m.role === 'main')
   const thumb = msg.media.find((m) => m.role === 'thumbnail' || m.role === 'cover')
@@ -135,9 +148,7 @@ function MediaView({ msg }: { msg: MessageDTO }) {
   switch (msg.kind) {
     case 'photo':
       return (
-        <a href={main.url} target="_blank" rel="noreferrer">
-          <img src={main.url} alt="" loading="lazy" style={ratio} className="max-h-96 max-w-full rounded-lg bg-black/5 object-contain" />
-        </a>
+        <Photo media={main} caption={msg.text} style={ratio} />
       )
     case 'sticker':
       if (main.mime === 'video/webm') return <video src={main.url} autoPlay loop muted playsInline className="size-40" />
@@ -164,7 +175,7 @@ function MediaView({ msg }: { msg: MessageDTO }) {
       )
     default:
       return (
-        <a href={main.url} download={main.fileName ?? undefined} className="flex items-center gap-3 rounded-lg bg-black/5 px-3 py-2 text-sm hover:bg-black/10 dark:bg-white/5 dark:hover:bg-white/10">
+        <a href={downloadUrl(main)} className="flex items-center gap-3 rounded-lg bg-black/5 px-3 py-2 text-sm hover:bg-black/10 dark:bg-white/5 dark:hover:bg-white/10">
           <Download className="size-5 shrink-0" />
           <span className="min-w-0">
             <span className="block truncate font-medium">{main.fileName ?? 'File'}</span>
