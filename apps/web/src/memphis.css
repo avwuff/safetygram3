@@ -597,6 +597,28 @@
   box-shadow: 7px 7px 0 var(--m-line);
 }
 
+/* Small text under a tile's number. */
+:root[data-theme='memphis'] .m-stat-sub {
+  color: var(--m-ink);
+  font-weight: 600;
+  opacity: 0.7;
+}
+
+/* ---- bar charts (a chat's messages per year) */
+
+:root[data-theme='memphis'] .m-bar {
+  height: 1.1rem;
+  border: 2px solid var(--m-line);
+  border-radius: 999px;
+  background: var(--m-card);
+}
+:root[data-theme='memphis'] .m-bar-fill {
+  background: var(--m-teal);
+}
+:root[data-theme='memphis'] .m-bar-del {
+  background: repeating-linear-gradient(-45deg, var(--m-pink) 0 4px, var(--m-red) 4px 8px);
+}
+
 /* ---- chats */
 
 :root[data-theme='memphis'] .m-chatlist {

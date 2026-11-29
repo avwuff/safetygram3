@@ -81,7 +81,8 @@ export function Layout() {
     </nav>
   )
 
-  const fullBleed = loc.pathname.startsWith('/chats')
+  // The chat view fills the window; a chat's info page is an ordinary page.
+  const fullBleed = loc.pathname.startsWith('/chats') && !loc.pathname.endsWith('/info')
 
   return (
     <div className="flex h-full">
