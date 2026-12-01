@@ -356,6 +356,7 @@ function RetentionSection({ s, set }: SectionProps) {
 }
 
 function SecuritySection() {
+  const qc = useQueryClient()
   const [current, setCurrent] = useState('')
   const [next, setNext] = useState('')
   const change = useMutation({
@@ -363,6 +364,7 @@ function SecuritySection() {
     onSuccess: () => {
       setCurrent('')
       setNext('')
+      void qc.invalidateQueries({ queryKey: ['sessions'] }) // the others were signed out
     },
   })
   const sessions = useQuery({
@@ -382,7 +384,7 @@ function SecuritySection() {
           <Field label="Current password">
             <Input type="password" autoComplete="current-password" value={current} onChange={(e) => setCurrent(e.target.value)} />
           </Field>
-          <Field label="New password" hint="At least 8 characters. Other sessions are signed out.">
+          <Field label="New password" hint="At least 8 characters. Other browsers are signed out; this one stays signed in.">
             <Input type="password" autoComplete="new-password" value={next} onChange={(e) => setNext(e.target.value)} />
           </Field>
           <ErrorBox error={change.error} />

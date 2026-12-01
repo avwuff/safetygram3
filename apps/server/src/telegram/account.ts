@@ -11,7 +11,7 @@ import type { Services } from '../services.ts'
 import { errMessage, now, sleep, unpackJson } from '../util.ts'
 import { CALL_CONTENT_TYPES, normalizeChat, normalizeContent, normalizeMessage, normalizeUser, statusSeenAt } from './normalize.ts'
 import { type FileLookup, FileMismatchError, StaleFileRefError } from '../media/service.ts'
-import { createLanes, type Lanes, stopLanes } from './ratelimit.ts'
+import { createLanes, type Lanes, LaneStoppedError, stopLanes } from './ratelimit.ts'
 import { createTdClient } from './tdl.ts'
 
 export interface AccountRow {
@@ -107,21 +107,38 @@ export class AccountRuntime {
         this.log.error({ err: errMessage(e), update: u._ }, 'update handler failed')
       }
     })
+    const client = this.client
     this.client.on('close', () => {
-      this.log.info('tdlib session closed')
+      // Ignore a close of an earlier client (stop() already let it go).
+      if (this.client !== client) return
+      // Closed by tdlib itself (session ended from another device, tdlib gave
+      // up): stop the background work too, or it keeps failing against a
+      // session that is gone.
+      this.log.warn('tdlib session closed')
+      this.teardown()
       this.client = null
       if (this.auth.step !== 'error') this.setAuth({ step: 'closed' })
     })
     this.detector = new WipeDetector(this.id, this.svc.db, this.svc.merge, this.svc.events, this.svc.media, { historyIsEmpty: (c) => this.historyIsEmpty(c) }, this.log)
   }
 
-  async stop(): Promise<void> {
+  /** Stop everything that runs alongside the tdlib client. */
+  private teardown(): void {
     this.abort.abort()
     if (this.lanes) stopLanes(this.lanes)
-    for (const t of this.timers) clearInterval(t)
+    this.lanes = null
+    for (const t of this.timers) clearTimeout(t)
     this.timers = []
+    if (this.reconcileTimer) clearTimeout(this.reconcileTimer)
+    this.reconcileTimer = null
+    this.unwatchSettings?.()
+    this.unwatchSettings = null
     this.detector?.stop()
     this.svc.media.detach(this.id)
+  }
+
+  async stop(): Promise<void> {
+    this.teardown()
     const c = this.client
     this.client = null
     if (c) await c.close().catch(() => {})
@@ -135,13 +152,13 @@ export class AccountRuntime {
   }
 
   private invoke<T extends Td.$Function>(q: T): Promise<Td.$FunctionResultByName[T['_']]> {
-    if (!this.client) return Promise.reject(new Error('Telegram session is not running'))
+    if (!this.client) return Promise.reject(new LaneStoppedError())
     return this.client.invoke(q as never) as Promise<Td.$FunctionResultByName[T['_']]>
   }
 
   /** Background call, paced and flood-wait aware (see ratelimit.ts). */
   private bg<T extends Td.$Function>(lane: keyof Lanes, q: T, priority = 0): Promise<Td.$FunctionResultByName[T['_']]> {
-    if (!this.lanes) return Promise.reject(new Error('Telegram session is not running'))
+    if (!this.lanes) return Promise.reject(new LaneStoppedError())
     return this.lanes[lane].run(() => this.invoke(q), { priority, label: q._ })
   }
 
@@ -270,16 +287,48 @@ export class AccountRuntime {
   }
 
   private scheduleBackgroundJobs(): void {
-    const det = this.svc.settings.getGlobal().detection
-    const reconcile = () =>
-      void this.detector?.reconcile(this.abort.signal).catch((e) => this.log.warn({ err: errMessage(e) }, 'reconcile failed'))
-    const t1 = setTimeout(reconcile, 2 * 60_000)
-    const i1 = setInterval(reconcile, det.reconcileIntervalHours * 3_600_000)
-    for (const t of [t1, i1]) t.unref()
-    this.timers.push(t1, i1)
+    this.scheduleReconcile(2 * 60_000)
+    // Interval changes in Settings take effect right away.
+    this.unwatchSettings?.()
+    this.unwatchSettings = this.svc.settings.onGlobalChange((next, before) => {
+      if (next.detection.reconcileIntervalHours !== before.detection.reconcileIntervalHours && !this.reconciling) this.scheduleReconcile()
+      if (next.detection.accountSweepIntervalHours !== before.detection.accountSweepIntervalHours) this.wakeRefresh?.abort()
+    })
     void this.refreshLoop().catch((e) => {
       if (!this.abort.signal.aborted) this.log.warn({ err: errMessage(e) }, 'user refresh loop stopped')
     })
+  }
+
+  private reconcileTimer: NodeJS.Timeout | null = null
+  private reconciling = false
+  /** When the last offline-wipe check started (ms); the next is due an interval later. */
+  private lastReconcileAt = 0
+  private unwatchSettings: (() => void) | null = null
+  /** Aborted to cut the refresh loop's current wait short (its interval changed). */
+  private wakeRefresh: AbortController | null = null
+
+  /** Plan the next offline-wipe check: after `delayMs`, else one interval (as set now) after the last one. */
+  private scheduleReconcile(delayMs?: number): void {
+    if (this.reconcileTimer) clearTimeout(this.reconcileTimer)
+    if (this.abort.signal.aborted) return
+    const every = this.svc.settings.getGlobal().detection.reconcileIntervalHours * 3_600_000
+    const delay = delayMs ?? Math.max(0, this.lastReconcileAt + every - Date.now())
+    this.reconcileTimer = setTimeout(() => void this.runReconcile(), delay)
+    this.reconcileTimer.unref()
+  }
+
+  private async runReconcile(): Promise<void> {
+    this.reconcileTimer = null
+    this.reconciling = true
+    this.lastReconcileAt = Date.now()
+    try {
+      await this.detector?.reconcile(this.abort.signal)
+    } catch (e) {
+      this.log.warn({ err: errMessage(e) }, 'reconcile failed')
+    } finally {
+      this.reconciling = false
+      this.scheduleReconcile()
+    }
   }
 
   /**
@@ -295,8 +344,10 @@ export class AccountRuntime {
       const cycleMs = this.svc.settings.getGlobal().detection.accountSweepIntervalHours * 3_600_000
       const n = await this.svc.watcher.sweep(this.id, (uid) => this.refreshUser(uid), { staleBefore: now() - cycleMs, limit: 25, delayMs: 0, signal })
       if (n > 0) this.log.debug({ refreshed: n }, 'user refresh batch done')
-      // Nothing stale: look again in 10 minutes.
-      await sleep(n === 0 ? 10 * 60_000 : 1000, signal)
+      // Nothing stale: look again in 10 minutes, or as soon as the interval is changed.
+      this.wakeRefresh = new AbortController()
+      await sleep(n === 0 ? 10 * 60_000 : 1000, AbortSignal.any([signal, this.wakeRefresh.signal]))
+      this.wakeRefresh = null
     }
   }
 
@@ -454,7 +505,7 @@ export class AccountRuntime {
     const res = this.svc.merge.reinterpret(this.id, this.sourceId, rec)
     if (!res) return
     this.svc.media.handleMessageMedia({ accountId: this.id, chatId, chatKind: this.kindOf(chatId), messageKind: rec.kind }, res.mediaIds)
-    this.svc.bus.emit({ type: 'message', accountId: this.id, chatId })
+    this.svc.bus.emit({ type: 'message', accountId: this.id, chatId: this.svc.merge.chatId(this.id, chatId) })
   }
 
   /**

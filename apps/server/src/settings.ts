@@ -40,11 +40,25 @@ export class SettingsStore {
 
   setGlobal(value: GlobalSettings): GlobalSettings {
     const parsed = GlobalSettingsSchema.parse(value)
+    const before = this.getGlobal()
     this.db
       .prepare('INSERT INTO settings (scope, key, value_json) VALUES (0, ?, ?) ON CONFLICT DO UPDATE SET value_json = excluded.value_json')
       .run(GLOBAL_KEY, JSON.stringify(parsed))
     this.global = parsed
+    for (const fn of [...this.globalListeners]) fn(parsed, before)
     return parsed
+  }
+
+  private globalListeners = new Set<(next: GlobalSettings, before: GlobalSettings) => void>()
+
+  /**
+   * Run `fn` after every change of the global settings, for work that set
+   * itself up from them (timers). Most settings are read when used and need
+   * no listener. Returns the unsubscribe.
+   */
+  onGlobalChange(fn: (next: GlobalSettings, before: GlobalSettings) => void): () => void {
+    this.globalListeners.add(fn)
+    return () => this.globalListeners.delete(fn)
   }
 
   getAccount(accountId: number): AccountSettings {

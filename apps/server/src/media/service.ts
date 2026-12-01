@@ -67,9 +67,20 @@ interface MediaRow {
   pinned: number
   verified: number
   tg_unique_id: string | null
+  attempts: number
 }
 
 const DAY = 86_400_000
+/**
+ * Waits before each retry of a download that failed for a passing reason
+ * (network trouble, no current Telegram reference). After the last one the
+ * file stays failed until someone fetches it by hand.
+ */
+export const RETRY_DELAYS_MS = [60_000, 10 * 60_000, 3_600_000, 6 * 3_600_000, DAY]
+/** How often due retries are looked for. */
+const RETRY_CHECK_MS = 60_000
+/** Errors that mean the account's Telegram session stopped, not that the download failed. */
+const SESSION_STOPPED = /^Telegram session (stopped|is not running)$/
 const IDENTITY_KINDS = new Set(['profile_photo', 'chat_photo'])
 /** Jobs at or below this priority are background (profile/chat photos). */
 const LOW_PRIORITY = 4
@@ -96,6 +107,7 @@ export class MediaService {
   private activeLow = 0
   private readonly concurrency: number
   private sweepTimer: NodeJS.Timeout | null = null
+  private retryTimer: NodeJS.Timeout | null = null
   private readonly db: DB
   private readonly store: MediaStore
   private readonly settings: SettingsStore
@@ -129,6 +141,8 @@ export class MediaService {
 
   detach(accountId: number): void {
     this.ops.delete(accountId)
+    // Forget the dropped jobs entirely, so attach() can queue them again.
+    for (const j of this.queue) if (j.accountId === accountId) this.queued.delete(j.mediaId)
     this.queue = this.queue.filter((j) => j.accountId !== accountId)
   }
 
@@ -227,7 +241,9 @@ export class MediaService {
     }[]
     const usable = t.find((r) => this.ops.has(r.account_id))
     if (!usable) return false
-    this.db.prepare("UPDATE media SET state = 'queued', pinned = 1, purge_after = NULL, error = NULL WHERE id = ?").run(mediaId)
+    this.db
+      .prepare("UPDATE media SET state = 'queued', pinned = 1, purge_after = NULL, error = NULL, attempts = 0, retry_at = NULL WHERE id = ?")
+      .run(mediaId)
     this.enqueue({ accountId: usable.account_id, mediaId, priority: 32 })
     return true
   }
@@ -324,15 +340,17 @@ export class MediaService {
         await this.removeIfUnused(m.sha256, m.ext, job.mediaId)
       }
       this.db
-        .prepare("UPDATE media SET state = 'stored', sha256 = ?, size = ?, ext = ?, stored_at = ?, error = NULL, verified = 1 WHERE id = ?")
+        .prepare(
+          "UPDATE media SET state = 'stored', sha256 = ?, size = ?, ext = ?, stored_at = ?, error = NULL, verified = 1, attempts = 0, retry_at = NULL WHERE id = ?",
+        )
         .run(stored.sha256, stored.size, stored.ext, this.clock(), job.mediaId)
       await ops.deleteLocal(got.fileId).catch(() => {})
     } catch (e) {
       const msg = errMessage(e)
-      if (msg === 'Telegram session stopped') return // stays as is; resumed on next start
+      if (SESSION_STOPPED.test(msg)) return // stays queued; resumed when the session runs again
       if (e instanceof StaleFileRefError) {
-        // Not an error: wait until Telegram gives us a fresh reference (message/profile seen again).
-        if (!job.verify) this.db.prepare("UPDATE media SET state = 'pending', error = ? WHERE id = ?").run(msg, job.mediaId)
+        // Not an error: no current reference yet. Try again later (a re-seen message or profile can give one).
+        if (!job.verify) this.failForNow(m, 'pending', msg)
         this.log.debug({ mediaId: job.mediaId }, msg)
         return
       }
@@ -342,9 +360,37 @@ export class MediaService {
         return
       }
       const unavailable = /not found|FILE_REFERENCE|can't be downloaded|400/i.test(msg)
-      this.db.prepare('UPDATE media SET state = ?, error = ? WHERE id = ?').run(unavailable ? 'unavailable' : 'failed', msg, job.mediaId)
-      this.log.warn({ mediaId: job.mediaId, err: msg }, 'media download failed')
+      if (unavailable) this.db.prepare("UPDATE media SET state = 'unavailable', error = ?, retry_at = NULL WHERE id = ?").run(msg, job.mediaId)
+      else this.failForNow(m, 'failed', msg)
+      this.log.warn({ mediaId: job.mediaId, err: msg, attempt: m.attempts + 1, willRetry: !unavailable && m.attempts < RETRY_DELAYS_MS.length }, 'media download failed')
     }
+  }
+
+  /** Record a failed try and plan the next one, unless the retries are used up. */
+  private failForNow(m: MediaRow, state: 'failed' | 'pending', error: string): void {
+    const delay = RETRY_DELAYS_MS[m.attempts]
+    this.db
+      .prepare('UPDATE media SET state = ?, error = ?, attempts = attempts + 1, retry_at = ? WHERE id = ?')
+      .run(state, error, delay === undefined ? null : this.clock() + delay, m.id)
+  }
+
+  /** Queue the downloads whose next try is due (for accounts whose session is running). Returns how many. */
+  retryDue(): number {
+    const rows = this.db
+      .prepare(
+        `SELECT m.id, t.account_id FROM media m JOIN media_tg t ON t.media_id = m.id
+         WHERE m.retry_at IS NOT NULL AND m.retry_at <= ? AND m.state IN ('failed', 'pending') ORDER BY m.retry_at`,
+      )
+      .all(this.clock()) as { id: number; account_id: number }[]
+    const done = new Set<number>()
+    for (const r of rows) {
+      if (done.has(r.id) || !this.ops.has(r.account_id)) continue
+      done.add(r.id)
+      this.db.prepare("UPDATE media SET state = 'queued', retry_at = NULL WHERE id = ?").run(r.id)
+      this.enqueue({ accountId: r.account_id, mediaId: r.id, priority: 8 })
+    }
+    if (done.size) this.log.debug({ count: done.size }, 'retrying media downloads')
+    return done.size
   }
 
   /**
@@ -402,11 +448,21 @@ export class MediaService {
     this.stopSweeper()
     this.sweepTimer = setInterval(() => void this.sweep().catch((e) => this.log.error(e, 'sweep failed')), intervalMs)
     this.sweepTimer.unref()
+    this.retryTimer = setInterval(() => {
+      try {
+        this.retryDue()
+      } catch (e) {
+        this.log.error(e, 'media retry check failed')
+      }
+    }, RETRY_CHECK_MS)
+    this.retryTimer.unref()
   }
 
   stopSweeper(): void {
     if (this.sweepTimer) clearInterval(this.sweepTimer)
+    if (this.retryTimer) clearInterval(this.retryTimer)
     this.sweepTimer = null
+    this.retryTimer = null
   }
 
   /** See repairMedia. */

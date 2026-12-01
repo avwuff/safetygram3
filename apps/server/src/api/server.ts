@@ -50,6 +50,11 @@ class HttpError extends Error {
 
 const id = z.coerce.number().int()
 const optInt = z.coerce.number().int().optional()
+/** A paging cursor as the API hands them out ("date:rowid"). */
+const cursor = z
+  .string()
+  .regex(/^-?\d+:\d+$/, 'not a valid cursor')
+  .optional()
 const flag = z
   .enum(['1', '0', 'true', 'false'])
   .optional()
@@ -83,6 +88,16 @@ export async function buildServer({ svc, accounts, imports = new ImportManager(s
   app.addHook('onClose', async () => clearInterval(authTimer))
 
   await app.register(cookie)
+
+  // Open live-update streams with the session they were opened with, so that
+  // logging out or changing the password ends them (the session is checked
+  // only when a stream opens). A browser still signed in reconnects by itself.
+  const streams = new Set<{ token: string | undefined; end: () => void }>()
+  const closeStreams = (match: (token: string | undefined) => boolean) => {
+    for (const s of [...streams]) if (match(s.token)) s.end()
+  }
+  // Before the server stops taking connections (it waits for open ones, and a stream never finishes by itself).
+  app.addHook('preClose', async () => closeStreams(() => true))
 
   const cookieOpts = (req: FastifyRequest) =>
     ({ path: '/', httpOnly: true, sameSite: 'strict', secure: req.protocol === 'https', maxAge: 30 * 86_400 }) as const
@@ -182,7 +197,9 @@ export async function buildServer({ svc, accounts, imports = new ImportManager(s
   })
 
   app.post('/api/logout', async (req, reply) => {
-    auth.destroy(req.cookies[SESSION_COOKIE])
+    const token = req.cookies[SESSION_COOKIE]
+    auth.destroy(token)
+    closeStreams((s) => s === token)
     reply.clearCookie(SESSION_COOKIE, { path: '/' })
     return { ok: true }
   })
@@ -191,8 +208,12 @@ export async function buildServer({ svc, accounts, imports = new ImportManager(s
     const body = z.object({ current: z.string(), next: z.string().min(8) }).parse(req.body)
     const wait = auth.retryAfter(req.ip)
     if (wait) return reply.code(429).header('retry-after', wait).send({ error: `Too many attempts, try again in ${wait}s` })
-    if (!(await auth.checkPassword(body.current, req.ip))) throw new HttpError(401, 'Current password is wrong')
-    await auth.setPassword(body.next)
+    // 403, not 401: 401 means "logged out" to the web app.
+    if (!(await auth.checkPassword(body.current, req.ip))) throw new HttpError(403, 'Current password is wrong')
+    await auth.setPassword(body.next) // signs out every session, this one too...
+    closeStreams(() => true)
+    // ...so this browser gets a new one and stays signed in.
+    reply.setCookie(SESSION_COOKIE, auth.createSession(req.ip, req.headers['user-agent']), cookieOpts(req))
     return { ok: true }
   })
 
@@ -295,7 +316,7 @@ export async function buildServer({ svc, accounts, imports = new ImportManager(s
   app.get('/api/chats/:account/:chat/messages', async (req) => {
     const p = z.object({ account: id, chat: id }).parse(req.params)
     const qs = z
-      .object({ before: z.string().optional(), after: z.string().optional(), around: optInt, start: z.enum(['1', 'true']).optional(), sender: optInt, limit: optInt })
+      .object({ before: cursor, after: cursor, around: optInt, start: z.enum(['1', 'true']).optional(), sender: optInt, limit: optInt })
       .parse(req.query)
     return q.messagePage(p.account, p.chat, { ...qs, start: qs.start !== undefined })
   })
@@ -413,7 +434,7 @@ export async function buildServer({ svc, accounts, imports = new ImportManager(s
         to: optInt,
         kind: z.string().optional(),
         deleted: flag,
-        cursor: z.string().optional(),
+        cursor,
         limit: optInt,
       })
       .parse(req.query)
@@ -432,7 +453,7 @@ export async function buildServer({ svc, accounts, imports = new ImportManager(s
   })
 
   app.get('/api/deleted', async (req) => {
-    const qs = z.object({ account: optInt, cursor: z.string().optional(), limit: optInt }).parse(req.query)
+    const qs = z.object({ account: optInt, cursor, limit: optInt }).parse(req.query)
     return q.deleted({ accountId: qs.account, cursor: qs.cursor, limit: qs.limit })
   })
 
@@ -620,6 +641,7 @@ export async function buildServer({ svc, accounts, imports = new ImportManager(s
   // -------------------------------------------------------------------- live
 
   app.get('/api/stream', (req, reply) => {
+    const token = req.cookies[SESSION_COOKIE]
     reply.raw.writeHead(200, {
       'content-type': 'text/event-stream',
       'cache-control': 'no-cache, no-transform',
@@ -629,11 +651,20 @@ export async function buildServer({ svc, accounts, imports = new ImportManager(s
     reply.raw.write('retry: 5000\n\n')
     const send = (e: StreamEvent) => reply.raw.write(`data: ${JSON.stringify(e)}\n\n`)
     const unsubscribe = svc.bus.subscribe(send)
-    const ping = setInterval(() => reply.raw.write(': ping\n\n'), 25_000)
-    req.raw.on('close', () => {
+    const stream = { token, end: () => reply.raw.end() }
+    streams.add(stream)
+    const ping = setInterval(() => {
+      // The session can also end by expiring: stop then too.
+      if (!auth.validate(token)) return stream.end()
+      reply.raw.write(': ping\n\n')
+    }, 25_000)
+    const cleanup = () => {
       clearInterval(ping)
       unsubscribe()
-    })
+      streams.delete(stream)
+    }
+    req.raw.on('close', cleanup)
+    reply.raw.on('close', cleanup)
     reply.hijack()
   })
 

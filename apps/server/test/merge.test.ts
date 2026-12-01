@@ -35,6 +35,22 @@ describe('MergeEngine messages', () => {
     m.observeChat(1, live, { chatId: CHAT, kind: 'private', peerUserId: ALICE })
   })
 
+  it('reinterpret finds a message in the chat its chat was merged into, and keeps edited-away text searchable', () => {
+    const OTHER = 5550002
+    const a = m.upsertMessage(1, live, msg({ kind: 'other', text: 'first wording' }))
+    m.applyEdit(1, live, msg({ kind: 'other', text: 'second wording', editDate: 1_700_000_100 }))
+    // OTHER was merged into CHAT: updates under OTHER's id belong to CHAT's rows.
+    db.prepare('INSERT INTO chat_aliases (account_id, from_chat_id, to_chat_id, merged_at) VALUES (1, ?, ?, 0)').run(OTHER, CHAT)
+    m.reloadAliases()
+    const r = m.reinterpret(1, live, msg({ chatId: OTHER, kind: 'rich', text: 'second wording, in full' }))
+    expect(r?.rowid).toBe(a.rowid)
+    expect(db.prepare('SELECT kind, text, search_text FROM messages WHERE id = ?').get(a.rowid)).toEqual({
+      kind: 'rich',
+      text: 'second wording, in full',
+      search_text: 'second wording, in full\nfirst wording',
+    })
+  })
+
   it('inserts once and dedupes by (account, chat, message_id)', () => {
     const a = m.upsertMessage(1, live, msg())
     const b = m.upsertMessage(1, live, msg())
