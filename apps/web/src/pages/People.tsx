@@ -2,12 +2,12 @@ import type { IdentityDTO, PeopleSort, UserDetailDTO } from '@safetygram/shared'
 import { useQuery } from '@tanstack/react-query'
 import { ArrowDown, ArrowUp, Ghost, Merge, Search, Users } from 'lucide-react'
 import { useLayoutEffect, useRef } from 'react'
-import { Link, useLocation, useParams, useSearchParams } from 'react-router'
+import { Link, useParams, useSearchParams } from 'react-router'
 import { PersonActions } from '../components/Consolidate'
 import { Avatar, Badge, Card, cx, Empty, Input, Loading, PageHeader, Select, Tabs } from '../components/ui'
 import { api, qs } from '../lib/api'
 import { fmtAgo, fmtFull, fmtNum, KIND_LABEL } from '../lib/format'
-import { useRememberedScroll } from '../lib/memory'
+import { useHistoryScroll } from '../lib/memory'
 
 type Person = IdentityDTO & { lastActiveAt: number | null; messageCount: number; mergedCount: number }
 
@@ -49,12 +49,12 @@ export function PeoplePage() {
   })
   const sorts = (Object.keys(SORT_LABEL) as PeopleSort[]).filter((s) => s === timeSort || (s !== 'active' && s !== 'deleted'))
   const onTab = (t: PeopleTab) => set({ tab: t === 'all' ? null : t, ...(chosen === 'active' || chosen === 'deleted' ? { sort: null } : {}) })
-  // The page scrolls in the layout's <main>; its place is kept for this history entry.
+  // The page scrolls in the layout's <main>; its place is kept with the history entry.
   const main = useRef<HTMLElement | null>(null)
   useLayoutEffect(() => {
     main.current = document.querySelector('main')
   }, [])
-  useRememberedScroll(`people.${useLocation().key}`, main, !res.isPending)
+  useHistoryScroll('people', main, !res.isPending)
   return (
     <>
       <PageHeader title="People" subtitle="Everyone you've talked to. Names are kept even after someone deletes their account." />

@@ -12,7 +12,7 @@ import { MessageBubble } from '../components/Message'
 import { Avatar, Badge, Button, cx, Empty, Input, Loading, Spinner, Tabs } from '../components/ui'
 import { api, qs } from '../lib/api'
 import { fmtDay, fmtFull, fmtListDate, fmtNum, KIND_LABEL } from '../lib/format'
-import { rememberedScroll, useRemembered, useRememberedScroll } from '../lib/memory'
+import { useHistoryScroll, useHistoryScrollStart, useHistoryState } from '../lib/memory'
 import { useAppState } from '../lib/state'
 
 type KindFilter = 'all' | 'personal' | 'groups' | 'channels'
@@ -46,10 +46,12 @@ export function ChatsPage() {
 
 function ChatList({ selected }: { selected: { accountId: number; chatId: number } | null }) {
   const { accountId, accounts } = useAppState()
-  // Kept for this browser tab, so leaving the chats and coming back finds the list as it was.
-  const [q, setQ] = useRemembered('chats.q', '')
-  const [kind, setKind] = useRemembered<KindFilter>('chats.kind', 'all')
-  const [logged, setLogged] = useRemembered('chats.logged', true)
+  // Kept with the history entry, so Back finds the list as it was.
+  const [view, setView] = useHistoryState<{ q: string; kind: KindFilter; logged: boolean }>('chats', { q: '', kind: 'all', logged: true })
+  const { q, kind, logged } = view
+  const setQ = (v: string) => setView({ ...view, q: v })
+  const setKind = (v: KindFilter) => setView({ ...view, kind: v })
+  const setLogged = (v: boolean) => setView({ ...view, logged: v })
   // Loaded a page at a time as the list is scrolled.
   const chats = useInfiniteQuery({
     queryKey: ['chats', accountId, q, kind, logged],
@@ -69,15 +71,15 @@ function ChatList({ selected }: { selected: { accountId: number; chatId: number 
       return true
     })
   }, [chats.data])
-  const scrollKey = `chats.${accountId}`
+  const scrollStart = useHistoryScrollStart('chats')
   const virt = useVirtualizer({
     count: list.length,
     getScrollElement: () => parentRef.current,
     estimateSize: () => 64,
     overscan: 10,
-    initialOffset: () => rememberedScroll(scrollKey),
+    initialOffset: scrollStart,
   })
-  useRememberedScroll(scrollKey, parentRef, list.length > 0)
+  useHistoryScroll('chats', parentRef, list.length > 0)
   const items = virt.getVirtualItems()
   const lastShown = items[items.length - 1]?.index ?? 0
   useEffect(() => {
