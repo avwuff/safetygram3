@@ -24,16 +24,16 @@ interface Shot {
 }
 
 export const SHOTS: Shot[] = [
-  { name: 'overview', path: '/', theme: 'memphis' },
-  { name: 'chat', path: '/chats/1/201', theme: 'memphis' },
-  { name: 'chat-classic-dark', path: '/chats/1/201', theme: 'classic', dark: true },
-  { name: 'edit-history', path: '/chats/1/201', theme: 'memphis', act: `document.querySelector('button[title^="Edited"]').click()` },
-  { name: 'group-info', path: '/chats/1/-1001000001/info', theme: 'memphis', height: 1250 },
-  { name: 'people', path: '/people?tab=private&sort=messages_desc', theme: 'memphis' },
-  { name: 'person', path: '/people/201', theme: 'memphis' },
-  { name: 'deleted', path: '/deleted', theme: 'memphis' },
-  { name: 'alerts', path: '/alerts', theme: 'memphis' },
-  { name: 'search', path: '/search?q=pick', theme: 'memphis' },
+  { name: 'overview', path: '/', theme: 'memphis', dark: true },
+  { name: 'chat', path: '/chats/1/201', theme: 'memphis', dark: true },
+  { name: 'chat-classic', path: '/chats/1/201', theme: 'classic' },
+  { name: 'edit-history', path: '/chats/1/201', theme: 'memphis', dark: true, act: `document.querySelector('button[title^="Edited"]').click()` },
+  { name: 'group-info', path: '/chats/1/-1001000001/info', theme: 'memphis', dark: true, height: 1250 },
+  { name: 'people', path: '/people?tab=private&sort=messages_desc', theme: 'memphis', dark: true },
+  { name: 'person', path: '/people/201', theme: 'memphis', dark: true },
+  { name: 'deleted', path: '/deleted', theme: 'memphis', dark: true },
+  { name: 'alerts', path: '/alerts', theme: 'memphis', dark: true },
+  { name: 'search', path: '/search?q=pick', theme: 'memphis', dark: true },
 ]
 
 function findBrowser(): string {
