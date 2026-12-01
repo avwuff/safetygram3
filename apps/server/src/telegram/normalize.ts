@@ -30,7 +30,7 @@ export interface ContentParts {
   extra: Record<string, unknown> | null
 }
 
-function largestPhotoSize(photo: Td.photo): Td.photoSize | undefined {
+function largestPhotoSize(photo: { sizes: Td.photoSize[] }): Td.photoSize | undefined {
   let best: Td.photoSize | undefined
   for (const s of photo.sizes) if (!best || s.width * s.height > best.width * best.height) best = s
   return best
@@ -187,6 +187,16 @@ export function contentParts(content: Td.MessageContent): ContentParts {
       return { kind: 'dice', text: content.emoji, media: [], extra: { value: content.value } }
     case 'messageCall':
       return { kind: 'call', text: null, media: [], extra: { duration: content.duration, video: content.is_video, reason: content.discard_reason._ } }
+    case 'messageChatChangePhoto': {
+      // The new group photo itself, so the chat's icon history keeps it (and who set it, when).
+      const big = largestPhotoSize(content.photo)
+      return {
+        kind: 'service',
+        text: SERVICE_TEXT.messageChatChangePhoto!(content),
+        media: compact([fileRef(big?.photo, 'chat_photo', 'main', { width: big?.width, height: big?.height, mime: 'image/jpeg' })]),
+        extra: { type: content._ },
+      }
+    }
     case 'messageExpiredPhoto':
     case 'messageExpiredVideo':
     case 'messageExpiredVideoNote':
