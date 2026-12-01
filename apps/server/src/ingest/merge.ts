@@ -468,6 +468,8 @@ export class MergeEngine {
    * shortened. Its files are linked as usual.
    */
   reinterpret(accountId: number, sourceId: number, rec: MessageRecord): MessageResult | null {
+    if (rec.messageId === null) return null
+    rec = this.resolveRecord(accountId, rec) // the chat may have been merged into another
     return tx(this.db, () => {
       const row = this.s('SELECT id, text, sender_user_id, sender_chat_id, date FROM messages WHERE account_id = ? AND chat_id = ? AND message_id = ?').get(
         accountId,
@@ -476,11 +478,8 @@ export class MergeEngine {
       ) as { id: number; text: string | null; sender_user_id: number | null; sender_chat_id: number | null; date: number } | undefined
       if (!row) return null
       const sender = row.sender_user_id ?? row.sender_chat_id ?? null
-      this.s(
-        `UPDATE messages SET kind = ?, text = ?, search_text = ?, extra_json = ?, raw = coalesce(?, raw), fingerprint = ? WHERE id = ?`,
-      ).run(
+      this.s(`UPDATE messages SET kind = ?, text = ?, extra_json = ?, raw = coalesce(?, raw), fingerprint = ? WHERE id = ?`).run(
         rec.kind,
-        rec.text,
         rec.text,
         rec.extra ? JSON.stringify(rec.extra) : null,
         packJson(rec.raw),
@@ -488,8 +487,18 @@ export class MergeEngine {
         row.id,
       )
       this.s('UPDATE message_versions SET text = ? WHERE message_rowid = ? AND text IS ?').run(rec.text, row.id, row.text)
+      // Searchable text: the new reading plus any text edited away earlier.
+      this.s('UPDATE messages SET search_text = ? WHERE id = ?').run(this.searchText(row.id, rec.text), row.id)
       return this.upsertMessage(accountId, sourceId, { ...rec, date: row.date, versionless: true })
     })
+  }
+
+  /** Every distinct text a message has had, newest first (one per line), for search; `current` leads. */
+  private searchText(rowid: number, current: string | null): string | null {
+    const versions = this.s('SELECT text FROM message_versions WHERE message_rowid = ? ORDER BY version_at DESC').all(rowid) as { text: string | null }[]
+    const distinct: string[] = []
+    for (const t of [current, ...versions.map((v) => v.text)]) if (t && !distinct.includes(t)) distinct.push(t)
+    return distinct.length ? distinct.join('\n') : null
   }
 
   private findExisting(accountId: number, rec: MessageRecord, sender: number | null): { id: number; message_id: number | null } | null {

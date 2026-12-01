@@ -29,43 +29,54 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
     else localStorage.setItem('sg.account', String(id))
   }
 
-  // Live updates from the server.
+  // Live updates from the server. A busy account sends many a second, and each
+  // reload of an open chat fetches several pages, so reloads are throttled:
+  // the first runs at once, the rest of a burst become one at its end.
   useEffect(() => {
+    const throttle = createThrottle()
+    const refresh = (queryKey: unknown[], ms: number) => throttle.run(JSON.stringify(queryKey), ms, () => void qc.invalidateQueries({ queryKey }))
     const onData = (data: string) => {
       const e = JSON.parse(data) as StreamEvent
       switch (e.type) {
         case 'message':
-          void qc.invalidateQueries({ queryKey: ['messages', e.accountId, e.chatId] })
-          void qc.invalidateQueries({ queryKey: ['chats'] })
+          refresh(['messages', e.accountId, e.chatId], 1000)
+          refresh(['chats'], 5000)
           break
-        case 'event':
-          void qc.invalidateQueries({ queryKey: ['events'] })
-          void qc.invalidateQueries({ queryKey: ['stats'] })
-          if (e.event.kind === 'chat_wiped' || e.event.kind === 'chat_wiped_offline' || e.event.kind === 'account_deleted' || e.event.kind === 'messages_deleted') {
-            void qc.invalidateQueries({ queryKey: ['chats'] })
-            void qc.invalidateQueries({ queryKey: ['messages'] })
-            void qc.invalidateQueries({ queryKey: ['deleted'] })
-            setToasts((t) => [e.event, ...t].slice(0, 4))
+        case 'event': {
+          const ev = e.event
+          refresh(['events'], 2000)
+          refresh(['stats'], 5000)
+          if (ev.kind === 'chat_wiped' || ev.kind === 'chat_wiped_offline' || ev.kind === 'account_deleted' || ev.kind === 'messages_deleted') {
+            refresh(['chats'], 5000)
+            // Only the chat it happened in, except a deleted account, which shows in every chat they wrote in.
+            refresh(ev.kind !== 'account_deleted' && ev.chatId !== null ? ['messages', ev.accountId, ev.chatId] : ['messages'], 1000)
+            refresh(['deleted'], 2000)
+            setToasts((t) => [ev, ...t].slice(0, 4))
           }
           break
+        }
         case 'import':
           qc.setQueryData<{ jobs: ImportJobDTO[]; importsDir: string }>(['imports'], (d) =>
             d ? { ...d, jobs: d.jobs.some((j) => j.id === e.job.id) ? d.jobs.map((j) => (j.id === e.job.id ? e.job : j)) : [e.job, ...d.jobs] } : d,
           )
           if (e.job.state !== 'running') {
             void qc.invalidateQueries({ queryKey: ['imports'] })
-            void qc.invalidateQueries({ queryKey: ['chats'] })
-            void qc.invalidateQueries({ queryKey: ['stats'] })
+            refresh(['chats'], 5000)
+            refresh(['stats'], 5000)
             void qc.invalidateQueries({ queryKey: ['users'] })
           }
           break
         case 'account':
           qc.setQueryData<AccountDTO[]>(['accounts'], (list) => list?.map((a) => (a.id === e.account.id ? e.account : a)))
-          void qc.invalidateQueries({ queryKey: ['accounts'] })
+          refresh(['accounts'], 2000)
           break
       }
     }
-    return subscribeStream(onData)
+    const unsubscribe = subscribeStream(onData)
+    return () => {
+      unsubscribe()
+      throttle.dispose()
+    }
   }, [qc])
 
   const value: AppState = {
@@ -82,6 +93,37 @@ export function useAppState(): AppState {
   const v = useContext(Ctx)
   if (!v) throw new Error('useAppState outside provider')
   return v
+}
+
+/**
+ * Per-key throttle: `run` calls `fn` at once when the key is idle; calls
+ * within the next `ms` are folded into one more call at the end of it.
+ */
+export function createThrottle() {
+  const keys = new Map<string, { timer: ReturnType<typeof setTimeout>; pending: (() => void) | null }>()
+  return {
+    run(key: string, ms: number, fn: () => void): void {
+      const busy = keys.get(key)
+      if (busy) {
+        busy.pending = fn
+        return
+      }
+      fn()
+      const entry: { timer: ReturnType<typeof setTimeout>; pending: (() => void) | null } = { timer: setTimeout(tick, ms), pending: null }
+      keys.set(key, entry)
+      function tick() {
+        const next = entry.pending
+        if (!next) return void keys.delete(key)
+        entry.pending = null
+        next()
+        entry.timer = setTimeout(tick, ms)
+      }
+    },
+    dispose(): void {
+      for (const e of keys.values()) clearTimeout(e.timer)
+      keys.clear()
+    },
+  }
 }
 
 /**
