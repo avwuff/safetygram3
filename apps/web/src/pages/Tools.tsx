@@ -159,8 +159,17 @@ function UnusedMedia() {
         <div className="space-y-3">
           <ul className="space-y-1 text-sm">
             <li>
-              {fmtNum(found.rows.count)} media record(s) nothing uses
-              {found.rows.files > 0 && `, with ${fmtNum(found.rows.files)} file(s) (${fmtBytes(found.rows.bytes)}) only they use`}
+              {fmtNum(found.rows.count)} media record(s) nothing uses. These are database entries, not files:
+              <ul className="mt-1 ml-5 list-disc space-y-0.5 text-zinc-600 dark:text-zinc-400">
+                <li>
+                  {fmtNum(found.rows.count - found.rows.shared - found.rows.noFile)} have their own file on disk: {fmtNum(found.rows.files)} file(s),{' '}
+                  {fmtBytes(found.rows.bytes)}, freed by deleting
+                </li>
+                {found.rows.shared > 0 && (
+                  <li>{fmtNum(found.rows.shared)} are leftover duplicates of a file something still uses; the file stays, only the entry goes</li>
+                )}
+                {found.rows.noFile > 0 && <li>{fmtNum(found.rows.noFile)} never had a file (not downloaded); deleting them frees no disk space</li>}
+              </ul>
             </li>
             <li>
               {fmtNum(found.stray.count)} file(s) in the media folder no record points at{found.stray.count > 0 && ` (${fmtBytes(found.stray.bytes)})`}
@@ -170,7 +179,9 @@ function UnusedMedia() {
                 {fmtNum(found.partial.count)} unfinished cop{found.partial.count === 1 ? 'y' : 'ies'} left by interrupted saves ({fmtBytes(found.partial.bytes)})
               </li>
             )}
-            {found.inProgress > 0 && <li className="text-zinc-500">{fmtNum(found.inProgress)} unused record(s) still waiting for their file are left alone.</li>}
+            {found.inProgress > 0 && (
+              <li className="text-zinc-500">{fmtNum(found.inProgress)} more unused record(s) not yet downloaded are left alone (they have no file either).</li>
+            )}
             {total === 0 ? (
               <li className="text-emerald-600 dark:text-emerald-400">No unused media.</li>
             ) : (
@@ -224,11 +235,10 @@ function OrphanSample({ items, more }: { items: OrphanMediaItemDTO[]; more: numb
             </span>
             {it.mediaKind && <Badge>{it.mediaKind.replace('_', ' ')}</Badge>}
             {it.mime && <span className="text-xs text-zinc-500">{it.mime}</span>}
-            <span
-              className={cx('w-16 text-right text-xs tabular-nums', it.hasFile ? 'text-zinc-700 dark:text-zinc-300' : 'text-zinc-400')}
-              title={it.hasFile ? undefined : 'No file on disk to free'}
-            >
-              {it.size !== null ? fmtBytes(it.size) : '—'}
+            {it.file === 'shared' && <Badge title="Another record that is in use has the same file, so the file stays">file kept</Badge>}
+            {it.file === 'none' && <Badge title="Never downloaded, so there is nothing on disk to free">no file</Badge>}
+            <span className={cx('w-16 text-right text-xs tabular-nums', it.hasFile ? 'text-zinc-700 dark:text-zinc-300' : 'text-zinc-400')}>
+              {it.hasFile && it.size !== null ? fmtBytes(it.size) : '—'}
             </span>
             <span className="w-28 text-right text-xs text-zinc-500" title={it.seenAt ? fmtFull(it.seenAt) : undefined}>
               {it.seenAt ? fmtAgo(it.seenAt) : '—'}

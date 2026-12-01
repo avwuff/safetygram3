@@ -249,7 +249,7 @@ export async function scanOrphanMedia(db: DB, store: MediaStore, opts: { now?: n
   for (const k of used) onlyOrphans.delete(k)
 
   const result: OrphanMediaDTO = {
-    rows: { count: orphans.length, files: 0, bytes: 0, sample: [] },
+    rows: { count: orphans.length, files: 0, bytes: 0, shared: 0, noFile: 0, sample: [] },
     stray: { count: 0, bytes: 0, sample: [] },
     partial: { count: 0, bytes: 0, sample: [] },
     inProgress,
@@ -277,20 +277,39 @@ export async function scanOrphanMedia(db: DB, store: MediaStore, opts: { now?: n
     },
   )
   result.stray.sample = strayFiles.map((f) => fileItem(f, 'stray', mimeOf(f.abs, path.extname(f.abs).slice(1), null)))
-  result.rows.sample = orphans.slice(0, SAMPLE).map((r) => {
-    const f = r.sha256 && r.ext ? fileOf.get(`${r.sha256.toString('hex')}.${r.ext}`) : undefined
-    return {
-      kind: 'row',
-      mediaId: r.id,
-      name: r.file_name ?? `${r.kind}-${r.id}${r.ext ? `.${r.ext}` : ''}`,
-      size: f?.size ?? r.size,
-      mime: r.mime,
-      mediaKind: r.kind,
-      state: r.state,
-      hasFile: Boolean(f),
-      seenAt: r.stored_at,
-    }
-  })
+  // Each record: its own file (freed), a file a kept record also uses, or no file at all.
+  const fileKind = (r: UnreferencedMediaRow): 'own' | 'shared' | 'none' => {
+    const key = r.sha256 && r.ext ? `${r.sha256.toString('hex')}.${r.ext}` : null
+    if (key && fileOf.has(key)) return 'own'
+    if (key && used.has(key)) return 'shared'
+    return 'none'
+  }
+  const classified = orphans.map((r) => ({ r, file: fileKind(r) }))
+  for (const c of classified) {
+    if (c.file === 'shared') result.rows.shared++
+    else if (c.file === 'none') result.rows.noFile++
+  }
+  // Examples: the ones that free space first.
+  const order = { own: 0, shared: 1, none: 2 }
+  result.rows.sample = classified
+    .sort((a, b) => order[a.file] - order[b.file] || a.r.id - b.r.id)
+    .slice(0, SAMPLE)
+    .map(({ r, file }) => {
+      const f = file === 'own' ? fileOf.get(`${r.sha256!.toString('hex')}.${r.ext}`) : undefined
+      return {
+        kind: 'row',
+        mediaId: r.id,
+        name: r.file_name ?? `${r.kind}-${r.id}${r.ext ? `.${r.ext}` : ''}`,
+        // Only a file that would be freed has a size worth showing.
+        size: f ? f.size : null,
+        mime: r.mime,
+        mediaKind: r.kind,
+        state: r.state,
+        hasFile: Boolean(f),
+        file,
+        seenAt: r.stored_at,
+      }
+    })
   return result
 }
 

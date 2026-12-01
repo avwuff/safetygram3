@@ -110,6 +110,8 @@ describe('unused media', () => {
     const shared = addMedia(db, store, { content: 'SHARED' })
     db.prepare('INSERT INTO message_media (message_rowid, media_id, role) VALUES (1, ?, ?)').run(shared, 'main')
     const twin = addMedia(db, store, { content: 'SHARED' })
+    // Never downloaded: no file.
+    const skipped = Number(db.prepare("INSERT INTO media (kind, size, state) VALUES ('video', 5000000, 'skipped_policy')").run().lastInsertRowid)
     // Still downloading: skipped.
     const queued = addMedia(db, store, { state: 'queued' })
     const pending = addMedia(db, store, { state: 'pending' })
@@ -135,17 +137,19 @@ describe('unused media', () => {
     fs.writeFileSync(foreign, 'mine')
     fs.utimesSync(foreign, old, old)
 
-    expect(findUnreferencedMedia(db).map((r) => r.id)).toEqual([orphan, twin])
+    expect(findUnreferencedMedia(db).map((r) => r.id)).toEqual([orphan, twin, skipped])
     expect(isMediaReferenced(db, orphan)).toBe(false)
     expect(isMediaReferenced(db, queued)).toBe(false)
 
     const scan = await scanOrphanMedia(db, store)
-    expect(scan.rows.count).toBe(2)
+    expect(scan.rows.count).toBe(3)
     expect(scan.rows.files).toBe(1)
     expect(scan.rows.bytes).toBe('ORPHAN-BYTES'.length)
-    expect(scan.rows.sample.map((s) => [s.mediaId, s.hasFile])).toEqual([
-      [orphan, true],
-      [twin, false],
+    expect([scan.rows.shared, scan.rows.noFile]).toEqual([1, 1])
+    expect(scan.rows.sample.map((s) => [s.mediaId, s.file, s.size])).toEqual([
+      [orphan, 'own', 'ORPHAN-BYTES'.length],
+      [twin, 'shared', null],
+      [skipped, 'none', null],
     ])
     expect(scan.inProgress).toBe(2)
     expect(scan.stray.count).toBe(2)
@@ -158,7 +162,7 @@ describe('unused media', () => {
     expect(scan.partial.sample[0]?.name).toBe('.tmp/1-old')
 
     const del = await deleteOrphanMedia(db, store)
-    expect(del.rows).toBe(2)
+    expect(del.rows).toBe(3)
     expect(del.files).toBe(4) // orphan's file, stray, purged-only file, old partial
     expect(del.bytes).toBe('ORPHAN-BYTES'.length + 'STRAY'.length + 'PURGED'.length + 'PART'.length)
     for (const f of [orphanFile, stray, purgedFile, partialOld]) expect(fs.existsSync(f)).toBe(false)
