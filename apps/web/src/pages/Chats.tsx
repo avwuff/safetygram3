@@ -7,7 +7,7 @@ import { Link, useNavigate, useParams, useSearchParams } from 'react-router'
 import { ChatPolicyModal } from '../components/ChatPolicy'
 import { ChatSearch } from '../components/ChatSearch'
 import { OwnerModal } from '../components/OwnerModal'
-import { MergeChatModal, PersonActions, RenameChatModal, isUnresolved } from '../components/Consolidate'
+import { DeleteChatModal, MergeChatModal, PersonActions, RenameChatModal, isUnresolved } from '../components/Consolidate'
 import { MessageBubble } from '../components/Message'
 import { Avatar, Badge, Button, cx, Empty, Input, Loading, Spinner, Tabs } from '../components/ui'
 import { api, qs } from '../lib/api'
@@ -201,6 +201,7 @@ function ChatView({ accountId, chatId }: { accountId: number; chatId: number }) 
   const [renameOpen, setRenameOpen] = useState(false)
   const [searchOpen, setSearchOpen] = useState(false)
   const [ownerOpen, setOwnerOpen] = useState(false)
+  const [deleteOpen, setDeleteOpen] = useState(false)
 
   const chat = useQuery({
     queryKey: ['chat', accountId, chatId],
@@ -464,6 +465,15 @@ function ChatView({ accountId, chatId }: { accountId: number; chatId: number }) 
               <Button variant="ghost" size="sm" onClick={() => setPolicyOpen(true)} title="Logging and media settings for this chat">
                 <SlidersHorizontal className="size-4" />
               </Button>
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => setDeleteOpen(true)}
+                title="Permanently delete this chat from the archive"
+                className="m-btn-delete text-red-600 hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-500/10"
+              >
+                <Trash2 className="size-4" />
+              </Button>
             </div>
           </>
         ) : (
@@ -562,6 +572,7 @@ function ChatView({ accountId, chatId }: { accountId: number; chatId: number }) 
       {c && <ChatPolicyModal open={policyOpen} onClose={() => setPolicyOpen(false)} chat={c} />}
       {c && <MergeChatModal open={mergeOpen} onClose={() => setMergeOpen(false)} chat={c} />}
       {c && <OwnerModal open={ownerOpen} onClose={() => setOwnerOpen(false)} chat={c} />}
+      {c && <DeleteChatModal open={deleteOpen} onClose={() => setDeleteOpen(false)} chat={c} />}
       {c && isGroup && <RenameChatModal open={renameOpen} onClose={() => setRenameOpen(false)} chat={c} />}
     </div>
   )
