@@ -82,6 +82,13 @@ docker compose up -d --build
 
 Open <http://127.0.0.1:40490>, choose an admin password, then go to **Accounts → Add account** and sign in with your phone number (or a QR code).
 
+### Reaching it from other machines
+
+Put a reverse proxy with TLS in front of it, then in `.env`:
+
+- `SAFETYGRAM_ALLOWED_HOSTS=safetygram.example.com`: the name you open it at. Safetygram refuses host names it doesn't know (so a malicious web page can't reach it through DNS rebinding). `localhost`, IP addresses and the public URL under **Settings → Alerts** always work.
+- `SAFETYGRAM_TRUST_PROXY=172.16.0.0/12` (the proxy's address or network, a hop count, or `true`): lets the proxy pass on the client's address, so the login throttle sees real clients. Leave it unset if clients connect directly, or anyone could fake their address.
+
 ### Where data lives
 
 | Host path (`.env`)       | In container  | Contents |

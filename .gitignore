@@ -4,5 +4,7 @@ dist/
 data/
 imports/
 *.tsbuildinfo
+# Claude Code's local state and worktrees.
+.claude/
 # Recovered original project, with its own git history; reference only.
 legacy/

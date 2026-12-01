@@ -4,6 +4,20 @@
  * drawn by the web app. Media in it point at the message's attachments by
  * Telegram's unique file id (`MediaDTO.ref`).
  */
+/** URL schemes a link from a message (or a backup) may use. */
+const LINK_SCHEMES = new Set(['http:', 'https:', 'tg:', 'mailto:', 'tel:'])
+
+/**
+ * The URL if it is safe to put in a link (http, https, tg, mailto or tel),
+ * else null. Message links come from whoever sent the message, or from a
+ * backup file, so `javascript:`, `data:` and the like are never linked.
+ */
+export function safeLinkUrl(url: string | null | undefined): string | null {
+  if (!url) return null
+  const m = /^\s*([a-z][a-z0-9+.-]*:)/i.exec(url)
+  return m && LINK_SCHEMES.has(m[1]!.toLowerCase()) ? url.trim() : null
+}
+
 export interface RichDoc {
   blocks: RichBlock[]
   rtl?: boolean

@@ -1,4 +1,4 @@
-import type { RichBlock, RichDoc, RichInline, RichMediaKind } from '@safetygram/shared'
+import { type RichBlock, type RichDoc, type RichInline, type RichMediaKind, safeLinkUrl } from '@safetygram/shared'
 import type * as Td from 'tdlib-types'
 import type { MediaRef } from '../ingest/types.ts'
 import { fileRef } from './normalize.ts'
@@ -48,9 +48,10 @@ export function richMessage(m: Td.richMessage): { doc: RichDoc; media: MediaRef[
         return [{ k: 'code', c: inl(t.text) }]
       case 'richTextUrl':
       case 'richTextReferenceLink':
-        return [{ k: 'link', url: t.url, c: inl(t.text) }]
-      case 'richTextAnchorLink':
-        return t.url ? [{ k: 'link', url: t.url, c: inl(t.text) }] : inl(t.text)
+      case 'richTextAnchorLink': {
+        const url = safeLinkUrl(t.url)
+        return url ? [{ k: 'link', url, c: inl(t.text) }] : inl(t.text)
+      }
       case 'richTextEmailAddress':
         return [{ k: 'link', url: `mailto:${t.email_address}`, c: inl(t.text) }]
       case 'richTextPhoneNumber':
@@ -258,7 +259,8 @@ export function richMessage(m: Td.richMessage): { doc: RichDoc; media: MediaRef[
             buttons: b.buttons.map((x) => {
               const c = inl(x.text)
               say(c)
-              return { c, ...(x.type._ === 'inlineKeyboardButtonTypeUrl' ? { url: x.type.url } : {}) }
+              const url = x.type._ === 'inlineKeyboardButtonTypeUrl' ? safeLinkUrl(x.type.url) : null
+              return { c, ...(url ? { url } : {}) }
             }),
           },
         ]

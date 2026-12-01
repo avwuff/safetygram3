@@ -1,4 +1,6 @@
+import crypto from 'node:crypto'
 import fs from 'node:fs'
+import net from 'node:net'
 import path from 'node:path'
 import cookie from '@fastify/cookie'
 import fastifyStatic from '@fastify/static'
@@ -63,7 +65,12 @@ export async function buildServer({ svc, accounts, imports = new ImportManager(s
   // Child logger at 'warn' suppresses per-request info logs.
   // Request logs only at debug/trace; otherwise just warnings and errors.
   const httpLevel = svc.log.isLevelEnabled('debug') ? svc.log.level : 'warn'
-  const app = Fastify({ loggerInstance: svc.log.child({ mod: 'http' }, { level: httpLevel }) as FastifyBaseLogger, trustProxy: true })
+  // trustProxy is off unless configured: otherwise anyone could pick their own
+  // req.ip with X-Forwarded-For and dodge the login throttle.
+  const tp = svc.cfg.trustProxy
+  // A hop count: trust that many proxies nearest to us (as proxy-addr does for a number).
+  const trustProxy = typeof tp === 'number' ? (_addr: string, hop: number) => hop < tp : tp
+  const app = Fastify({ loggerInstance: svc.log.child({ mod: 'http' }, { level: httpLevel }) as FastifyBaseLogger, trustProxy })
   const auth = new Auth(svc.db, svc.settings)
   const q = new Queries(svc.db, svc.dir, svc.settings)
   const consolidate = new Consolidator(svc.db, svc.merge)
@@ -80,11 +87,36 @@ export async function buildServer({ svc, accounts, imports = new ImportManager(s
   const cookieOpts = (req: FastifyRequest) =>
     ({ path: '/', httpOnly: true, sameSite: 'strict', secure: req.protocol === 'https', maxAge: 30 * 86_400 }) as const
 
-  // ---- auth gate: everything under /api and /media requires a session
+  // ---- Host check: refuse names we weren't told about (DNS rebinding: a web
+  // page whose name now points at 127.0.0.1 would otherwise be "same origin").
+  // IP addresses and localhost are always fine; a rebinding attack needs a name.
   app.addHook('onRequest', async (req, reply) => {
-    const url = req.url.split('?')[0]!
-    const protectedPath = (url.startsWith('/api/') && !PUBLIC_API.has(url)) || url.startsWith('/media/')
-    if (!protectedPath) return
+    if (req.routeOptions.url === '/healthz') return
+    const name = hostName(req.headers.host)
+    if (name !== null && isAllowedHost(name, svc.cfg.allowedHosts, svc.settings.getGlobal().alerts.publicUrl)) return
+    req.log.warn({ host: req.headers.host }, 'request for an unknown host name refused')
+    return reply
+      .code(421)
+      .send({ error: `Safetygram doesn't answer to "${req.headers.host ?? ''}". Set Settings → Alerts → public URL to it, or add it to SAFETYGRAM_ALLOWED_HOSTS.` })
+  })
+
+  // ---- security headers for the app (media responses replace the CSP with a stricter one)
+  const appCsp = contentSecurityPolicy(svc.cfg.webDir)
+  app.addHook('onRequest', async (_req, reply) => {
+    reply.header('content-security-policy', appCsp)
+    reply.header('x-content-type-options', 'nosniff')
+    reply.header('x-frame-options', 'DENY')
+    reply.header('referrer-policy', 'same-origin')
+  })
+
+  // ---- auth gate: everything under /api and /media requires a session.
+  // Decided on the route the router matched, never the raw URL: the router
+  // decodes the path, so `/%61pi/settings` is the `/api/settings` route.
+  app.addHook('onRequest', async (req, reply) => {
+    const route = req.routeOptions.url
+    if (route === undefined) return // no such route: a 404 follows
+    const protectedRoute = (route.startsWith('/api/') && !PUBLIC_API.has(route)) || route.startsWith('/media/')
+    if (!protectedRoute) return
     if (!auth.validate(req.cookies[SESSION_COOKIE])) return reply.code(401).send({ error: 'Not logged in' })
   })
 
@@ -111,13 +143,14 @@ export async function buildServer({ svc, accounts, imports = new ImportManager(s
 
   // ---------------------------------------------------------------- health
 
+  // Public (no session), so it says nothing beyond whether the server works.
   app.get('/healthz', async (_req, reply) => {
     try {
       svc.db.prepare('SELECT 1').get()
     } catch {
-      return reply.code(503).send({ db: 'error' })
+      return reply.code(503).send({ ok: false })
     }
-    return { db: 'ok', accounts: accounts.list().map((a) => ({ id: a.id, state: a.state, auth: a.auth.step })) }
+    return { ok: true }
   })
 
   // ------------------------------------------------------------ session/auth
@@ -154,8 +187,10 @@ export async function buildServer({ svc, accounts, imports = new ImportManager(s
     return { ok: true }
   })
 
-  app.post('/api/password', async (req) => {
+  app.post('/api/password', async (req, reply) => {
     const body = z.object({ current: z.string(), next: z.string().min(8) }).parse(req.body)
+    const wait = auth.retryAfter(req.ip)
+    if (wait) return reply.code(429).header('retry-after', wait).send({ error: `Too many attempts, try again in ${wait}s` })
     if (!(await auth.checkPassword(body.current, req.ip))) throw new HttpError(401, 'Current password is wrong')
     await auth.setPassword(body.next)
     return { ok: true }
@@ -626,12 +661,23 @@ export async function buildServer({ svc, accounts, imports = new ImportManager(s
 async function sendFileWithRange(req: FastifyRequest, reply: FastifyReply, file: string, mime: string | null, fileName: string | null, download = false) {
   const stat = await fs.promises.stat(file).catch(() => null)
   if (!stat) throw new NotFoundError('media file missing on disk')
+  // The type comes from whoever sent the file, so only types a browser shows
+  // without running anything are served as themselves and inline. Anything
+  // else (HTML, SVG, XML, scripts...) is a plain download: opened on this
+  // origin it could act with the viewer's session.
+  const type = mediaType(mime)
+  const inline = type !== null && !download
   reply.header('accept-ranges', 'bytes')
   reply.header('cache-control', 'private, max-age=31536000, immutable')
-  reply.header('content-type', mime || 'application/octet-stream')
+  reply.header('content-type', type ?? 'application/octet-stream')
   reply.header('x-content-type-options', 'nosniff')
-  if (fileName || download) {
-    reply.header('content-disposition', `${download ? 'attachment' : 'inline'}${fileName ? `; filename*=UTF-8''${encodeURIComponent(fileName)}` : ''}`)
+  // Even an inline file can't run script or reach anything: sandboxed, no sources.
+  // PDFs are left without it, since browsers' PDF viewers don't work under a sandbox
+  // (and run a PDF's own scripts apart from the page's origin).
+  if (type === 'application/pdf') reply.removeHeader('content-security-policy')
+  else reply.header('content-security-policy', "sandbox; default-src 'none'; img-src 'self'; media-src 'self'; style-src 'unsafe-inline'")
+  if (fileName || !inline) {
+    reply.header('content-disposition', `${inline ? 'inline' : 'attachment'}${fileName ? `; filename*=UTF-8''${encodeURIComponent(fileName)}` : ''}`)
   }
   const range = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range ?? '')
   if (range && (range[1] || range[2])) {
@@ -645,4 +691,78 @@ async function sendFileWithRange(req: FastifyRequest, reply: FastifyReply, file:
   }
   reply.header('content-length', stat.size)
   return reply.send(fs.createReadStream(file))
+}
+
+/** Types served as themselves (inline): ones a browser displays without running anything. */
+const INLINE_TYPES = new Set([
+  'image/jpeg',
+  'image/png',
+  'image/gif',
+  'image/webp',
+  'image/avif',
+  'image/bmp',
+  'image/heic',
+  'image/heif',
+  'text/plain',
+  'application/pdf',
+])
+
+/** The type to serve a stored file as, or null if it must be a download (see sendFileWithRange). */
+export function mediaType(mime: string | null): string | null {
+  const t = (mime ?? '').split(';')[0]!.trim().toLowerCase()
+  if (INLINE_TYPES.has(t) || /^(audio|video)\/[a-z0-9.+-]+$/.test(t)) return t === 'text/plain' ? 'text/plain; charset=utf-8' : t
+  return null
+}
+
+/** The host name of a Host header, lower-case, without port or brackets; null if malformed. */
+export function hostName(host: string | undefined): string | null {
+  if (!host) return null
+  const m = /^(?:\[([0-9a-f:.]+)\]|([^:[\]]+))(?::\d+)?$/i.exec(host.trim())
+  const name = (m?.[1] ?? m?.[2])?.toLowerCase().replace(/\.$/, '')
+  return name || null
+}
+
+/** Names the server answers to: localhost, IP addresses, the configured public URL and SAFETYGRAM_ALLOWED_HOSTS. */
+export function isAllowedHost(name: string, allowed: readonly string[], publicUrl: string): boolean {
+  if (name === 'localhost' || name.endsWith('.localhost') || net.isIP(name)) return true
+  if (allowed.includes(name)) return true
+  if (!publicUrl) return false
+  try {
+    return hostName(new URL(publicUrl).host) === name
+  } catch {
+    return false
+  }
+}
+
+/**
+ * The app's Content-Security-Policy: only its own scripts, plus the inline
+ * script(s) in the built index.html, allowed by hash.
+ */
+function contentSecurityPolicy(webDir: string): string {
+  let hashes: string[] = []
+  try {
+    // Browsers hash the script as parsed, after turning CRLF/CR into LF (a
+    // Windows checkout builds an index.html with CRLF).
+    const html = fs.readFileSync(path.join(webDir, 'index.html'), 'utf8').replace(/\r\n?/g, '\n')
+    hashes = [...html.matchAll(/<script\b(?![^>]*\bsrc=)[^>]*>([\s\S]*?)<\/script>/gi)]
+      .map((m) => m[1]!)
+      .filter((s) => s.trim())
+      .map((s) => `'sha256-${crypto.createHash('sha256').update(s).digest('base64')}'`)
+  } catch {
+    // web app not built: API only
+  }
+  return [
+    "default-src 'self'",
+    `script-src 'self' ${hashes.join(' ')}`.trim(),
+    "style-src 'self' 'unsafe-inline'",
+    "img-src 'self' data: blob:",
+    "media-src 'self' blob:",
+    "font-src 'self' data:",
+    "connect-src 'self'",
+    "worker-src 'self'",
+    "object-src 'none'",
+    "base-uri 'none'",
+    "form-action 'self'",
+    "frame-ancestors 'none'",
+  ].join('; ')
 }
