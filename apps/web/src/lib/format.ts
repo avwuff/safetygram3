@@ -74,8 +74,8 @@ export const KIND_LABEL: Record<string, string> = {
 
 export const DELETED_HOW: Record<string, string> = {
   live_event: 'deleted',
-  chat_wipe: 'deleted with the whole chat',
-  chat_wipe_offline: 'chat deleted while offline',
+  chat_wipe: 'deleted when the chat was wiped',
+  chat_wipe_offline: 'chat wiped while offline',
   offline_sweep: 'found deleted later',
   imported: 'deleted (from backup)',
   missing_from_backup: 'missing from a later backup',

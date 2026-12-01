@@ -46,7 +46,7 @@ export function SearchPage() {
 
   return (
     <>
-      <PageHeader title="Search" subtitle="Searches every logged message, including deleted messages and text that was later edited away." />
+      <PageHeader title="Search" subtitle="Search all logged, deleted and edited messages." />
       <form onSubmit={submit} className="space-y-3">
         <div className="flex gap-2">
           <div className="relative flex-1">
@@ -91,8 +91,8 @@ export function SearchPage() {
       </form>
       <div className="mt-6 rounded-xl bg-white ring-1 ring-zinc-200 dark:bg-zinc-900 dark:ring-zinc-800">
         {!enabled ? (
-          <Empty icon={<Search className="size-8" />} title="Type something to search">
-            Matching ignores accents and case, and finds parts of words. Words of 3 letters or more search fastest.
+          <Empty icon={<Search className="size-8" />} title="Enter a search term">
+            Search ignores accents and case and matches parts of words. Words of 3 or more letters search fastest.
           </Empty>
         ) : res.isPending ? (
           <Loading />

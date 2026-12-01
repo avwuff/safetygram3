@@ -140,15 +140,15 @@ export class EventService {
     const who = r.user_id !== null ? (this.dir.identity(r.user_id)?.displayName ?? `User ${r.user_id}`) : ''
     switch (r.kind) {
       case 'chat_wiped':
-        return `🚨 Chat deleted: ${chat}`
+        return `🚨 Chat wiped: ${chat}`
       case 'chat_wiped_offline':
-        return `🚨 Chat deleted while offline: ${chat}`
+        return `🚨 Chat wiped while offline: ${chat}`
       case 'messages_deleted':
         return `🗑 ${fmtCount(d.count)} message${d.count === 1 ? '' : 's'} deleted in ${chat}`
       case 'account_deleted':
         return `👻 Account deleted: ${who}`
       case 'name_changed':
-        return `✏️ ${String(d.from)} is now ${String(d.to)}`
+        return `✏️ Name changed: ${String(d.from)} → ${String(d.to)}`
       case 'username_changed':
         return `✏️ ${who}: @${String(d.from ?? '—')} → @${String(d.to ?? '—')}`
       case 'login':
@@ -166,12 +166,12 @@ export class EventService {
     if (e.accountId && this.dir.accountCount() > 1) lines.push(`[${this.dir.accountLabel(e.accountId)}]`)
     switch (e.kind) {
       case 'chat_wiped':
-        lines.push(`${fmtCount(d.preserved)} messages preserved in Safetygram.`)
-        lines.push("Telegram doesn't say who deleted it. If it was you, dismiss this.")
+        lines.push(`${fmtCount(d.preserved)} messages kept in the archive.`)
+        lines.push('Telegram does not report who wiped the chat. Dismiss this alert if you wiped it.')
         break
       case 'chat_wiped_offline':
-        lines.push(`Deleted between ${fmtDate(d.since)} and ${fmtDate(d.until)}.`)
-        lines.push(`${fmtCount(d.preserved)} messages preserved in Safetygram.`)
+        lines.push(`Wiped between ${fmtDate(d.since)} and ${fmtDate(d.until)}.`)
+        lines.push(`${fmtCount(d.preserved)} messages kept in the archive.`)
         break
       case 'account_deleted': {
         const parts: string[] = []
@@ -179,15 +179,15 @@ export class EventService {
         if (d.phone) parts.push(`+${String(d.phone)}`)
         if (parts.length) lines.push(parts.join(', '))
         if (d.lastActiveAt) lines.push(`Last active: ${fmtDate(d.lastActiveAt)}`)
-        if (typeof d.messages === 'number') lines.push(`${fmtCount(d.messages)} messages logged with them`)
-        if (d.window) lines.push('Detected by the periodic check; deletion happened since they were last seen.')
+        if (typeof d.messages === 'number') lines.push(`Logged messages: ${fmtCount(d.messages)}`)
+        if (d.window) lines.push('Detected by a periodic check. The account was deleted after it was last seen.')
         break
       }
       case 'messages_deleted':
         if (Array.isArray(d.preview) && d.preview.length) lines.push(...(d.preview as string[]).map((t) => `• ${t}`))
         break
       case 'possible_reregistration':
-        lines.push('Same phone number as an account that was deleted. Open to confirm or dismiss.')
+        lines.push('Same phone number as a deleted account. Open the alert to confirm or dismiss.')
         break
       default:
         break

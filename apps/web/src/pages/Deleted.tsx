@@ -22,13 +22,13 @@ export function DeletedPage() {
   const items = res.data?.pages.flatMap((p) => p.items) ?? []
   return (
     <>
-      <PageHeader title="Deleted messages" subtitle="Messages removed on Telegram, newest deletions first. Click one to see it in context." />
+      <PageHeader title="Deleted messages" subtitle="Messages deleted on Telegram, newest first. Click a message to open it in its chat." />
       <div className="rounded-xl bg-white ring-1 ring-zinc-200 dark:bg-zinc-900 dark:ring-zinc-800">
         {res.isPending ? (
           <Loading />
         ) : items.length === 0 ? (
-          <Empty icon={<Trash2 className="size-8" />} title="Nothing deleted yet">
-            When someone deletes a message or a whole chat, it will show up here, and the message stays readable.
+          <Empty icon={<Trash2 className="size-8" />} title="No deleted messages">
+            Messages deleted on Telegram are listed here and stay readable.
           </Empty>
         ) : (
           <div className="divide-y divide-zinc-100 dark:divide-zinc-800">

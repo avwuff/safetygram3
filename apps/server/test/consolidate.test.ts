@@ -53,7 +53,7 @@ describe('renaming group chats', () => {
     expect(svc.dir.chatTitle(1, -600)).toBe('Climbing (old)')
     c.renameChat(1, -600, null)
     expect(svc.dir.chatTitle(1, -600)).toBe('Climbers')
-    expect(() => c.renameChat(1, BOB, 'x')).toThrow(/rename the person/)
+    expect(() => c.renameChat(1, BOB, 'x')).toThrow(/Rename the person/)
   })
 })
 

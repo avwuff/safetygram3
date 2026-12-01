@@ -18,7 +18,7 @@ import { fmtAgo, fmtBytes, fmtFull, fmtNum } from '../lib/format'
 export function ToolsPage() {
   return (
     <>
-      <PageHeader title="Tools" subtitle="Clean up people records and media: name deleted accounts, combine one person recorded more than once, and free disk space." />
+      <PageHeader title="Tools" subtitle="Clean-up tools for people and media: name deleted accounts, merge duplicate people, repair media and free disk space." />
       <div className="space-y-6">
         <DeletedNames />
         <Duplicates />
@@ -77,17 +77,16 @@ function RepairMedia() {
       }
     >
       <p className="mb-3 text-sm text-zinc-500">
-        Finds photos and files that are saved but not shown, for example messages that, after merging two copies of a chat, showed the copy that was never
-        downloaded. Nothing has to be imported again.
+        Finds saved photos and files that are not shown in their messages, for example after merging two copies of a chat. No re-import is needed.
       </p>
       <ErrorBox error={check.error ?? repair.error} />
       {found && (
         <ul className="space-y-1 text-sm">
-          <li>{fmtNum(found.relinked)} attachment(s) that another copy of the same message has the file for</li>
+          <li>{fmtNum(found.relinked)} attachment(s) with the file saved on another copy of the same message</li>
           <li>{fmtNum(found.found)} file(s) in the media folder not marked as saved</li>
           {found.missing > 0 && (
             <li className="text-amber-600 dark:text-amber-400">
-              {fmtNum(found.missing)} file(s) marked as saved but missing from the media folder (can't be repaired here; importing the backup again restores them)
+              {fmtNum(found.missing)} file(s) marked as saved but missing from the media folder. Re-import the backup to restore them.
             </li>
           )}
           {fixable === 0 && <li className="text-emerald-600 dark:text-emerald-400">Nothing to repair.</li>}
@@ -107,7 +106,7 @@ function RepairMedia() {
 type OrphanGroup = 'rows' | 'stray' | 'partial'
 
 const ORPHAN_LABEL: Record<OrphanGroup, string> = {
-  rows: 'Records nothing uses',
+  rows: 'Unused records',
   stray: 'Files without a record',
   partial: 'Unfinished copies',
 }
@@ -146,8 +145,8 @@ function UnusedMedia() {
       }
     >
       <p className="mb-3 text-sm text-zinc-500">
-        Finds photos and files no message, profile or chat uses any more, and files in the media folder no record points at, to free disk space. Anything
-        still in use, or still being downloaded, is never offered. Checking a large media folder can take a while.
+        Finds unused media records and files in the media folder without a record. Files still in use are ignored. Checking a large media folder can take a
+        while.
       </p>
       <ErrorBox error={scan.error ?? remove.error} />
       {remove.data && (
@@ -159,28 +158,28 @@ function UnusedMedia() {
         <div className="space-y-3">
           <ul className="space-y-1 text-sm">
             <li>
-              {fmtNum(found.rows.count)} media record(s) nothing uses. These are database entries, not files:
+              {fmtNum(found.rows.count)} unused media record(s). These are database entries, not files:
               <ul className="mt-1 ml-5 list-disc space-y-0.5 text-zinc-600 dark:text-zinc-400">
                 <li>
                   {fmtNum(found.rows.count - found.rows.shared - found.rows.noFile)} have their own file on disk: {fmtNum(found.rows.files)} file(s),{' '}
-                  {fmtBytes(found.rows.bytes)}, freed by deleting
+                  {fmtBytes(found.rows.bytes)}, freed when deleted
                 </li>
                 {found.rows.shared > 0 && (
-                  <li>{fmtNum(found.rows.shared)} are leftover duplicates of a file something still uses; the file stays, only the entry goes</li>
+                  <li>{fmtNum(found.rows.shared)} are duplicate records of a file that is in use. Only the record is deleted.</li>
                 )}
-                {found.rows.noFile > 0 && <li>{fmtNum(found.rows.noFile)} never had a file (not downloaded); deleting them frees no disk space</li>}
+                {found.rows.noFile > 0 && <li>{fmtNum(found.rows.noFile)} have no file (never downloaded). Deleting them frees no disk space.</li>}
               </ul>
             </li>
             <li>
-              {fmtNum(found.stray.count)} file(s) in the media folder no record points at{found.stray.count > 0 && ` (${fmtBytes(found.stray.bytes)})`}
+              {fmtNum(found.stray.count)} file(s) in the media folder without a record{found.stray.count > 0 && ` (${fmtBytes(found.stray.bytes)})`}
             </li>
             {found.partial.count > 0 && (
               <li>
-                {fmtNum(found.partial.count)} unfinished cop{found.partial.count === 1 ? 'y' : 'ies'} left by interrupted saves ({fmtBytes(found.partial.bytes)})
+                {fmtNum(found.partial.count)} unfinished cop{found.partial.count === 1 ? 'y' : 'ies'} from interrupted saves ({fmtBytes(found.partial.bytes)})
               </li>
             )}
             {found.inProgress > 0 && (
-              <li className="text-zinc-500">{fmtNum(found.inProgress)} more unused record(s) not yet downloaded are left alone (they have no file either).</li>
+              <li className="text-zinc-500">{fmtNum(found.inProgress)} unused record(s) still downloading are ignored.</li>
             )}
             {total === 0 ? (
               <li className="text-emerald-600 dark:text-emerald-400">No unused media.</li>
@@ -202,13 +201,13 @@ function UnusedMedia() {
         <div className="space-y-4 text-sm">
           {found && (
             <p>
-              {[found.rows.count > 0 && `${fmtNum(found.rows.count)} media record(s) nothing uses`, files > 0 && `${fmtNum(files)} file(s) without a record`]
+              {[found.rows.count > 0 && `${fmtNum(found.rows.count)} unused media record(s)`, files > 0 && `${fmtNum(files)} file(s) without a record`]
                 .filter(Boolean)
                 .join(' and ')}{' '}
               will be deleted, freeing about {fmtBytes(bytes)}.
             </p>
           )}
-          <p className="text-zinc-500">This can't be undone. Each item is checked again first: anything that came into use since the check is kept.</p>
+          <p className="text-zinc-500">This can't be undone. Each item is checked again before deleting, and items now in use are kept.</p>
           <ErrorBox error={remove.error} />
           <div className="flex justify-end gap-2">
             <Button variant="ghost" onClick={() => setConfirming(false)}>
@@ -235,8 +234,8 @@ function OrphanSample({ items, more }: { items: OrphanMediaItemDTO[]; more: numb
             </span>
             {it.mediaKind && <Badge>{it.mediaKind.replace('_', ' ')}</Badge>}
             {it.mime && <span className="text-xs text-zinc-500">{it.mime}</span>}
-            {it.file === 'shared' && <Badge title="Another record that is in use has the same file, so the file stays">file kept</Badge>}
-            {it.file === 'none' && <Badge title="Never downloaded, so there is nothing on disk to free">no file</Badge>}
+            {it.file === 'shared' && <Badge title="A record in use has the same file. The file is kept.">file kept</Badge>}
+            {it.file === 'none' && <Badge title="Never downloaded. No disk space to free.">no file</Badge>}
             <span className={cx('w-16 text-right text-xs tabular-nums', it.hasFile ? 'text-zinc-700 dark:text-zinc-300' : 'text-zinc-400')}>
               {it.hasFile && it.size !== null ? fmtBytes(it.size) : '—'}
             </span>
@@ -285,16 +284,16 @@ function DeletedNames() {
       }
     >
       <p className="mb-4 text-sm text-zinc-500">
-        These deleted accounts show only an id, but Safetygram recorded their name before they were deleted. Using the old name shows it everywhere again;
-        they stay marked as deleted.
+        Deleted accounts that show only an ID but have a logged name from before deletion. Using the old name shows it again. The accounts stay marked as
+        deleted.
       </p>
       <ErrorBox error={res.error ?? restore.error} />
       {restore.data && <p className="mb-3 text-sm text-emerald-600 dark:text-emerald-400">Named {fmtNum(restore.data.restored)} deleted account(s).</p>}
       {res.isPending ? (
         <Loading />
       ) : !list.length ? (
-        <Empty icon={<Ghost className="size-8" />} title="Nothing to name">
-          Every deleted account with a known name already shows it.
+        <Empty icon={<Ghost className="size-8" />} title="Nothing to show">
+          No unmatched deleted account records.
         </Empty>
       ) : (
         <ul className="-mx-2 divide-y divide-zinc-100 dark:divide-zinc-800">
@@ -366,8 +365,8 @@ function Duplicates() {
       }
     >
       <p className="mb-4 text-sm text-zinc-500">
-        One person can end up as several people: a placeholder made by an import and their real account, or a deleted account and the new account they
-        made. Merging combines their messages, chats and name history. Only deleted accounts and import placeholders can be merged into someone else.
+        Finds people recorded more than once, such as an import placeholder and the real account, or a deleted account and its replacement. Merging
+        combines their messages, chats and name history. Only deleted accounts and import placeholders can be merged into another person.
       </p>
       <ErrorBox error={res.error} />
       {res.isPending ? (

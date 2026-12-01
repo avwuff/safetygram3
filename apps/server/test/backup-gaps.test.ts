@@ -62,7 +62,7 @@ describe('comparing backups of the same chat', () => {
     expect(state()).toEqual({ 1: null, 2: null, 3: GONE_FROM_BACKUP, 4: null, 5: null, 6: null, 7: null })
     expect(deletedCount()).toBe(1)
     expect(later.progress!.counts.deletions).toBe(1)
-    expect(later.progress!.warnings.join(' ')).toContain('missing from this one')
+    expect(later.progress!.warnings.join(' ')).toContain('missing from this backup')
     // Deleted no later than the later backup was made (the date in its folder name).
     const row = svc.db.prepare('SELECT deleted_at FROM messages WHERE message_id = ?').get(serverToTdMessageId(3)) as { deleted_at: number }
     expect(row.deleted_at).toBe(Date.UTC(2021, 1, 1))

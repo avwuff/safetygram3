@@ -15,7 +15,7 @@ export function RichMessage({ msg }: { msg: MessageDTO }) {
   return (
     <div dir={doc.rtl ? 'rtl' : undefined} className="space-y-2 break-words">
       <Blocks blocks={doc.blocks} ctx={ctx} />
-      {doc.partial && <div className="text-xs italic opacity-60">Telegram sent only the start of this message; the rest is saved when the account is next online.</div>}
+      {doc.partial && <div className="text-xs italic opacity-60">Telegram sent only the start of this message. The rest is saved when the account is next online.</div>}
     </div>
   )
 }

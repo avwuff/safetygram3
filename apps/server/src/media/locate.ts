@@ -76,20 +76,20 @@ export class MediaLocator {
 
     // 1. The media folder.
     if (m.state === 'stored' && m.sha256 && m.ext && this.store.exists(m.sha256, m.ext)) {
-      steps.push({ check: 'Media folder', result: 'The file is saved; reload the chat to see it.', ok: true })
+      steps.push({ check: 'Media folder', result: 'The file is saved. Reload the chat to see it.', ok: true })
       return done('Already saved')
     }
     if (m.sha256 && m.ext && this.store.exists(m.sha256, m.ext)) {
       this.db.prepare("UPDATE media SET state = 'stored', error = NULL WHERE id = ?").run(mediaId)
-      steps.push({ check: 'Media folder', result: 'The file was there, but not marked as saved. Fixed.', ok: true })
+      steps.push({ check: 'Media folder', result: 'The file was in the media folder but not marked as saved. Fixed.', ok: true })
       return done('Found in the media folder')
     }
-    steps.push({ check: 'Media folder', result: m.sha256 ? 'The file it had is no longer in the media folder.' : 'No file was ever saved for it.' })
+    steps.push({ check: 'Media folder', result: m.sha256 ? 'The file is missing from the media folder.' : 'No file was saved for this attachment.' })
 
     // 2. Another attachment of the same message with the file.
     const sibling = this.storedOn(rowid, role, mediaId)
     if (sibling && this.fold(mediaId, sibling, rowid)) {
-      steps.push({ check: 'This message', result: 'Another copy of this attachment on the message has the file. Fixed.', ok: true })
+      steps.push({ check: 'This message', result: 'Another copy of this attachment on the same message has the file. Fixed.', ok: true })
       return done('Found on the same message')
     }
     steps.push({ check: 'This message', result: 'No other copy of this attachment on the message has the file.' })
@@ -124,7 +124,7 @@ export class MediaLocator {
       }
       steps.push({
         check: 'Same file elsewhere',
-        result: same.length > 1 ? `Several saved files are called “${m.file_name}”, and its size is unknown: can't tell which.` : `No saved file is called “${m.file_name}”${m.size ? ' with that size' : ''}.`,
+        result: same.length > 1 ? `Several saved files are named “${m.file_name}” and the size is unknown, so no file was picked.` : `No saved file is named “${m.file_name}”${m.size ? ' with that size' : ''}.`,
       })
     }
 
@@ -140,12 +140,12 @@ export class MediaLocator {
       const name = `Backup “${s.label ?? s.path ?? `#${s.id}`}”`
       if (s.kind === 'live') continue
       if (s.kind !== 'tg_export_html' && s.kind !== 'tg_export_json') {
-        steps.push({ check: name, result: 'Files of this kind of backup can only be restored by importing it again.' })
+        steps.push({ check: name, result: 'Files from this backup type can only be restored by importing the backup again.' })
         continue
       }
       const at = s.path ? path.resolve(this.importsDir, s.path) : null
       if (!at || !fs.existsSync(at)) {
-        steps.push({ check: name, result: `It is no longer in the imports folder${s.path ? ` (${s.path})` : ''}.` })
+        steps.push({ check: name, result: `The backup is no longer in the imports folder${s.path ? ` (${s.path})` : ''}.` })
         continue
       }
       const row = rows.find((r) => r.id === s.rowid) ?? msg
@@ -157,7 +157,7 @@ export class MediaLocator {
         continue
       }
       if (!found) {
-        steps.push({ check: name, result: 'This message is not in it (any more).' })
+        steps.push({ check: name, result: 'This message is not in the backup.' })
         continue
       }
       if (!found.path) {
@@ -173,15 +173,15 @@ export class MediaLocator {
       steps.push({ check: name, result: `Copied the file from the backup (${path.relative(at, found.path)}). Fixed.`, ok: true })
       return done('Copied from the backup')
     }
-    if (!sources.some((s) => s.kind !== 'live')) steps.push({ check: 'Backups', result: 'This message came from no backup, only the live log.' })
+    if (!sources.some((s) => s.kind !== 'live')) steps.push({ check: 'Backups', result: 'This message came only from live logging, not from a backup.' })
 
     // 6. Telegram.
     const onTelegram = (this.db.prepare('SELECT count(*) AS n FROM media_tg WHERE media_id = ?').get(mediaId) as { n: number }).n > 0
     steps.push({
       check: 'Telegram',
       result: onTelegram
-        ? `Telegram may still have it: use Fetch.${m.error ? ` (The last try failed: ${m.error})` : ''}`
-        : 'Only a backup knew this attachment, so it can’t be downloaded from Telegram.',
+        ? `The file may still be on Telegram. Use Fetch to download it.${m.error ? ` (Last attempt failed: ${m.error})` : ''}`
+        : 'This attachment is known only from a backup and cannot be downloaded from Telegram.',
     })
     return { fixed: false, summary: 'The file could not be found', steps }
   }
@@ -239,8 +239,8 @@ export class MediaLocator {
         return {
           path: p,
           note: hit.mediaHref
-            ? `It lists the file as ${hit.mediaHref} (${rel}), but that file isn't there.`
-            : `The message is there (${rel}), but the export didn't include its file (Telegram leaves out files over the size limit or of types not chosen when exporting).`,
+            ? `The export lists the file as ${hit.mediaHref} (${rel}), but the file is missing.`
+            : `The message is in the export (${rel}) but its file is not. Telegram Desktop leaves out files over the size limit and file types not selected when exporting.`,
         }
       }
     }
@@ -264,8 +264,8 @@ export class MediaLocator {
         path: ref?.localPath ?? null,
         note:
           typeof raw === 'string' && !raw.startsWith('(')
-            ? `It lists the file as ${raw}, but that file isn't there.`
-            : "The message is there, but the export didn't include its file (Telegram leaves out files over the size limit or of types not chosen when exporting).",
+            ? `The export lists the file as ${raw}, but the file is missing.`
+            : "The message is in the export but its file is not. Telegram Desktop leaves out files over the size limit and file types not selected when exporting.",
       }
     }
     return null

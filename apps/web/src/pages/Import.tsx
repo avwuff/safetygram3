@@ -86,7 +86,7 @@ function StartDialog({ target, onClose }: { target: Target | null; onClose: () =
             </Field>
           </>
         )}
-        <Field label="Into account" hint="Messages are attributed to this account. Exports that name their owner must match it.">
+        <Field label="Into account" hint="Messages are added to this account. Exports that name an owner must match it.">
           <Select value={chosen ?? ''} onChange={(e) => setAccount(Number(e.target.value))} required>
             {accounts.map((a) => (
               <option key={a.id} value={a.id}>
@@ -96,7 +96,7 @@ function StartDialog({ target, onClose }: { target: Target | null; onClose: () =
           </Select>
         </Field>
         {target.kind === 'path' && (
-          <Field label="Format" hint="Detected automatically; override only if detection is wrong.">
+          <Field label="Format" hint="Detected automatically. Change only if the detected format is wrong.">
             <Select value={format} onChange={(e) => setFormat(e.target.value as ImportFormat | '')}>
               <option value="">{`Detected: ${IMPORT_FORMAT_LABELS[target.candidate.format]}`}</option>
               {IMPORT_FORMATS.map((f) => (
@@ -108,10 +108,10 @@ function StartDialog({ target, onClose }: { target: Target | null; onClose: () =
           </Field>
         )}
         {resumable && (
-          <Switch checked={restart} onChange={setRestart} label="Start over" hint="An earlier run stopped part-way. By default it continues where it left off." />
+          <Switch checked={restart} onChange={setRestart} label="Start over" hint="An earlier run stopped part-way. By default, the import continues from where it stopped." />
         )}
         <p className="text-xs text-zinc-500">
-          The backup is only read, never changed. Messages already logged are merged, not duplicated, so importing the same backup again is safe.
+          Imports do not change the backup. Messages already logged are merged instead of duplicated, so a backup can be imported more than once.
         </p>
         {start.error && <ErrorBox error={start.error} />}
         <div className="flex justify-end gap-2">
@@ -183,7 +183,7 @@ function JobCard({ job }: { job: ImportJobDTO }) {
             </>
           )}
           {job.state === 'done' && (
-            <Button size="sm" variant="ghost" busy={act.isPending} onClick={() => act.mutate('restart')} title="Safe: already imported messages are recognized">
+            <Button size="sm" variant="ghost" busy={act.isPending} onClick={() => act.mutate('restart')} title="Messages already imported are not duplicated">
               <RefreshCw className="size-3.5" /> Run again
             </Button>
           )}
@@ -259,11 +259,11 @@ function SubjectRow({ accountId, subject }: { accountId: number; subject: NonNul
         {unresolved && peer && (
           <div className="text-xs text-zinc-600 dark:text-zinc-400">
             {peer.placeholder
-              ? 'The export didn’t say who this is.'
+              ? 'The export does not say who this is.'
               : peer.deletedAt
-                ? 'This account has been deleted, and its name isn’t known.'
-                : 'Telegram gave no name for this person.'}{' '}
-            Give them a name, or merge them into the person they are (for example their new account), so both chats become one.
+                ? 'This account is deleted and has no known name.'
+                : 'Telegram has no name for this person.'}{' '}
+            Set a name, or merge this person into the matching person (for example their new account) to combine both chats.
           </div>
         )}
       </div>
@@ -286,7 +286,7 @@ export function ImportPage() {
     <div className="space-y-6">
       <PageHeader
         title="Import"
-        subtitle="Bring in Telegram Desktop exports and old Safetygram backups. Duplicates are merged with what is already logged."
+        subtitle="Import Telegram Desktop exports and older Safetygram backups. Messages already logged are merged instead of duplicated."
         actions={
           <Button variant="secondary" onClick={() => setTarget({ kind: 'uri' })} disabled={busy}>
             <Database className="size-4" /> From MongoDB…
@@ -308,8 +308,8 @@ export function ImportPage() {
           <ErrorBox error={candidates.error} />
         ) : candidates.data.length === 0 ? (
           <Empty icon={<ArchiveRestore className="size-8" />} title="No backups found">
-            Copy a backup into <span className="font-mono">{jobs.data?.importsDir ?? 'the imports folder'}</span> (one folder per backup): a Telegram Desktop
-            export (JSON or HTML), a Safetygram v1 folder with its .db file and thumbnails, or a mongodump of Safetygram v2.
+            Copy each backup into its own folder in <span className="font-mono">{jobs.data?.importsDir ?? 'the imports folder'}</span>: a Telegram Desktop
+            export (JSON or HTML), a Safetygram v1 folder with its .db file and thumbnails, or a Safetygram v2 mongodump.
           </Empty>
         ) : (
           <ul className="divide-y divide-zinc-200 dark:divide-zinc-800">
@@ -339,7 +339,7 @@ export function ImportPage() {
         ) : jobs.error ? (
           <ErrorBox error={jobs.error} />
         ) : jobs.data.jobs.length === 0 ? (
-          <p className="text-sm text-zinc-500">Nothing imported yet.</p>
+          <p className="text-sm text-zinc-500">No imports.</p>
         ) : (
           <div className="space-y-3">
             {jobs.data.jobs.map((j) => (

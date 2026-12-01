@@ -85,7 +85,7 @@ export function ChatInfoPage() {
             {c.customTitle && <Badge title={c.telegramTitle ? `Telegram calls it “${c.telegramTitle}”` : 'A name you set'}>renamed by you</Badge>}
             {c.wipedAt && (
               <Badge tone="red">
-                <Trash2 className="size-3" /> deleted {fmtFull(c.wipedAt)}
+                <Trash2 className="size-3" /> wiped {fmtFull(c.wipedAt)}
               </Badge>
             )}
           </div>
@@ -140,7 +140,7 @@ export function ChatInfoPage() {
             </dd>
           </div>
           <div>
-            <dt className="text-xs text-zinc-500">First noticed by Safetygram</dt>
+            <dt className="text-xs text-zinc-500">First seen</dt>
             <dd>{fmtFull(info.firstSeenAt)}</dd>
           </div>
         </dl>
@@ -280,7 +280,7 @@ export function ChatInfoPage() {
         }
       >
         {info.members.length === 0 ? (
-          <Empty title="No one seen sending messages here" />
+          <Empty title="No members with logged messages" />
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-left text-sm">
@@ -317,7 +317,7 @@ export function ChatInfoPage() {
               </tbody>
             </table>
             {info.members.length < info.memberCount && (
-              <p className="mt-2 text-xs text-zinc-500">The {fmtNum(info.members.length)} with the most messages are shown.</p>
+              <p className="mt-2 text-xs text-zinc-500">Showing the {fmtNum(info.members.length)} members with the most messages.</p>
             )}
           </div>
         )}
@@ -326,7 +326,7 @@ export function ChatInfoPage() {
       <Card title="Delete">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <p className="max-w-xl text-sm text-zinc-600 dark:text-zinc-400">
-            Remove this chat from the archive for good: its messages, history and the files nothing else uses. The people in it stay.
+            Permanently delete this chat from the archive, with its messages, history and files not used elsewhere. People in the chat are kept.
           </p>
           <Button variant="danger" onClick={() => setDeleteOpen(true)}>
             <Trash2 className="size-4" /> Permanently delete chat
