@@ -414,6 +414,19 @@ export interface ChatMergePlanDTO {
   fixed: boolean
 }
 
+/** What permanently deleting a chat removes (GET /api/chats/:account/:chat/delete). */
+export interface ChatDeletePlanDTO {
+  messages: number
+  /** Files attached to the chat (messages, edits, chat photos). */
+  media: number
+  /** Of those, files nothing else uses: removed from the database and, when stored, from disk. */
+  mediaRemoved: number
+  /** Bytes freed on disk. */
+  bytesFreed: number
+  /** Files kept because another chat, a person's photo or the like still uses them. */
+  mediaKept: number
+}
+
 export interface ImportCandidateDTO {
   /** Path relative to the imports directory. */
   path: string

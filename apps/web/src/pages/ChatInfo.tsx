@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query'
 import { MessagesSquare, Trash2 } from 'lucide-react'
 import { useState } from 'react'
 import { Link, useParams } from 'react-router'
+import { DeleteChatModal } from '../components/Consolidate'
 import { Avatar, Badge, Button, Card, Empty, ErrorBox, Input, Loading } from '../components/ui'
 import { api } from '../lib/api'
 import { fmtAgo, fmtFull, fmtNum, KIND_LABEL } from '../lib/format'
@@ -53,6 +54,7 @@ export function ChatInfoPage() {
   const { account, chat } = useParams()
   const res = useQuery({ queryKey: ['chat-info', account, chat], queryFn: () => api.get<ChatInfoDTO>(`/api/chats/${account}/${chat}/info`) })
   const [q, setQ] = useState('')
+  const [deleteOpen, setDeleteOpen] = useState(false)
   if (res.isPending) return <Loading />
   if (res.error) return <ErrorBox error={res.error} />
   const info = res.data
@@ -297,6 +299,18 @@ export function ChatInfoPage() {
           </div>
         )}
       </Card>
+
+      <Card title="Delete">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <p className="max-w-xl text-sm text-zinc-600 dark:text-zinc-400">
+            Remove this chat from the archive for good: its messages, history and the files nothing else uses. The people in it stay.
+          </p>
+          <Button variant="danger" onClick={() => setDeleteOpen(true)}>
+            <Trash2 className="size-4" /> Permanently delete chat
+          </Button>
+        </div>
+      </Card>
+      <DeleteChatModal open={deleteOpen} onClose={() => setDeleteOpen(false)} chat={c} />
     </div>
   )
 }

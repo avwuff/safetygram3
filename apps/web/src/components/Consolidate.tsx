@@ -1,10 +1,10 @@
-import type { ChatDTO, ChatMergePlanDTO, ClearImportedDTO, IdentityDTO } from '@safetygram/shared'
+import type { ChatDeletePlanDTO, ChatDTO, ChatMergePlanDTO, ClearImportedDTO, IdentityDTO } from '@safetygram/shared'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ArrowDown, ArrowLeftRight, Eraser, Merge, Pencil, Search } from 'lucide-react'
+import { ArrowDown, ArrowLeftRight, Eraser, Merge, Pencil, Search, Trash2 } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { Link, useNavigate } from 'react-router'
 import { api, qs } from '../lib/api'
-import { fmtListDate, fmtNum, KIND_LABEL } from '../lib/format'
+import { fmtBytes, fmtListDate, fmtNum, KIND_LABEL } from '../lib/format'
 import { Avatar, Badge, Button, cx, ErrorBox, Field, Input, Loading, Modal } from './ui'
 
 /** A person Telegram can't update any more, so the user may name or merge them. */
@@ -340,6 +340,86 @@ export function PersonActions({ person, size = 'sm' }: { person: IdentityDTO; si
 }
 
 // ------------------------------------------------------------------ chats
+
+/**
+ * Permanently delete a chat that shouldn't be archived: its messages, history
+ * and the files nothing else uses. Asks for the admin password again.
+ */
+export function DeleteChatModal({ chat, open, onClose }: { chat: { accountId: number; chatId: number; title: string }; open: boolean; onClose: () => void }) {
+  const qc = useQueryClient()
+  const navigate = useNavigate()
+  const [password, setPassword] = useState('')
+  useEffect(() => {
+    if (open) setPassword('')
+  }, [open])
+  const plan = useQuery({
+    queryKey: ['chat-delete-plan', chat.accountId, chat.chatId],
+    queryFn: () => api.get<ChatDeletePlanDTO>(`/api/chats/${chat.accountId}/${chat.chatId}/delete`),
+    enabled: open,
+    staleTime: 0,
+  })
+  const del = useMutation({
+    mutationFn: () => api.post(`/api/chats/${chat.accountId}/${chat.chatId}/delete`, { password }),
+    onSuccess: () => {
+      onClose()
+      navigate('/chats')
+      // Its own queries would only 404 now; everything else (lists, counts, search) changed.
+      for (const key of ['chat', 'messages', 'chat-info', 'chat-senders', 'chat-delete-plan']) qc.removeQueries({ queryKey: [key, chat.accountId, chat.chatId] })
+      void qc.invalidateQueries()
+    },
+  })
+  const p = plan.data
+  return (
+    <Modal open={open} onClose={onClose} title={`Permanently delete “${chat.title}”?`}>
+      <form
+        className="m-danger-zone space-y-4"
+        onSubmit={(e) => {
+          e.preventDefault()
+          if (password) del.mutate()
+        }}
+      >
+        <p className="text-sm">
+          This removes the chat from the archive for good, as if it had never been logged. It can’t be undone. The people in it stay (with their other chats).
+        </p>
+        {plan.isLoading ? (
+          <Loading />
+        ) : p ? (
+          <ul className="m-delete-summary space-y-1 rounded-lg bg-red-50 px-4 py-3 text-sm text-red-800 dark:bg-red-500/10 dark:text-red-200">
+            <li>
+              <b>{fmtNum(p.messages)}</b> messages, with their edit history and alerts
+            </li>
+            <li>
+              <b>{fmtNum(p.mediaRemoved)}</b> files{p.bytesFreed ? <> ({fmtBytes(p.bytesFreed)} freed on disk)</> : null}
+            </li>
+            {p.mediaKept > 0 && (
+              <li className="text-red-700/80 dark:text-red-200/70">
+                {fmtNum(p.mediaKept)} {p.mediaKept === 1 ? 'file stays' : 'files stay'}: another chat or a profile photo uses {p.mediaKept === 1 ? 'it' : 'them'} too
+              </li>
+            )}
+            <li>Its name history, settings and merge records</li>
+          </ul>
+        ) : (
+          <ErrorBox error={plan.error} />
+        )}
+        <p className="text-xs text-zinc-500">
+          If Telegram sends a new message in this chat, or you import a backup that has it, it comes back as a new chat. To stop logging it instead, use the chat’s settings.
+        </p>
+        <Field label="Your Safetygram password">
+          <Input type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} autoFocus />
+        </Field>
+        <ErrorBox error={del.error} />
+        <div className="flex justify-end gap-2">
+          <Button type="button" variant="ghost" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button type="submit" variant="danger" busy={del.isPending} disabled={!password || !p}>
+            <Trash2 className="size-4" /> Delete permanently
+          </Button>
+        </div>
+      </form>
+    </Modal>
+  )
+}
 
 export function MergeChatModal({ chat, open, onClose }: { chat: ChatDTO; open: boolean; onClose: () => void }) {
   const refresh = useRefreshAll()

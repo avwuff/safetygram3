@@ -9,6 +9,7 @@ import {
   GlobalSettingsSchema,
   IMPORT_FORMATS,
   PEOPLE_SORTS,
+  type ChatDeletePlanDTO,
   type ChatMergePlanDTO,
   type ChatSenderDTO,
   type MarkOwnerResultDTO,
@@ -22,6 +23,7 @@ import {
 import Fastify, { type FastifyBaseLogger, type FastifyInstance, type FastifyReply, type FastifyRequest } from 'fastify'
 import { z, ZodError } from 'zod'
 import { ImportConflictError, ImportManager } from '../import/manager.ts'
+import { ChatDeleter } from '../ingest/chat-delete.ts'
 import { ConsolidateError, Consolidator } from '../ingest/consolidate.ts'
 import { PeopleTools } from '../ingest/people-tools.ts'
 import { MediaLocator, NotLinkedError } from '../media/locate.ts'
@@ -68,6 +70,7 @@ export async function buildServer({ svc, accounts, imports = new ImportManager(s
   const peopleTools = new PeopleTools(svc.db, consolidate)
   const mediaStore = new MediaStore(svc.cfg.mediaDir)
   const locator = new MediaLocator({ db: svc.db, store: mediaStore, media: svc.media, dir: svc.dir, importsDir: svc.cfg.importsDir })
+  const chatDeleter = new ChatDeleter(svc.db, svc.merge, svc.settings, mediaStore)
   const authTimer = setInterval(() => auth.purgeExpired(), 3_600_000)
   authTimer.unref()
   app.addHook('onClose', async () => clearInterval(authTimer))
@@ -319,6 +322,35 @@ export async function buildServer({ svc, accounts, imports = new ImportManager(s
     const r = consolidate.mergeChats(p.account, p.chat, b.with, b.keep)
     req.log.info({ account: p.account, kept: r.keep.chatId, merged: r.drop.chatId, moved: r.moved, combined: r.combined }, 'chats merged')
     return { chat: q.chat(p.account, r.keep.chatId), moved: r.moved, combined: r.combined }
+  })
+
+  /** What permanently deleting this chat would remove. */
+  app.get('/api/chats/:account/:chat/delete', async (req): Promise<ChatDeletePlanDTO> => {
+    const p = z.object({ account: id, chat: id }).parse(req.params)
+    const { chatId: _, ...plan } = chatDeleter.plan(p.account, p.chat)
+    return plan
+  })
+
+  /**
+   * Permanently delete a chat, its messages and the media nothing else uses.
+   * Asks for the admin password again. 403, not 401, for a wrong one: 401
+   * means "logged out" to the web app.
+   */
+  app.post('/api/chats/:account/:chat/delete', async (req, reply) => {
+    const p = z.object({ account: id, chat: id }).parse(req.params)
+    const b = z.object({ password: z.string() }).parse(req.body)
+    const wait = auth.retryAfter(req.ip)
+    if (wait) return reply.code(429).header('retry-after', wait).send({ error: `Too many attempts, try again in ${wait}s` })
+    if (!(await auth.checkPassword(b.password, req.ip))) return reply.code(403).send({ error: 'Wrong password' })
+    const chatId = chatDeleter.plan(p.account, p.chat).chatId // 400 if there is no such chat, before touching anything
+    // Stop a history download first, so it doesn't bring messages back.
+    const rt = accounts.get(p.account)
+    rt.dropBackfill(chatId)
+    if (chatId !== p.chat) rt.dropBackfill(p.chat)
+    const r = await chatDeleter.delete(p.account, p.chat)
+    req.log.warn({ account: p.account, chat: r.chatId, messages: r.messages, mediaRemoved: r.mediaRemoved, filesRemoved: r.filesRemoved }, 'chat permanently deleted')
+    svc.bus.emit({ type: 'message', accountId: p.account, chatId: r.chatId })
+    return r
   })
 
   const planDto = (plan: ReturnType<Consolidator['planChatMerge']>): ChatMergePlanDTO => ({
