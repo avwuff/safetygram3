@@ -4,6 +4,7 @@ import { MessagesSquare, Trash2 } from 'lucide-react'
 import { useState } from 'react'
 import { Link, useParams } from 'react-router'
 import { DeleteChatModal } from '../components/Consolidate'
+import { IconThumb } from '../components/IconThumb'
 import { Avatar, Badge, Button, Card, Empty, ErrorBox, Input, Loading } from '../components/ui'
 import { api } from '../lib/api'
 import { fmtAgo, fmtFull, fmtNum, KIND_LABEL } from '../lib/format'
@@ -49,6 +50,8 @@ function duration(days: number): string {
   return `${days} day${days === 1 ? '' : 's'}`
 }
 
+type Announced = ({ kind: 'title' } & ChatInfoDTO['renames'][number]) | ({ kind: 'photo' } & ChatInfoDTO['photoChanges'][number])
+
 /** What is known about a group or channel: names over time, members, activity. */
 export function ChatInfoPage() {
   const { account, chat } = useParams()
@@ -64,6 +67,11 @@ export function ChatInfoPage() {
   const maxYear = Math.max(1, ...info.years.map((y) => y.count))
   const n = q.trim().toLowerCase()
   const members = info.members.filter((m) => !n || m.person.displayName.toLowerCase().includes(n) || m.person.username?.toLowerCase().includes(n))
+  // Renames and photo changes announced by service messages, in the order they happened.
+  const announced: Announced[] = [
+    ...info.renames.map((r) => ({ kind: 'title' as const, ...r })),
+    ...info.photoChanges.map((p) => ({ kind: 'photo' as const, ...p })),
+  ].sort((a, b) => a.date - b.date)
 
   return (
     <div className="space-y-5">
@@ -162,7 +170,7 @@ export function ChatInfoPage() {
 
       <div className="grid gap-5 lg:grid-cols-2">
         <Card title="Name history">
-          {info.titles.length === 0 && info.renames.length === 0 ? (
+          {info.titles.length === 0 && announced.length === 0 ? (
             <p className="text-sm text-zinc-500">No names recorded.</p>
           ) : (
             <div className="space-y-4">
@@ -170,10 +178,14 @@ export function ChatInfoPage() {
                 <ol className="space-y-2">
                   {info.titles.map((t, i) => {
                     const prev = info.titles[i - 1]
+                    const renamed = prev && prev.title !== t.title
                     const photoChanged = prev && prev.photoMediaId !== t.photoMediaId
+                    const icon = t.photoMediaId ? 'icon changed' : 'icon removed'
+                    const change = [renamed && 'renamed', photoChanged && icon].filter(Boolean).join(' and ')
+                    const what = i === 0 ? 'First seen' : change ? `${change[0]!.toUpperCase()}${change.slice(1)}, seen` : 'Seen'
                     return (
                       <li key={t.observedAt} className="flex items-center gap-3 text-sm">
-                        <Avatar id={c.chatId} name={t.title ?? c.title} mediaId={t.photoMediaId} size={32} />
+                        <IconThumb id={c.chatId} name={t.title ?? c.title} mediaId={t.photoMediaId} size={32} caption={`${t.title ?? c.title} · ${fmtFull(t.observedAt)}`} />
                         <div className="min-w-0 flex-1">
                           <div className="truncate font-medium">
                             {t.title ?? <em className="opacity-60">(no title)</em>}
@@ -184,7 +196,7 @@ export function ChatInfoPage() {
                             )}
                           </div>
                           <div className="text-xs text-zinc-500">
-                            {i === 0 ? 'First seen' : prev?.title !== t.title ? 'Renamed, seen' : photoChanged ? 'New photo, seen' : 'Seen'} {fmtFull(t.observedAt)} · {t.source}
+                            {what} {fmtFull(t.observedAt)} · {t.source}
                           </div>
                         </div>
                       </li>
@@ -192,22 +204,33 @@ export function ChatInfoPage() {
                   })}
                 </ol>
               )}
-              {info.renames.length > 0 && (
+              {announced.length > 0 && (
                 <div>
-                  <div className="mb-1 text-xs font-medium text-zinc-500">Renames announced in the chat</div>
+                  <div className="mb-1 text-xs font-medium text-zinc-500">Changes announced in the chat</div>
                   <ul className="space-y-2 text-sm">
-                    {info.renames.map((r, i) => (
-                      <li key={i}>
-                        <div className="text-xs text-zinc-500">{fmtFull(r.date * 1000)}</div>
-                        <div>
-                          {r.by ? (
-                            <Link to={`/people/${r.by.userId}`} className="font-medium hover:underline">
-                              {r.by.displayName}
-                            </Link>
-                          ) : (
-                            'Someone'
-                          )}{' '}
-                          renamed it to <span className="font-medium">“{r.title}”</span>
+                    {announced.map((r, i) => (
+                      <li key={i} className="flex items-center gap-3">
+                        {r.kind === 'photo' && !r.removed && <IconThumb id={c.chatId} name={c.title} mediaId={r.photoMediaId} size={32} caption={`${c.title} · ${fmtFull(r.date * 1000)}`} />}
+                        <div className="min-w-0 flex-1">
+                          <div className="text-xs text-zinc-500">{fmtFull(r.date * 1000)}</div>
+                          <div>
+                            {r.by ? (
+                              <Link to={`/people/${r.by.userId}`} className="font-medium hover:underline">
+                                {r.by.displayName}
+                              </Link>
+                            ) : (
+                              'Someone'
+                            )}{' '}
+                            {r.kind === 'title' ? (
+                              <>
+                                renamed it to <span className="font-medium">“{r.title}”</span>
+                              </>
+                            ) : r.removed ? (
+                              'removed the icon'
+                            ) : (
+                              'changed the icon'
+                            )}
+                          </div>
                         </div>
                       </li>
                     ))}
