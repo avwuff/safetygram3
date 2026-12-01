@@ -1,12 +1,73 @@
 # Safetygram 3
 
-A self-hosted archive for your Telegram account. Safetygram signs in like Telegram Desktop does (through tdlib) and:
+A self-hosted archive for your Telegram account. Safetygram signs in like Telegram Desktop does (through tdlib), logs everything as it happens, and never forgets: deleted messages, edited-away text, wiped chats and deleted accounts all stay readable in a web UI.
 
-- **Logs every conversation continuously** and gives you a web UI to browse and search it, including edits (all versions are kept) and media.
-- **Never forgets deleted messages.** When a message, or a whole chat, is deleted on Telegram, Safetygram marks it as deleted but keeps it readable.
-- **Alerts you when a chat is deleted** ("delete for both sides"), including chats wiped while Safetygram was offline.
-- **Alerts you when someone deletes their Telegram account.** Their last known name, username and phone number are kept, so you don't just see "Deleted Account".
-- Supports **multiple Telegram accounts**, with media rules per chat type and per chat.
+![A chat in Safetygram: a photo, an edited message (yellow), a deleted message (red), and calls](docs/screenshots/chat.png)
+
+## Features
+
+**Archive and browse**
+- **Continuous logging** of every chat, group and channel you choose, for **several Telegram accounts** at once.
+- **A chat view like Telegram's.** It shows photos, videos, voice notes, files, stickers, polls, locations, rich messages and replies. Photos open in a viewer with a download button.
+- **Calls are logged:** who called, whether it was answered, missed, declined or busy, and how long it lasted. Group calls and video chats are logged too.
+- **Full-text search** across everything, including deleted messages and text that was later edited away. You can also search inside one chat, jump to a date, and filter a group down to one person's messages.
+- **Chat list** filtered by people, groups or channels, or by chats that were wiped on Telegram. Back and Forward return you to where you were.
+
+**Never lose anything**
+- **Deleted messages stay**, marked in red with when they were deleted. They are also collected on their own **Deleted** page.
+- **Every edit is kept.** Edited messages turn yellow, and a click shows each earlier version with its date, including a photo the edit replaced.
+- **Wiped chats** ("delete for both sides") are detected live, and also when the wipe happened while Safetygram was offline. The messages remain readable.
+- **Deleted accounts** keep their last known name, username, phone number and photo, so you don't just see "Deleted Account".
+
+**People and chats**
+- **People page.** It lists everyone, people you have private chats with (counting each private chat's messages), or deleted accounts. Sort by recent activity, message count or name.
+- **Person page.** It shows every chat you share with someone, and their profile history: names, usernames, phone numbers, bios and **profile photo changes**, each with dates.
+- **Group and channel info pages.** These show message, deletion and edit stats, a timeline with messages per year, the **name and icon history** with who changed them, and every member seen with their message count.
+- **Clean-up tools:**
+  - merge a person recorded more than once, or two copies of a chat;
+  - rename chats and people;
+  - match deleted accounts to their old names;
+  - clear imported data.
+
+**Alerts**
+- **Where they go:** a Telegram bot, an ntfy topic or a webhook.
+- **What they cover:** wiped chats, deleted messages (instantly or as an hourly summary), deleted accounts, and name or username changes.
+
+**Media and storage**
+- **Media rules per chat type**, which any single chat can override:
+  - which kinds of media to save;
+  - a size cap;
+  - how long to keep media.
+
+  Media from deleted messages, wiped chats and deleted accounts is kept forever.
+- **Content-addressed media store.** The same file seen in many chats is stored once.
+- **Tools:**
+  - repair attachments whose files went missing;
+  - **find unused media** (records and files nothing uses any more) and delete it;
+  - **permanently delete a chat** and its media, protected by your password.
+
+**Importing:** Telegram Desktop exports (JSON and HTML) and older Safetygram backups (v1 SQLite, v2 MongoDB). Imports merge with what's already logged instead of creating duplicates.
+
+**Looks:** two themes, a bold **Memphis** look and a quieter **Classic** one. Both have light and dark modes and work on phones.
+
+## Screenshots
+
+These come from the [demo archive](demo/README.md), so every person in them is made up. Regenerate them with `pnpm demo:screenshots`.
+
+| | |
+|---|---|
+| ![Overview: counts of messages, chats, deleted messages and chats, people, deleted accounts and media, and recent alerts](docs/screenshots/overview.png) | ![Edit history popup showing the original text and the edit, with dates](docs/screenshots/edit-history.png) |
+| **Overview:** what's logged, and recent alerts | **Edit history:** every version of an edited message |
+| ![Group info page: stats, timeline, name and icon history, members](docs/screenshots/group-info.png) | ![A person's page: their chats and profile history with photos](docs/screenshots/person.png) |
+| **Group info:** stats, timeline, name and icon history, members | **Person:** chats and profile history |
+| ![People page on the Private chats tab, sorted by most messages](docs/screenshots/people.png) | ![Deleted messages page](docs/screenshots/deleted.png) |
+| **People:** private chats, sorted by message count | **Deleted messages:** newest deletions first |
+| ![Alerts page](docs/screenshots/alerts.png) | ![Search results, including a deleted message](docs/screenshots/search.png) |
+| **Alerts:** wiped chats, deleted accounts, name changes | **Search:** finds deleted and edited-away text too |
+
+The Classic theme, in dark mode:
+
+![The same chat in the Classic theme, dark mode](docs/screenshots/chat-classic-dark.png)
 
 The design is in [docs/PLAN.md](docs/PLAN.md).
 
@@ -93,6 +154,7 @@ pnpm dev:server                 # API on http://127.0.0.1:40490 (node --watch, T
 pnpm dev:web                    # UI on http://127.0.0.1:5173, proxies /api and /media
 pnpm test                       # server test suite (vitest)
 pnpm typecheck
+pnpm demo                       # the UI on a copy of the made-up demo archive (see demo/README.md)
 ```
 
 Layout:
@@ -100,18 +162,24 @@ Layout:
 - `apps/server`: Fastify API, tdlib client, ingestion/merge engine, detectors, media store. SQL migrations are in `apps/server/migrations`.
 - `apps/web`: React 19 + Vite + Tailwind UI.
 - `packages/shared`: settings schemas and API types shared by both.
+- `demo`: the demo archive (made-up data), with scripts to run it and take the README screenshots.
 
 ## Status
 
 Done:
 
-- Live logging, edit history and deletion tracking
+- Live logging, edit history (text and replaced media) and deletion tracking
 - Chat-wipe detection, live and offline
 - Deleted-account detection and alerts
-- Media policies and retention
+- Calls: initiator, outcome and duration, live and from imports
+- Profile and group photo history
+- Media policies and retention, media repair, unused-media clean-up
 - Full-text search
-- Web UI, alerts, multiple accounts
+- People, person and group/channel info pages; merging people and chats
+- Permanently deleting a chat, password-protected
+- Web UI with Memphis and Classic themes, alerts, multiple accounts
 - On-demand history backfill per chat
 - Importers for Telegram Desktop exports (JSON and HTML), Safetygram v2 (MongoDB dump or live URI) and v1 (SQLite), with deduplication, resume and progress
+- A demo archive of made-up data for screenshots and tests (`pnpm demo`)
 
 Planned: an optional check of imported history against live Telegram (marking messages deleted before logging began), import dry runs and a CLI.

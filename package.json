@@ -11,6 +11,9 @@
     "dev:web": "pnpm --filter @safetygram/web dev",
     "build": "pnpm --filter @safetygram/web build",
     "typecheck": "pnpm -r typecheck",
-    "test": "pnpm -r test"
+    "test": "pnpm -r test",
+    "demo": "node demo/start.ts",
+    "demo:seed": "node demo/seed.ts",
+    "demo:screenshots": "node demo/screenshots.ts"
   }
 }
