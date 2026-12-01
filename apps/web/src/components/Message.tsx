@@ -1,10 +1,11 @@
 import type { MediaDTO, MediaRepairOneDTO, MessageDTO, MessageVersionDTO } from '@safetygram/shared'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { CircleCheck, CircleMinus, Download, FileText, History, MapPin, Phone, Reply, Share2, Trash2, UserRound } from 'lucide-react'
+import { CircleCheck, CircleMinus, Download, FileText, History, MapPin, Reply, Share2, Trash2, UserRound, Video } from 'lucide-react'
 import { type CSSProperties, Fragment, type ReactNode, useState } from 'react'
 import { Link } from 'react-router'
 import { api } from '../lib/api'
 import { DELETED_HOW, fmtBytes, fmtDuration, fmtFull, fmtTime } from '../lib/format'
+import { CallView, callOf, callSummary, videoChatText } from './Call'
 import { IconThumb } from './IconThumb'
 import { downloadUrl, PhotoViewer } from './MediaViewer'
 import { RichMessage } from './RichMessage'
@@ -209,11 +210,7 @@ function Extra({ msg }: { msg: MessageDTO }) {
         </div>
       )
     case 'call':
-      return (
-        <div className="flex items-center gap-2 text-sm opacity-80">
-          <Phone className="size-4" /> {e.video ? 'Video call' : 'Call'} {e.duration ? `· ${fmtDuration(Number(e.duration))}` : '· missed/declined'}
-        </div>
-      )
+      return <CallView msg={msg} />
     case 'expired_media':
       return <div className="text-sm italic opacity-70">Self-destructing media (expired before it could be saved)</div>
     case 'other':
@@ -301,6 +298,15 @@ export function MessageBubble({ msg, showSender, isGroup, avatars = false }: { m
       </div>
     )
   }
+  if (msg.kind === 'call' && callOf(msg).scope === 'video_chat') {
+    return (
+      <div className="flex justify-center py-1">
+        <span className={cx('m-service inline-flex items-center gap-1.5 rounded-full bg-black/10 px-3 py-0.5 text-xs text-zinc-700 dark:bg-white/10 dark:text-zinc-300', deleted && 'line-through')}>
+          <Video className="size-3.5 shrink-0" /> {msg.sender?.displayName ?? msg.senderChatTitle ?? 'Someone'} {videoChatText(callOf(msg))}
+        </span>
+      </div>
+    )
+  }
   // Stickers never show their text (an export's emoji), so they never get a bubble either.
   const bare = msg.kind === 'sticker' || (msg.kind === 'video_note' && !msg.text)
   const senderName = msg.sender?.displayName ?? msg.senderChatTitle ?? 'Unknown'
@@ -375,7 +381,7 @@ export function MessageBubble({ msg, showSender, isGroup, avatars = false }: { m
           </div>
         )}
         <Extra msg={msg} />
-        {msg.text && msg.kind !== 'sticker' && msg.kind !== 'rich' && (
+        {msg.text && msg.kind !== 'sticker' && msg.kind !== 'rich' && msg.kind !== 'call' && (
           <div className="break-words whitespace-pre-wrap">
             <Linkified text={msg.text} />
           </div>
@@ -413,7 +419,13 @@ export function MessageLine({ msg, chatTitle, snippet }: { msg: MessageDTO; chat
         <span className="ml-auto shrink-0">{fmtFull(msg.date * 1000)}</span>
       </div>
       <div className="mt-0.5 line-clamp-3 text-sm">
-        {snippet ? <Highlighted text={snippet} /> : msg.text || <span className="italic opacity-60">[{msg.kind}]</span>}
+        {snippet ? (
+          <Highlighted text={snippet} />
+        ) : msg.kind === 'call' ? (
+          <span className="opacity-80">{callSummary(msg)}</span>
+        ) : (
+          msg.text || <span className="italic opacity-60">[{msg.kind}]</span>
+        )}
       </div>
       <div className="mt-1 flex gap-1.5">
         {msg.deletedAt && (

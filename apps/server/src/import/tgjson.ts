@@ -1,6 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
-import type { ChatKind, ForwardDTO } from '@safetygram/shared'
+import type { CallExtra, ChatKind, ForwardDTO } from '@safetygram/shared'
+import { groupCall, privateCall, videoChat } from '../ingest/calls.ts'
 import type { ChatRecord, MediaRef, MessageRecord } from '../ingest/types.ts'
 import { basicGroupIdToChatId, channelIdToChatId, serverToTdMessageId } from '../util.ts'
 import { selectJson, type JsonPath } from './jsonstream.ts'
@@ -103,8 +104,32 @@ const ACTIONS: Record<string, (m: J, actor: string) => string> = {
   screenshot_taken: (_m, a) => `${a} took a screenshot`,
   set_messages_ttl: (m, a) => `${a} set messages to auto-delete after ${num(m.period_seconds) ?? 0} s`,
   contact_signup: (_m, a) => `${a} joined Telegram`,
-  group_call: (_m, a) => `${a} started a voice chat`,
   edit_chat_theme: (_m, a) => `${a} changed the chat theme`,
+}
+
+/**
+ * Call service actions: "phone_call" (duration_seconds, discard_reason: missed,
+ * busy, disconnect, hangup), "group_call" (a video chat; with a duration once
+ * it ended), "group_call_scheduled", "invite_to_group_call", "conference_call".
+ */
+export function exportCall(action: string, m: J): CallExtra | null {
+  const duration = m.duration_seconds ?? m.duration
+  const ids = (v: unknown): number[] =>
+    Array.isArray(v) ? v.map((x) => (typeof x === 'object' && x ? parsePeerId((x as J).id ?? (x as J).user_id)?.userId : parsePeerId(x)?.userId)).filter((x): x is number => !!x) : []
+  switch (action) {
+    case 'phone_call':
+      return privateCall({ video: m.is_video === true || m.video === true, duration, reason: m.discard_reason })
+    case 'conference_call':
+      return groupCall({ video: m.is_video === true, duration, missed: m.is_missed === true || m.was_missed === true, active: m.is_active === true })
+    case 'group_call':
+      return videoChat(num(duration) ? 'ended' : 'started', { duration })
+    case 'group_call_scheduled':
+      return videoChat('scheduled', { scheduledFor: num(m.schedule_date_unixtime) ?? num(m.schedule_date) })
+    case 'invite_to_group_call':
+      return videoChat('invited', { invitedUserIds: ids(m.members_ids ?? m.member_ids) })
+    default:
+      return null
+  }
 }
 
 const list = (v: unknown): string => (Array.isArray(v) ? v.map((x) => String(x ?? 'someone')).join(', ') : 'someone')
@@ -136,10 +161,12 @@ export function convertExportMessage(m: J, chatId: number, selfId: number | null
 
   if (m.type === 'service') {
     const action = str(m.action) ?? 'unknown'
-    if (action === 'phone_call' || action === 'group_call') {
+    const call = exportCall(action, m)
+    if (call) {
       kind = 'call'
       text = null
-      extra = { duration: num(m.duration_seconds), reason: str(m.discard_reason), action }
+      extra = { ...call }
+      versionless = true
     } else {
       kind = 'service'
       const actor = fromName ?? 'Someone'
