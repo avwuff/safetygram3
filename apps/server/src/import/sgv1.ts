@@ -2,6 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import type { ChatKind, ForwardDTO } from '@safetygram/shared'
 import Database from 'better-sqlite3'
+import { privateCall } from '../ingest/calls.ts'
 import type { ChatRecord, MediaRef, MessageRecord, UserPatch } from '../ingest/types.ts'
 import { basicGroupIdToChatId, channelIdToChatId } from '../util.ts'
 import { findSqlite } from './detect.ts'
@@ -100,6 +101,8 @@ export function decodeV1Content(type: unknown, content: unknown, file: (remoteId
       return { kind: 'voice', text: null, media: [], extra: null }
     case 'ukn': {
       const td = typeof c === 'string' ? c : null
+      // v1 noted only that a call happened.
+      if (td === 'messageCall') return { kind: 'call', text: null, media: [], extra: { ...privateCall({}) } }
       return { kind: (td && TD_TYPE_KIND[td]) || 'other', text: null, media: [], extra: td ? { type: td } : null }
     }
     default:

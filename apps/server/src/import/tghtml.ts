@@ -2,6 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import type { ChatKind, ForwardDTO } from '@safetygram/shared'
 import { type HTMLElement, parse } from 'node-html-parser'
+import { callFromExportStatus } from '../ingest/calls.ts'
 import type { MediaRef, MessageRecord } from '../ingest/types.ts'
 import { normalizeName, serverToTdMessageId } from '../util.ts'
 import { type MessageSample, matchChatByMessages } from './chat-match.ts'
@@ -178,7 +179,12 @@ export function parseHtmlPage(html: string, baseDir: string, prevFrom: string | 
       const k = box ? mediaKindOf(box) ?? (box.querySelector('.media') ? mediaKindOf(box.querySelector('.media')!) : null) : null
       if (k) {
         kind = k
-        if (['contact', 'location', 'poll', 'call', 'other'].includes(k)) {
+        if (k === 'call') {
+          // "Outgoing call (42 seconds)": what is known goes in extra; a call has no text (as from any other source).
+          const callBox = wrap.querySelector('.media_call') ?? wrap
+          extra = { ...callFromExportStatus(richText(callBox.querySelector('.status')) ?? richText(callBox.querySelector('.description')), /video/.test(callBox.classList.toString())) }
+          text = null
+        } else if (['contact', 'location', 'poll', 'other'].includes(k)) {
           const desc = richText(wrap.querySelector('.description')) ?? richText(wrap.querySelector('.title'))
           if (!text) text = desc
           extra = { type: k }
@@ -423,7 +429,7 @@ export async function openTgHtml(target: ImportTarget): Promise<ImportReader> {
               forward,
               extra: m.extra,
               media: m.media,
-              versionless: m.service,
+              versionless: m.service || m.kind === 'call',
               // Senders are inferred from names and avatars: let a re-import correct them.
               reattribute: true,
             }
