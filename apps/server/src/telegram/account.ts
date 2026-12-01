@@ -637,6 +637,7 @@ export class AccountRuntime {
             break
           }
           for (const m of msgs) {
+            if ((status.state as BackfillStatus['state']) === 'cancelled') break // e.g. the chat was deleted while this page was on its way
             const rec = normalizeMessage(m)
             const res = this.svc.merge.upsertMessage(this.id, this.sourceId, rec)
             this.svc.media.handleMessageMedia({ accountId: this.id, chatId, chatKind: kind, messageKind: rec.kind }, res.mediaIds)
@@ -699,6 +700,12 @@ export class AccountRuntime {
   cancelBackfill(chatId: number): void {
     const s = this.backfills.get(chatId)
     if (s?.state === 'running') s.state = 'cancelled'
+  }
+
+  /** Stop a running history download and forget its status (the chat is being deleted). */
+  dropBackfill(chatId: number): void {
+    this.cancelBackfill(chatId)
+    this.backfills.delete(chatId)
   }
 }
 
