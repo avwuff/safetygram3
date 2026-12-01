@@ -226,12 +226,13 @@ export async function buildServer({ svc, accounts, imports = new ImportManager(s
         kind: z.string().optional(),
         q: z.string().optional(),
         logged: flag,
+        wiped: flag,
         limit: optInt,
         offset: optInt,
       })
       .parse(req.query)
     const kinds = qs.kind?.split(',').filter((k): k is (typeof CHAT_KINDS)[number] => (CHAT_KINDS as readonly string[]).includes(k))
-    return q.chats({ accountId: qs.account, kinds, q: qs.q, loggedOnly: qs.logged, limit: qs.limit, offset: qs.offset })
+    return q.chats({ accountId: qs.account, kinds, q: qs.q, loggedOnly: qs.logged, wipedOnly: qs.wiped, limit: qs.limit, offset: qs.offset })
   })
 
   app.get('/api/chats/:account/:chat', async (req) => {

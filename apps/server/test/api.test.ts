@@ -133,6 +133,9 @@ describe('Queries', () => {
     }
     expect(qs.chats({ q: 'nobody' })).toEqual([])
     expect(qs.users({ q: 'nobody' })).toEqual([])
+    // Only chats wiped on Telegram.
+    s.db.prepare('UPDATE chats SET wiped_at = 1 WHERE chat_id = 78').run()
+    expect(qs.chats({ wipedOnly: true }).map((c) => c.chatId)).toEqual([78])
   })
 
   it('people sort by messages, name and how many records were merged in', () => {

@@ -46,17 +46,26 @@ export function ChatsPage() {
 
 function ChatList({ selected }: { selected: { accountId: number; chatId: number } | null }) {
   const { accountId, accounts } = useAppState()
-  // Kept with the history entry, so Back finds the list as it was.
-  const [view, setView] = useHistoryState<{ q: string; kind: KindFilter; logged: boolean }>('chats', { q: '', kind: 'all', logged: true })
+  // Kept with the history entry, so Back finds the list as it was. `/chats?wiped=1` opens on the wiped chats.
+  const [sp] = useSearchParams()
+  const startWiped = sp.get('wiped') === '1'
+  const [view, setView] = useHistoryState<{ q: string; kind: KindFilter; logged: boolean; wiped?: boolean }>('chats', {
+    q: '',
+    kind: 'all',
+    logged: !startWiped,
+    wiped: startWiped,
+  })
   const { q, kind, logged } = view
+  const wiped = !!view.wiped
+  const setWiped = (v: boolean) => setView({ ...view, wiped: v })
   const setQ = (v: string) => setView({ ...view, q: v })
   const setKind = (v: KindFilter) => setView({ ...view, kind: v })
   const setLogged = (v: boolean) => setView({ ...view, logged: v })
   // Loaded a page at a time as the list is scrolled.
   const chats = useInfiniteQuery({
-    queryKey: ['chats', accountId, q, kind, logged],
+    queryKey: ['chats', accountId, q, kind, logged, wiped],
     initialPageParam: 0,
-    queryFn: ({ pageParam }) => api.get<ChatDTO[]>(`/api/chats${qs({ account: accountId, q, kind: KIND_PARAM[kind], logged, limit: CHAT_PAGE, offset: pageParam })}`),
+    queryFn: ({ pageParam }) => api.get<ChatDTO[]>(`/api/chats${qs({ account: accountId, q, kind: KIND_PARAM[kind], logged, wiped, limit: CHAT_PAGE, offset: pageParam })}`),
     getNextPageParam: (last, all) => (last.length < CHAT_PAGE ? undefined : all.length * CHAT_PAGE),
     placeholderData: (prev) => prev,
   })
@@ -109,12 +118,16 @@ function ChatList({ selected }: { selected: { accountId: number; chatId: number 
           <input type="checkbox" checked={logged} onChange={(e) => setLogged(e.target.checked)} className="rounded" />
           Only chats with logged messages
         </label>
+        <label className="flex items-center gap-2 text-xs text-zinc-500">
+          <input type="checkbox" checked={wiped} onChange={(e) => setWiped(e.target.checked)} className="rounded" />
+          Only chats that were wiped on Telegram
+        </label>
       </div>
       <div ref={parentRef} className="min-h-0 flex-1 overflow-y-auto">
         {chats.isPending ? (
           <Loading />
         ) : list.length === 0 ? (
-          <Empty title="No chats">{logged ? 'Nothing logged yet for this filter.' : 'No chats match.'}</Empty>
+          <Empty title="No chats">{wiped ? 'No chats have been wiped.' : logged ? 'Nothing logged yet for this filter.' : 'No chats match.'}</Empty>
         ) : (
           <div style={{ height: virt.getTotalSize(), position: 'relative' }}>
             {items.map((v) => {
