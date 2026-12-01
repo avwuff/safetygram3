@@ -1,5 +1,6 @@
-import type { ChatKind, ForwardDTO } from '@safetygram/shared'
+import type { CallExtra, ChatKind, ForwardDTO } from '@safetygram/shared'
 import type * as Td from 'tdlib-types'
+import { groupCall, privateCall, videoChat } from '../ingest/calls.ts'
 import { richMessage } from './rich.ts'
 import type { ChatRecord, MediaRef, MessageRecord, UserPatch, UserType } from '../ingest/types.ts'
 
@@ -22,6 +23,19 @@ export function fileRef(file: Td.file | undefined | null, kind: string, role: Me
 const compact = <T>(xs: (T | null | undefined)[]): T[] => xs.filter((x): x is T => x !== null && x !== undefined)
 
 const ft = (t: Td.formattedText | undefined | null): string | null => (t?.text ? t.text : null)
+
+/** Calls carry no text: what there is to know is in `extra` (and the same call from another source then matches). */
+const call = (extra: CallExtra): ContentParts => ({ kind: 'call', text: null, media: [], extra: { ...extra } })
+
+/** tdlib content types stored as calls (older rows may hold them as 'other'). */
+export const CALL_CONTENT_TYPES = [
+  'messageCall',
+  'messageGroupCall',
+  'messageVideoChatScheduled',
+  'messageVideoChatStarted',
+  'messageVideoChatEnded',
+  'messageInviteVideoChatParticipants',
+]
 
 export interface ContentParts {
   kind: string
@@ -186,7 +200,25 @@ export function contentParts(content: Td.MessageContent): ContentParts {
     case 'messageDice':
       return { kind: 'dice', text: content.emoji, media: [], extra: { value: content.value } }
     case 'messageCall':
-      return { kind: 'call', text: null, media: [], extra: { duration: content.duration, video: content.is_video, reason: content.discard_reason._ } }
+      return call(privateCall({ video: content.is_video, duration: content.duration, reason: content.discard_reason?._ }))
+    case 'messageGroupCall':
+      return call(
+        groupCall({
+          video: content.is_video,
+          duration: content.duration,
+          missed: content.was_missed,
+          active: content.is_active,
+          participantIds: compact((content.other_participant_ids ?? []).map((s) => (s._ === 'messageSenderUser' ? s.user_id : null))),
+        }),
+      )
+    case 'messageVideoChatScheduled':
+      return call(videoChat('scheduled', { scheduledFor: content.start_date || null }))
+    case 'messageVideoChatStarted':
+      return call(videoChat('started'))
+    case 'messageVideoChatEnded':
+      return call(videoChat('ended', { duration: content.duration }))
+    case 'messageInviteVideoChatParticipants':
+      return call(videoChat('invited', { invitedUserIds: content.user_ids ?? [] }))
     case 'messageExpiredPhoto':
     case 'messageExpiredVideo':
     case 'messageExpiredVideoNote':

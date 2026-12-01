@@ -197,6 +197,8 @@ function modernize(c: Record<string, unknown>): Td.MessageContent {
     if (s.sticker && (s.sticker as Record<string, unknown>)._ === 'remoteFile') s.sticker = { _: 'file', id: 0, size: 0, remote: s.sticker, local: {} }
     if (!s.format) s.format = { _: s.is_animated ? 'stickerFormatTgs' : 'stickerFormatWebp' }
   }
+  // Voice chats were renamed video chats (tdlib 1.8).
+  if (typeof c._ === 'string' && /^message(Invite)?VoiceChat/.test(c._)) c._ = c._.replace('VoiceChat', 'VideoChat')
   return c as unknown as Td.MessageContent
 }
 

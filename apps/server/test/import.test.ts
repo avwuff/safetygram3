@@ -125,7 +125,8 @@ describe('Telegram JSON export', () => {
     expect(msg(2002, 1)).toMatchObject({ text: 'Hello Alice', sender_user_id: 2002, is_outgoing: 0, date: 1609495200 })
     expect(msg(2002, 2)).toMatchObject({ text: 'Hi Bob!', is_outgoing: 1, edited_at: 1609495500, reply_to_message_id: td(1) })
     expect(JSON.parse(String(msg(2002, 6)!.forward_json))).toMatchObject({ name: 'Carol Channel' })
-    expect(msg(2002, 7)).toMatchObject({ kind: 'call' })
+    expect(msg(2002, 7)).toMatchObject({ kind: 'call', is_outgoing: 1 })
+    expect(JSON.parse(String(msg(2002, 7)!.extra_json))).toMatchObject({ scope: 'private', outcome: 'answered', duration: 42 })
     expect(msg(2002, 5)).toMatchObject({ kind: 'sticker', text: '😀' })
     expect(msg(-1_000_000_005_005, 100)).toMatchObject({ sender_chat_id: -1_000_000_005_005 })
 

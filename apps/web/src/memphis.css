@@ -714,6 +714,26 @@
   color: var(--m-text);
   font-weight: 600;
 }
+/* Calls: the round icon outlined like the bubbles, in the theme's green / red. */
+:root[data-theme='memphis'] .m-call-ok,
+:root[data-theme='memphis'] .m-call-fail,
+:root[data-theme='memphis'] .m-call-unknown {
+  border: 2px solid var(--m-line);
+  color: var(--m-ink);
+  box-shadow: 2px 2px 0 var(--m-line);
+}
+:root[data-theme='memphis'] .m-call-ok {
+  background: var(--m-lime);
+}
+:root[data-theme='memphis'] .m-call-fail {
+  background: var(--m-red);
+}
+:root[data-theme='memphis'] .m-call-unknown {
+  background: var(--m-lilac);
+}
+:root[data-theme='memphis'] .m-call {
+  font-weight: 600;
+}
 :root[data-theme='memphis'] .m-line:hover {
   background: var(--m-yellow-soft);
 }
