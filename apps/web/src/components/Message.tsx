@@ -5,6 +5,7 @@ import { type CSSProperties, Fragment, type ReactNode, useState } from 'react'
 import { Link } from 'react-router'
 import { api } from '../lib/api'
 import { DELETED_HOW, fmtBytes, fmtDuration, fmtFull, fmtTime } from '../lib/format'
+import { IconThumb } from './IconThumb'
 import { downloadUrl, PhotoViewer } from './MediaViewer'
 import { RichMessage } from './RichMessage'
 import { Avatar, Badge, Button, cx, ErrorBox, Modal, Spinner } from './ui'
@@ -289,8 +290,11 @@ export function MessageBubble({ msg, showSender, isGroup, avatars = false }: { m
   const edited = msg.editCount > 0
   const own = msg.isOutgoing
   if (msg.kind === 'service') {
+    // "changed the group photo": the new photo beside the notice.
+    const photo = msg.media.find((m) => m.role === 'main' && m.kind === 'chat_photo' && m.url)
     return (
-      <div className="flex justify-center py-1">
+      <div className="flex items-center justify-center gap-2 py-1">
+        {photo && <IconThumb id={msg.chatId} name={msg.text ?? ''} mediaId={photo.id} size={28} caption={msg.text} />}
         <span className={cx('m-service rounded-full bg-black/10 px-3 py-0.5 text-xs text-zinc-700 dark:bg-white/10 dark:text-zinc-300', deleted && 'line-through')}>
           {msg.sender?.displayName ?? msg.senderChatTitle ?? 'Someone'} {msg.text}
         </span>

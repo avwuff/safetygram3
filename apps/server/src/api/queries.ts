@@ -54,6 +54,10 @@ export function parseCursor(c: string | undefined): [number, number] | null {
 }
 const cursorOf = (a: number, b: number) => `${a}:${b}`
 
+/** Service message types announcing a new or removed group photo (tdlib names, then Telegram export actions). */
+const PHOTO_SET_TYPES = ['messageChatChangePhoto', 'edit_group_photo']
+const PHOTO_CHANGE_TYPES = [...PHOTO_SET_TYPES, 'messageChatDeletePhoto', 'delete_group_photo']
+
 /** Read-side queries backing the HTTP API. */
 
 /**
@@ -336,7 +340,7 @@ export class Queries {
     )
     const withMedia = one<{ n: number }>(
       `SELECT count(DISTINCT mm.message_rowid) AS n FROM messages m JOIN message_media mm ON mm.message_rowid = m.id AND mm.role = 'main'
-       WHERE m.account_id = ? AND m.chat_id = ?`,
+       WHERE m.account_id = ? AND m.chat_id = ? AND m.kind <> 'service'`,
     ).n
     const kinds = all<{ kind: string; count: number }>(
       'SELECT kind, count(*) AS count FROM messages WHERE account_id = ? AND chat_id = ? GROUP BY kind ORDER BY count DESC',
@@ -360,6 +364,14 @@ export class Queries {
       `SELECT date, text, extra_json, sender_user_id FROM messages WHERE account_id = ? AND chat_id = ? AND kind = 'service'
          AND json_extract(extra_json, '$.type') = 'messageChatChangeTitle' ORDER BY date`,
     )
+    // "changed the group photo" messages (live, Telegram exports, Safetygram v2), with the new photo when it was kept.
+    const photoRows = all<{ id: number; date: number; type: string; sender_user_id: number | null; media_id: number | null }>(
+      `SELECT m.id, m.date, json_extract(m.extra_json, '$.type') AS type, m.sender_user_id,
+         (SELECT mm.media_id FROM message_media mm JOIN media md ON md.id = mm.media_id WHERE mm.message_rowid = m.id AND mm.role = 'main'
+          ORDER BY md.state = 'stored' DESC, mm.media_id LIMIT 1) AS media_id
+       FROM messages m WHERE m.account_id = ? AND m.chat_id = ? AND m.kind = 'service'
+         AND json_extract(m.extra_json, '$.type') IN (${PHOTO_CHANGE_TYPES.map((t) => `'${t}'`).join(', ')}) ORDER BY m.date, m.id`,
+    )
     const service = one<{ joins: number | null; leaves: number | null }>(
       `SELECT sum(json_extract(extra_json, '$.type') IN ('messageChatAddMembers', 'messageChatJoinByLink', 'messageChatJoinByRequest')) AS joins,
               sum(json_extract(extra_json, '$.type') = 'messageChatDeleteMember') AS leaves
@@ -372,7 +384,10 @@ export class Queries {
        GROUP BY sender_user_id ORDER BY n DESC, sender_user_id LIMIT ?`,
       memberLimit,
     )
-    const people = this.dir.identities([...memberRows.map((r) => r.id), ...renameRows.flatMap((r) => (r.sender_user_id ? [r.sender_user_id] : []))])
+    const people = this.dir.identities([
+      ...memberRows.map((r) => r.id),
+      ...[...renameRows, ...photoRows].flatMap((r) => (r.sender_user_id ? [r.sender_user_id] : [])),
+    ])
     const sources = all<{ kind: string; label: string | null; messages: number }>(
       `SELECT s.kind, s.label, count(*) AS messages FROM messages m JOIN message_sources ms ON ms.message_rowid = m.id JOIN sources s ON s.id = ms.source_id
        WHERE m.account_id = ? AND m.chat_id = ? GROUP BY s.id ORDER BY messages DESC`,
@@ -391,6 +406,12 @@ export class Queries {
         const title = extra.title ?? /"(.*)"$/.exec(r.text ?? '')?.[1] ?? r.text ?? ''
         return { date: r.date, title, by: r.sender_user_id ? (people.get(r.sender_user_id) ?? null) : null }
       }),
+      photoChanges: photoRows.map((r) => ({
+        date: r.date,
+        removed: !PHOTO_SET_TYPES.includes(r.type),
+        photoMediaId: r.media_id,
+        by: r.sender_user_id ? (people.get(r.sender_user_id) ?? null) : null,
+      })),
       members: memberRows.flatMap((r) => {
         const person = people.get(r.id)
         return person ? [{ person, messages: r.n, deleted: r.del, firstAt: r.first, lastAt: r.last, isOwner: r.id === owner }] : []

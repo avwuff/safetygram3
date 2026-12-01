@@ -131,6 +131,22 @@ export function attributeSenders(title: string, senders: Map<string, Set<string>
   return { owners: new Set(), peers, rule: null }
 }
 
+/**
+ * A "changed group photo" service message links the new photo (in a userpic
+ * box); "removed group photo" has none. Typed like the JSON export's actions so
+ * the chat's icon history finds them.
+ */
+function servicePhoto(el: HTMLElement, text: string | null, baseDir: string): { media: MediaRef[]; extra: Record<string, unknown> | null } {
+  const href = el.querySelector('.userpic_wrap a[href]')?.getAttribute('href') ?? null
+  if (href && !/^https?:/i.test(href) && /\.(jpe?g|png|webp)$/i.test(href)) {
+    return { media: [{ role: 'main', kind: 'chat_photo', localPath: resolveExportFile(baseDir, href), mime: 'image/jpeg' }], extra: { type: 'edit_group_photo' } }
+  }
+  if (text && /\b(removed|deleted) (the )?(group|channel) photo\b|\b(group|channel) photo (was )?removed\b/i.test(text)) return { media: [], extra: { type: 'delete_group_photo' } }
+  // Changed, but the export left the file out.
+  if (text && /\b(changed|updated) (the )?(group|channel) photo\b|\b(group|channel) photo (was )?(changed|updated)\b/i.test(text)) return { media: [], extra: { type: 'edit_group_photo' } }
+  return { media: [], extra: null }
+}
+
 /** Parse one messages*.html page. `prevFrom` carries the sender across pages for joined messages. */
 export function parseHtmlPage(html: string, baseDir: string, prevFrom: string | null = null): { title: string | null; messages: HtmlMessage[]; lastFrom: string | null } {
   const root = parse(html, { blockTextElements: { script: false, style: false } })
@@ -145,7 +161,7 @@ export function parseHtmlPage(html: string, baseDir: string, prevFrom: string | 
     if (serverId <= 0) continue // date separators
     if (has(el, 'service')) {
       const text = richText(el.querySelector('.body.details') ?? el.querySelector('.body'))
-      out.push({ serverId, service: true, from: null, pic: null, date: lastDate, text, kind: 'service', media: [], replyTo: null, forwardedFrom: null, extra: null })
+      out.push({ serverId, service: true, from: null, pic: null, date: lastDate, text, kind: 'service', replyTo: null, forwardedFrom: null, ...servicePhoto(el, text, baseDir) })
       continue
     }
     const body = child(el, 'body')

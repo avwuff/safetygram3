@@ -146,6 +146,10 @@ export function convertExportMessage(m: J, chatId: number, selfId: number | null
       text = ACTIONS[action]?.(m, actor) ?? `${actor}: ${action.replace(/_/g, ' ')}`
       extra = { type: action }
       versionless = true
+      // The new group photo: kept for the chat's icon history.
+      if (action === 'edit_group_photo' && m.photo !== undefined) {
+        ref('main', 'chat_photo', m.photo, { width: num(m.width), height: num(m.height), size: num(m.photo_file_size), mime: 'image/jpeg' })
+      }
     }
   } else if (m.photo !== undefined) {
     kind = 'photo'
