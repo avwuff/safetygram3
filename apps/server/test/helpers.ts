@@ -22,6 +22,18 @@ export function testDb(): DB {
   return db
 }
 
+/**
+ * A private copy of the demo archive (demo/snapshot: made-up people, chats,
+ * media, edits, deletions, calls and alerts; see demo/README.md), with pending
+ * migrations applied. Its media folder is copied too.
+ */
+export function demoDb(): { db: DB; dataDir: string; mediaDir: string } {
+  const snapshot = path.resolve(import.meta.dirname, '../../../demo/snapshot')
+  const dataDir = tempDir('sg-demo-')
+  fs.cpSync(snapshot, dataDir, { recursive: true })
+  return { db: openDb(path.join(dataDir, 'safetygram.db'), { mmapMb: 0 }), dataDir, mediaDir: path.join(dataDir, 'media') }
+}
+
 export function importSource(db: DB, accountId = 1, kind = 'tg_export_json'): number {
   return Number(
     db.prepare("INSERT INTO sources (account_id, kind, label, state) VALUES (?, ?, 'test import', 'running')").run(accountId, kind).lastInsertRowid,

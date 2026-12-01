@@ -58,19 +58,26 @@ export function SearchPage() {
           </Button>
         </div>
         <div className="flex flex-wrap items-center gap-2 text-sm">
-          <Select value={kind} onChange={(e) => set({ kind: e.target.value })} className="w-auto">
-            <option value="">Any type</option>
-            <option value="text">Text</option>
-            <option value="photo">Photos</option>
-            <option value="video">Videos</option>
-            <option value="voice">Voice</option>
-            <option value="document">Files</option>
-            <option value="sticker">Stickers</option>
-            <option value="location">Locations</option>
-          </Select>
-          <Input type="date" value={from} onChange={(e) => set({ from: e.target.value })} className="w-auto" aria-label="From date" />
+          {/* Fields are full width; these boxes size them. */}
+          <div className="w-40">
+            <Select value={kind} onChange={(e) => set({ kind: e.target.value })}>
+              <option value="">Any type</option>
+              <option value="text">Text</option>
+              <option value="photo">Photos</option>
+              <option value="video">Videos</option>
+              <option value="voice">Voice</option>
+              <option value="document">Files</option>
+              <option value="sticker">Stickers</option>
+              <option value="location">Locations</option>
+            </Select>
+          </div>
+          <div className="w-44">
+            <Input type="date" value={from} onChange={(e) => set({ from: e.target.value })} aria-label="From date" />
+          </div>
           <span className="text-zinc-400">–</span>
-          <Input type="date" value={to} onChange={(e) => set({ to: e.target.value })} className="w-auto" aria-label="To date" />
+          <div className="w-44">
+            <Input type="date" value={to} onChange={(e) => set({ to: e.target.value })} aria-label="To date" />
+          </div>
           <label className="ml-1 flex items-center gap-2">
             <input type="checkbox" checked={deleted} onChange={(e) => set({ deleted: e.target.checked ? '1' : '' })} />
             Deleted only
