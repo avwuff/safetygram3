@@ -3,6 +3,7 @@ import { ArchiveRestore, Bell, Gauge, LogOut, Menu, MessagesSquare, Search, Sett
 import { useLayoutEffect, useRef, useState } from 'react'
 import { Link, NavLink, Outlet, useLocation, useNavigationType } from 'react-router'
 import { api } from '../lib/api'
+import { isFresh } from '../lib/memory'
 import { useAppState } from '../lib/state'
 import { useTheme } from '../lib/theme'
 import { cx } from './ui'
@@ -57,6 +58,8 @@ export function Layout() {
         <NavLink
           key={to}
           to={to}
+          // The page's default view, not wherever it was left.
+          state={{ fresh: true }}
           end={end}
           onClick={() => setOpen(false)}
           data-c={i % 6}
@@ -84,12 +87,15 @@ export function Layout() {
   // The chat view fills the window; a chat's info page is an ordinary page.
   const fullBleed = loc.pathname.startsWith('/chats') && !loc.pathname.endsWith('/info')
 
-  // A new page starts at the top; Back and Forward leave it to the page to put its place back.
+  // A new page (or a sidebar click) starts at the top; Back and Forward leave it to the page to put its place back.
   const mainRef = useRef<HTMLElement>(null)
   const navType = useNavigationType()
+  const lastPath = useRef(loc.pathname)
   useLayoutEffect(() => {
-    if (navType !== 'POP' && mainRef.current) mainRef.current.scrollTop = 0
-  }, [loc.pathname, navType])
+    const moved = lastPath.current !== loc.pathname
+    lastPath.current = loc.pathname
+    if (navType !== 'POP' && (moved || isFresh(loc.state)) && mainRef.current) mainRef.current.scrollTop = 0
+  }, [loc.key, loc.pathname, loc.state, navType])
 
   return (
     <div className="flex h-full">
