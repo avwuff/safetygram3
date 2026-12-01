@@ -65,9 +65,9 @@ These come from the [demo archive](demo/README.md), so every person in them is m
 | ![Alerts page](docs/screenshots/alerts.png) | ![Search results, including a deleted message](docs/screenshots/search.png) |
 | **Alerts:** wiped chats, deleted accounts, name changes | **Search:** finds deleted and edited-away text too |
 
-The Classic theme, in dark mode:
+The screenshots above use the Memphis theme in dark mode. Here is the same chat in the Classic theme, in light mode:
 
-![The same chat in the Classic theme, dark mode](docs/screenshots/chat-classic-dark.png)
+![The same chat in the Classic theme, light mode](docs/screenshots/chat-classic.png)
 
 The design is in [docs/PLAN.md](docs/PLAN.md).
 
