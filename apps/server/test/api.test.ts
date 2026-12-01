@@ -319,8 +319,22 @@ describe('HTTP API', () => {
   it('throttles wrong current passwords when changing the password', async () => {
     const change = () =>
       app.inject({ method: 'POST', url: '/api/password', payload: { current: 'wrong', next: 'whatever long' }, headers: { cookie }, remoteAddress: '10.0.0.11' })
-    expect((await change()).statusCode).toBe(401)
+    // 403: a 401 would make the web app think it was signed out.
+    expect((await change()).statusCode).toBe(403)
     expect((await change()).statusCode).toBe(429)
+  })
+
+  it('refuses a malformed paging cursor with 400, not a crash', async () => {
+    for (const url of [`/api/chats/1/${CHAT}/messages?after=nope`, `/api/chats/1/${CHAT}/messages?before=1:x`, '/api/search?q=line&cursor=x', '/api/deleted?cursor=1'])
+      expect((await app.inject({ url, headers: { cookie } })).statusCode, url).toBe(400)
+  })
+
+  it('finds short words in text that was edited away', async () => {
+    const live = svc.merge.liveSource(1)
+    const r = svc.merge.upsertMessage(1, live, { chatId: CHAT, messageId: serverToTdMessageId(500), date: 1_700_100_000, isOutgoing: true, kind: 'text', text: 'ok zq', media: [] })
+    svc.merge.applyEdit(1, live, { chatId: CHAT, messageId: serverToTdMessageId(500), date: 1_700_100_000, editDate: 1_700_100_100, isOutgoing: true, kind: 'text', text: 'all fine', media: [] })
+    const hits = (await app.inject({ url: '/api/search?q=zq', headers: { cookie } })).json().hits as { message: { rowid: number } }[]
+    expect(hits.map((h) => h.message.rowid)).toEqual([r.rowid])
   })
 
   it('serves media of other types as a download, never as itself', async () => {
@@ -389,5 +403,64 @@ describe('HTTP API', () => {
     expect(svc.settings.getGlobal().policies.group.logMessages).toBe(true)
     s.policies.group.media.kinds = ['not-a-kind']
     expect((await app.inject({ method: 'PUT', url: '/api/settings', headers: { cookie }, payload: s })).statusCode).toBe(400)
+  })
+})
+
+describe('HTTP API: sessions and live streams', () => {
+  const signIn = async (app: FastifyInstance) =>
+    String((await app.inject({ method: 'POST', url: '/api/login', payload: { password: 'long enough pw' } })).headers['set-cookie']).split(';')[0]!
+  async function server() {
+    const svc = testServices()
+    const app = await buildServer({ svc, accounts: new AccountManager(svc) })
+    const res = await app.inject({ method: 'POST', url: '/api/setup', payload: { password: 'long enough pw' } })
+    const cookie = String(res.headers['set-cookie']).split(';')[0]!
+    const base = await app.listen({ host: '127.0.0.1', port: 0 })
+    /** Open a live stream; `ended` settles when the server ends it. */
+    const stream = async (c: string) => {
+      const r = await fetch(`${base}/api/stream`, { headers: { cookie: c } })
+      expect(r.status).toBe(200)
+      const reader = r.body!.getReader()
+      await reader.read() // the opening "retry:" line
+      const ended = (async () => {
+        for (;;) if ((await reader.read()).done) return 'ended'
+      })().catch(() => 'ended')
+      return { ended }
+    }
+    return { app, cookie, stream }
+  }
+  const within = <T>(p: Promise<T>, ms = 2000) => Promise.race([p, new Promise<'still open'>((r) => setTimeout(() => r('still open'), ms))])
+
+  it('changing the password keeps this browser signed in with a new session and signs out the rest', async () => {
+    const { app, cookie } = await server()
+    const other = await signIn(app)
+    const res = await app.inject({ method: 'POST', url: '/api/password', headers: { cookie }, payload: { current: 'long enough pw', next: 'a new password' } })
+    expect(res.statusCode).toBe(200)
+    const fresh = String(res.headers['set-cookie']).split(';')[0]!
+    expect(fresh).not.toBe(cookie)
+    expect((await app.inject({ url: '/api/settings', headers: { cookie: fresh } })).statusCode).toBe(200)
+    expect((await app.inject({ url: '/api/settings', headers: { cookie } })).statusCode).toBe(401)
+    expect((await app.inject({ url: '/api/settings', headers: { cookie: other } })).statusCode).toBe(401)
+    await app.close()
+  })
+
+  it('logging out ends that session’s live streams, and only those', async () => {
+    const { app, cookie, stream } = await server()
+    const other = await signIn(app)
+    const mine = await stream(cookie)
+    const theirs = await stream(other)
+    await app.inject({ method: 'POST', url: '/api/logout', headers: { cookie } })
+    expect(await within(mine.ended)).toBe('ended')
+    expect(await within(theirs.ended, 300)).toBe('still open')
+    await app.close()
+  })
+
+  it('changing the password ends every open live stream', async () => {
+    const { app, cookie, stream } = await server()
+    const other = await stream(await signIn(app))
+    const mine = await stream(cookie)
+    await app.inject({ method: 'POST', url: '/api/password', headers: { cookie }, payload: { current: 'long enough pw', next: 'a new password' } })
+    expect(await within(mine.ended)).toBe('ended')
+    expect(await within(other.ended)).toBe('ended')
+    await app.close()
   })
 })
