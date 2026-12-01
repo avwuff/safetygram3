@@ -90,6 +90,8 @@ export interface OrphanMediaItemDTO {
   state: string | null
   /** Whether deleting it frees a file on disk. */
   hasFile: boolean
+  /** Records: own = a file on disk only unused records use (freed); shared = its file is also used by a record that stays (kept); none = no file (never downloaded). */
+  file?: 'own' | 'shared' | 'none'
   /** When it was saved (records) or last written (files), unix ms. */
   seenAt: number | null
 }
@@ -102,13 +104,16 @@ export interface OrphanMediaGroupDTO {
 }
 
 export interface OrphanMediaDTO {
-  /** Media records nothing refers to; `files` of them have a file on disk only they use (`bytes`). */
-  rows: OrphanMediaGroupDTO & { files: number }
+  /**
+   * Media records nothing refers to. `files` files on disk (`bytes`) are used only by them and are freed;
+   * `shared` records point at a file a record in use also has (only the record goes); `noFile` records never had a file.
+   */
+  rows: OrphanMediaGroupDTO & { files: number; shared: number; noFile: number }
   /** Files in the media folder no media record points at. */
   stray: OrphanMediaGroupDTO
   /** Partial copies left in the media folder by interrupted saves. */
   partial: OrphanMediaGroupDTO
-  /** Unreferenced media whose file may still arrive (not offered for deletion). */
+  /** Unreferenced media not yet downloaded or decided on (left alone; they have no file). */
   inProgress: number
 }
 
