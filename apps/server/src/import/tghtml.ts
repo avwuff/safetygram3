@@ -286,7 +286,7 @@ export async function openTgHtml(target: ImportTarget): Promise<ImportReader> {
       const db = ctx.db
       const selfId = ctx.accountUserId
       const selfName = ctx.accountName
-      if (!selfId || !selfName) ctx.warn('The account is not logged in, so your own messages cannot be recognized in an HTML export')
+      if (!selfId || !selfName) ctx.warn('The account is not signed in, so your own messages cannot be recognized in an HTML export')
       let matchedByMessages = 0
       let matchedBySharedMessages = 0
       const index = new NameIndex(db, ctx.accountId)
@@ -330,7 +330,7 @@ export async function openTgHtml(target: ImportTarget): Promise<ImportReader> {
         const who = attributeSenders(name, names, selfName)
         for (const n of names.keys()) if (n !== name && ownerNames.has(normalizeName(n))) who.owners.add(n)
         const others = [...names.keys()].filter((n) => !who.owners.has(n))
-        if (who.owners.size === 0 && names.has(name) && names.size > 1) ctx.warn(`Could not tell your own messages in «${name}» from the others'`)
+        if (who.owners.size === 0 && names.has(name) && names.size > 1) ctx.warn(`Could not tell your own messages in «${name}» apart from other people's`)
         yield { t: 'phase', phase: `Chat: ${name}`, total: null }
 
         // Which chat is this? One already known that has the same messages, else
@@ -369,7 +369,7 @@ export async function openTgHtml(target: ImportTarget): Promise<ImportReader> {
           chatId = groupMatch.found.chat_id
           kind = groupMatch.found.kind
         } else {
-          if ((looksPrivate ? privateMatch : groupMatch).ambiguous) ctx.warn(`Several known chats are called «${name}»; imported it as a separate chat`)
+          if ((looksPrivate ? privateMatch : groupMatch).ambiguous) ctx.warn(`Several known chats are named «${name}». Imported it as a separate chat.`)
           if (looksPrivate) {
             peerUserId = syntheticUserId(key)
             chatId = peerUserId
@@ -454,10 +454,10 @@ export async function openTgHtml(target: ImportTarget): Promise<ImportReader> {
         }
       }
       if (matchedByMessages) {
-        ctx.warn(`${matchedByMessages} chat(s) were matched to known chats by an earlier name and the messages they share`)
+        ctx.warn(`${matchedByMessages} chat(s) matched to known chats by an earlier name and shared messages`)
       }
       if (matchedBySharedMessages) {
-        ctx.warn(`${matchedBySharedMessages} personal chat(s) were put with a known person because most of their messages were already in the archive, though the names differ`)
+        ctx.warn(`${matchedBySharedMessages} personal chat(s) with a different name were matched to a known person because most of their messages were already in the archive`)
       }
     },
   }

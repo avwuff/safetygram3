@@ -97,7 +97,7 @@ describe('HTML export: chats with deleted accounts', () => {
     const { svc, importsDir, run, chatCount } = setup()
     await run(writeJson(importsDir, 'ChatExport_a', 3003, [1, 2, 3, 4]))
     const job = await run(writeHtml(importsDir, 'DataExport_2021-02-01', [{ title: 'Deleted Account', ids: [1, 2, 3, 4, 5] }]))
-    expect(job.progress!.warnings.join(' ')).toMatch(/put with a known person/)
+    expect(job.progress!.warnings.join(' ')).toMatch(/matched to a known person/)
     expect(chatCount(3003)).toBe(5)
     expect((svc.db.prepare('SELECT count(*) AS n FROM chats').get() as { n: number }).n).toBe(1)
   })

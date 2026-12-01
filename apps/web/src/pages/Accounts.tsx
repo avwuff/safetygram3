@@ -30,7 +30,7 @@ function deliveryText(d: CodeDelivery, phone: string): ReactNode {
     case 'TelegramMessage':
       return (
         <>
-          Telegram sent the code <b>as a message inside the Telegram app</b> on your other devices (phone or desktop), not by SMS. Look for a chat from{' '}
+          Telegram sent the code <b>as a message in the Telegram app</b> on your other devices (phone or desktop), not by SMS. Look for a chat from{' '}
           <b>Telegram</b> (blue check mark) in your chat list.
         </>
       )
@@ -41,7 +41,7 @@ function deliveryText(d: CodeDelivery, phone: string): ReactNode {
     case 'SmsPhrase':
       return <>Telegram sent an SMS to {phone} with a phrase{d.firstLetters ? ` starting with “${d.firstLetters}”` : ''}. Enter that phrase.</>
     case 'Call':
-      return <>Telegram is calling {phone} and will read the code out.</>
+      return <>Telegram is calling {phone} to read out the code.</>
     case 'FlashCall':
     case 'MissedCall':
       return (
@@ -64,7 +64,7 @@ function deliveryText(d: CodeDelivery, phone: string): ReactNode {
     default:
       return (
         <>
-          Telegram chose a delivery method ({d.type}) that only works in the official mobile apps. Click <b>Resend code</b> to get it another way, or use a QR code.
+          Telegram sent the code by a method ({d.type}) that only works in the official mobile apps. Click <b>Resend code</b> to get it another way, or use a QR code.
         </>
       )
   }
@@ -345,7 +345,7 @@ function AccountCard({ account }: { account: AccountDTO }) {
       </Modal>
       <Modal open={confirmLogout} onClose={() => setConfirmLogout(false)} title="Sign out of Telegram?">
         <p className="text-sm">
-          Safetygram stops logging this account and ends its Telegram session. Everything already logged stays in the archive. You can sign in again later.
+          Signing out stops logging this account and ends its Telegram session. Logged messages stay in the archive. You can sign in again later.
         </p>
         <div className="mt-5 flex justify-end gap-2">
           <Button onClick={() => setConfirmLogout(false)}>Cancel</Button>
@@ -375,7 +375,7 @@ export function AccountsPage() {
     <>
       <PageHeader
         title="Telegram accounts"
-        subtitle="Each account is a separate Telegram session, like another linked device."
+        subtitle="Each account is a separate Telegram session, shown in Telegram as a linked device."
         actions={
           <Button variant="primary" onClick={() => setAdding(true)}>
             <Plus className="size-4" /> Add account
@@ -385,7 +385,7 @@ export function AccountsPage() {
       {accounts.length === 0 ? (
         <Card>
           <Empty icon={<UserRound className="size-8" />} title="No accounts yet">
-            Add your Telegram account to start logging. Safetygram signs in like Telegram Desktop does, and shows up under Settings → Devices.
+            Add a Telegram account to start logging. Safetygram signs in as a linked device, listed in Telegram under Settings → Devices.
           </Empty>
         </Card>
       ) : (
@@ -403,7 +403,7 @@ export function AccountsPage() {
           }}
           className="space-y-4"
         >
-          <Field label="Label" hint="Just for you, e.g. “Personal” or “Work”.">
+          <Field label="Label" hint="Shown only in Safetygram, e.g. “Personal” or “Work”.">
             <Input autoFocus value={label} onChange={(e) => setLabel(e.target.value)} placeholder="My account" maxLength={60} />
           </Field>
           <ErrorBox error={create.error} />

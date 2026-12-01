@@ -211,7 +211,7 @@ export class ImportManager {
 
   /** Start (or resume) an import. Resolves once the job is running. */
   async start(req: StartImport): Promise<ImportJobDTO> {
-    if (this.current || this.starting) throw new ImportConflictError('Another import is running; wait for it to finish or cancel it')
+    if (this.current || this.starting) throw new ImportConflictError('Another import is running. Wait for it to finish or cancel it.')
     this.starting = true
     try {
       return await this.open(req)
@@ -237,14 +237,14 @@ export class ImportManager {
       const abs = path.resolve(root, req.path)
       if (!fs.existsSync(abs)) throw new ImportFormatError(`Not found: ${req.path}`)
       const real = fs.realpathSync(abs)
-      if (!isInside(root, real)) throw new ImportFormatError('Backups must be inside the imports directory')
+      if (!isInside(root, real)) throw new ImportFormatError('Backups must be in the imports folder')
       target.path = real
       relPath = path.relative(root, real).split(path.sep).join('/') || '.'
     } else {
-      throw new ImportFormatError('Give a path or a mongodb:// URI')
+      throw new ImportFormatError('Enter a path or a mongodb:// URI')
     }
     const format = req.format ?? (target.uri ? 'sg_v2' : detectFormat(target.path!))
-    if (!format || !IMPORT_FORMATS.includes(format)) throw new ImportFormatError('Could not recognize this backup; choose its format explicitly')
+    if (!format || !IMPORT_FORMATS.includes(format)) throw new ImportFormatError('Backup format not recognized. Choose the format manually.')
 
     const tmpProbe = path.join(this.tmpRoot(), `job-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`)
     fs.mkdirSync(tmpProbe, { recursive: true })
@@ -547,10 +547,10 @@ export class ImportManager {
         c.deletions += r.marked
         if (r.marked) {
           progress.warnings.push(
-            `${r.marked} message${r.marked === 1 ? ' that an earlier backup has is' : 's that earlier backups have are'} missing from this one, so ${r.marked === 1 ? 'it was' : 'they were'} marked deleted`,
+            `${r.marked} message${r.marked === 1 ? '' : 's'} from earlier backups ${r.marked === 1 ? 'is' : 'are'} missing from this backup and ${r.marked === 1 ? 'was' : 'were'} marked deleted`,
           )
         }
-        if (r.cleared) progress.warnings.push(`${r.cleared} message(s) thought deleted are in this backup again, so they are no longer marked deleted`)
+        if (r.cleared) progress.warnings.push(`${r.cleared} message(s) marked deleted are in this backup and are no longer marked deleted`)
         if (r.marked || r.cleared) db.prepare('UPDATE sources SET progress_json = ? WHERE id = ?').run(JSON.stringify(progress), id)
       } catch (e) {
         this.log.warn({ id, err: errMessage(e) }, 'could not compare this backup with earlier ones')

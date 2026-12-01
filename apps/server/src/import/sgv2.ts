@@ -116,7 +116,7 @@ class DumpSource implements V2Source {
     if (want && ((this.seen.get(key)?.size ?? 0) < want.chunks || fs.statSync(p).size !== want.length)) {
       if (!this.warnedIncomplete) {
         this.warnedIncomplete = true
-        ctx?.warn('Some media in this backup are incomplete (chunks missing from the dump); they were skipped')
+        ctx?.warn('Some media files in this backup are incomplete (chunks missing from the dump) and were skipped')
       }
       return null
     }
@@ -256,7 +256,7 @@ export async function openSgV2(target: ImportTarget): Promise<ImportReader> {
     src = d
     fingerprint = await filesFingerprint('sg_v2', d.files())
     label = `Safetygram v2 dump: ${path.basename(dir)}`
-  } else throw new ImportFormatError('Give a mongodump folder or a mongodb:// URI')
+  } else throw new ImportFormatError('Enter a mongodump folder or a mongodb:// URI')
 
   return {
     format: 'sg_v2',

@@ -107,7 +107,7 @@ export class Consolidator {
   renameChat(accountId: number, chatId: number, name: string | null): void {
     const c = this.chat(accountId, this.merge.chatId(accountId, chatId))
     if (!c) throw new ConsolidateError('Chat not found')
-    if (PERSONAL.has(c.kind)) throw new ConsolidateError('A personal chat shows its person’s name: rename the person instead')
+    if (PERSONAL.has(c.kind)) throw new ConsolidateError('Personal chats use the person’s name. Rename the person instead.')
     const clean = name?.replace(/\s+/g, ' ').trim() || null
     if (clean && clean.length > 128) throw new ConsolidateError('Name is too long')
     this.db.prepare('UPDATE chats SET custom_title = ? WHERE account_id = ? AND chat_id = ?').run(clean, accountId, c.chat_id)
@@ -191,7 +191,7 @@ export class Consolidator {
     const owner = this.ownerOf(accountId)
     const ids = [...new Set(userIds.map((u) => this.merge.userId(u)))].filter((u) => u !== owner)
     if (!ids.length) return { messages: 0, merged: 0, personal: false }
-    if (c.peer_user_id !== null && ids.includes(c.peer_user_id)) throw new ConsolidateError('That is the other person in this chat; they can’t also be you')
+    if (c.peer_user_id !== null && ids.includes(c.peer_user_id)) throw new ConsolidateError('That is the other person in this chat and cannot also be you')
     const r = tx(this.db, () => {
       let messages = 0
       const rows = this.db.prepare('SELECT id, date, text, kind FROM messages WHERE account_id = ? AND chat_id = ? AND sender_user_id = ?')
@@ -467,7 +467,7 @@ export class Consolidator {
       fixed = true
     } else if (sa !== sb) {
       keep = sa ? cb : ca
-      reason = 'it has a real Telegram chat id (the other one was made up by an import)'
+      reason = 'it has a Telegram chat ID (the other chat’s ID was created by an import)'
     } else {
       keep = (ca.last_message_at ?? 0) >= (cb.last_message_at ?? 0) ? ca : cb
       reason = 'it has the most recent messages'

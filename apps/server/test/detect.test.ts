@@ -45,11 +45,11 @@ describe('WipeDetector', () => {
     expect(svc.merge.chatCounts(1, CHAT)).toEqual({ total: 5, alive: 0 })
     const ev = svc.events.list({})
     expect(ev.map((e) => e.kind)).toEqual(['chat_wiped'])
-    expect(ev[0]!.title).toBe('🚨 Chat deleted: Alex Smith')
+    expect(ev[0]!.title).toBe('🚨 Chat wiped: Alex Smith')
     await vi.runAllTimersAsync()
     await flush()
     expect(svc.sent).toHaveLength(1)
-    expect(JSON.parse(svc.sent[0]!.body).text).toContain('5 messages preserved')
+    expect(JSON.parse(svc.sent[0]!.body).text).toContain('5 messages kept')
   })
 
   it('last message gone but history not empty => ordinary deletion, no wipe', async () => {
@@ -126,7 +126,7 @@ describe('AccountWatcher (deleted accounts)', () => {
     expect(ev!.detail).toMatchObject({ username: 'alexs', phone: '15550001', messages: 5 })
     const text = JSON.parse(svc.sent[0]!.body).text as string
     expect(text).toContain('@alexs')
-    expect(text).toContain('5 messages logged')
+    expect(text).toContain('Logged messages: 5')
     // identity preserved for display
     expect(svc.dir.chatTitle(1, CHAT)).toBe('Alex Smith (deleted account)')
   })

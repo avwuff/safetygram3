@@ -97,7 +97,7 @@ export async function buildServer({ svc, accounts, imports = new ImportManager(s
     req.log.warn({ host: req.headers.host }, 'request for an unknown host name refused')
     return reply
       .code(421)
-      .send({ error: `Safetygram doesn't answer to "${req.headers.host ?? ''}". Set Settings → Alerts → public URL to it, or add it to SAFETYGRAM_ALLOWED_HOSTS.` })
+      .send({ error: `Host name "${req.headers.host ?? ''}" is not allowed. Set it as the public URL in Settings → Alerts, or add it to SAFETYGRAM_ALLOWED_HOSTS.` })
   })
 
   // ---- security headers for the app (media responses replace the CSP with a stricter one)
@@ -171,7 +171,7 @@ export async function buildServer({ svc, accounts, imports = new ImportManager(s
   app.post('/api/login', async (req, reply) => {
     const body = z.object({ password: z.string() }).parse(req.body)
     const wait = auth.retryAfter(req.ip)
-    if (wait) return reply.code(429).header('retry-after', wait).send({ error: `Too many attempts, try again in ${wait}s` })
+    if (wait) return reply.code(429).header('retry-after', wait).send({ error: `Too many attempts. Try again in ${wait}s.` })
     if (!(await auth.checkPassword(body.password, req.ip))) {
       svc.events.record({ accountId: 0, kind: 'login_failed', detail: { ip: req.ip, userAgent: req.headers['user-agent'] } })
       return reply.code(401).send({ error: 'Wrong password' })
@@ -190,7 +190,7 @@ export async function buildServer({ svc, accounts, imports = new ImportManager(s
   app.post('/api/password', async (req, reply) => {
     const body = z.object({ current: z.string(), next: z.string().min(8) }).parse(req.body)
     const wait = auth.retryAfter(req.ip)
-    if (wait) return reply.code(429).header('retry-after', wait).send({ error: `Too many attempts, try again in ${wait}s` })
+    if (wait) return reply.code(429).header('retry-after', wait).send({ error: `Too many attempts. Try again in ${wait}s.` })
     if (!(await auth.checkPassword(body.current, req.ip))) throw new HttpError(401, 'Current password is wrong')
     await auth.setPassword(body.next)
     return { ok: true }
@@ -375,7 +375,7 @@ export async function buildServer({ svc, accounts, imports = new ImportManager(s
     const p = z.object({ account: id, chat: id }).parse(req.params)
     const b = z.object({ password: z.string() }).parse(req.body)
     const wait = auth.retryAfter(req.ip)
-    if (wait) return reply.code(429).header('retry-after', wait).send({ error: `Too many attempts, try again in ${wait}s` })
+    if (wait) return reply.code(429).header('retry-after', wait).send({ error: `Too many attempts. Try again in ${wait}s.` })
     if (!(await auth.checkPassword(b.password, req.ip))) return reply.code(403).send({ error: 'Wrong password' })
     const chatId = chatDeleter.plan(p.account, p.chat).chatId // 400 if there is no such chat, before touching anything
     // Stop a history download first, so it doesn't bring messages back.
