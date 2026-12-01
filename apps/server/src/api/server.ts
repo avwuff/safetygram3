@@ -14,6 +14,8 @@ import {
   type MarkOwnerResultDTO,
   type MediaRepairDTO,
   type MediaRepairOneDTO,
+  type OrphanMediaDeleteDTO,
+  type OrphanMediaDTO,
   type SessionDTO,
   type StreamEvent,
 } from '@safetygram/shared'
@@ -23,6 +25,7 @@ import { ImportConflictError, ImportManager } from '../import/manager.ts'
 import { ConsolidateError, Consolidator } from '../ingest/consolidate.ts'
 import { PeopleTools } from '../ingest/people-tools.ts'
 import { MediaLocator, NotLinkedError } from '../media/locate.ts'
+import { deleteOrphanMedia, scanOrphanMedia } from '../media/orphans.ts'
 import { MediaStore } from '../media/store.ts'
 import { ImportFormatError } from '../import/types.ts'
 import type { Services } from '../services.ts'
@@ -63,7 +66,8 @@ export async function buildServer({ svc, accounts, imports = new ImportManager(s
   const q = new Queries(svc.db, svc.dir, svc.settings)
   const consolidate = new Consolidator(svc.db, svc.merge)
   const peopleTools = new PeopleTools(svc.db, consolidate)
-  const locator = new MediaLocator({ db: svc.db, store: new MediaStore(svc.cfg.mediaDir), media: svc.media, dir: svc.dir, importsDir: svc.cfg.importsDir })
+  const mediaStore = new MediaStore(svc.cfg.mediaDir)
+  const locator = new MediaLocator({ db: svc.db, store: mediaStore, media: svc.media, dir: svc.dir, importsDir: svc.cfg.importsDir })
   const authTimer = setInterval(() => auth.purgeExpired(), 3_600_000)
   authTimer.unref()
   app.addHook('onClose', async () => clearInterval(authTimer))
@@ -421,6 +425,27 @@ export async function buildServer({ svc, accounts, imports = new ImportManager(s
     const b = z.object({ dryRun: z.boolean().optional() }).parse(req.body ?? {})
     const r = svc.media.repair({ dryRun: b.dryRun })
     if (!b.dryRun) req.log.info(r, 'media repaired')
+    return r
+  })
+
+  /** Media nothing uses: records nothing refers to, and files in the media folder no record points at. Changes nothing. */
+  let orphanJob: Promise<unknown> | null = null
+  const oneOrphanJob = async <T>(run: () => Promise<T>): Promise<T> => {
+    if (orphanJob) throw new HttpError(409, 'The media folder is already being checked or cleaned')
+    const p = run()
+    orphanJob = p
+    try {
+      return await p
+    } finally {
+      orphanJob = null
+    }
+  }
+  app.get('/api/tools/orphan-media', async (): Promise<OrphanMediaDTO> => oneOrphanJob(() => scanOrphanMedia(svc.db, mediaStore)))
+
+  /** Delete what the check finds (each item is checked again first: anything in use by then is kept). */
+  app.post('/api/tools/orphan-media/delete', async (req): Promise<OrphanMediaDeleteDTO> => {
+    const r = await oneOrphanJob(() => deleteOrphanMedia(svc.db, mediaStore))
+    req.log.info(r, 'deleted unused media')
     return r
   })
 
