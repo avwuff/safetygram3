@@ -54,9 +54,9 @@ export function DashboardPage() {
           <Stat c={0} label="Messages" value={fmtNum(s.messages)} to="/chats" />
           <Stat c={1} label="Chats" value={fmtNum(s.chats)} to="/chats" />
           <Stat c={2} label="Deleted messages" value={fmtNum(s.deletedMessages)} to="/deleted" />
-          <Stat c={3} label="Deleted chats" value={fmtNum(s.wipedChats)} to="/alerts" />
+          <Stat c={3} label="Deleted chats" value={fmtNum(s.wipedChats)} to="/chats?wiped=1" />
           <Stat c={4} label="People" value={fmtNum(s.users)} to="/people" />
-          <Stat c={5} label="Deleted accounts" value={fmtNum(s.deletedAccounts)} to="/people" />
+          <Stat c={5} label="Deleted accounts" value={fmtNum(s.deletedAccounts)} to="/people?tab=deleted" />
           <Stat c={6} label="Media saved" value={`${fmtNum(s.media.stored)} · ${fmtBytes(s.media.storedBytes)}`} />
           <Stat c={7} label="Database" value={fmtBytes(s.dbBytes)} />
         </div>

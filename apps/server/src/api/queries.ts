@@ -301,12 +301,14 @@ export class Queries {
 
   // ------------------------------------------------------------------ chats
 
-  chats(opts: { accountId?: number; kinds?: ChatKind[]; q?: string; loggedOnly?: boolean; limit?: number; offset?: number }): ChatDTO[] {
+  chats(opts: { accountId?: number; kinds?: ChatKind[]; q?: string; loggedOnly?: boolean; wipedOnly?: boolean; limit?: number; offset?: number }): ChatDTO[] {
     const where: string[] = []
     const args: unknown[] = []
     if (opts.accountId) (where.push('c.account_id = ?'), args.push(opts.accountId))
     if (opts.kinds?.length) (where.push(`c.kind IN (${opts.kinds.map(() => '?').join(',')})`), args.push(...opts.kinds))
     if (opts.loggedOnly) where.push('c.message_count > 0')
+    // Chats whose whole history was wiped on Telegram.
+    if (opts.wipedOnly) where.push('c.wiped_at IS NOT NULL')
     if (opts.q) {
       const like = `%${opts.q}%`
       where.push(`(c.title LIKE ? OR c.custom_title LIKE ? OR ${PERSON_NAME_MATCH('c.peer_user_id')})`)
