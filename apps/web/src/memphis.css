@@ -382,6 +382,23 @@
   font-weight: 600;
   box-shadow: 3px 3px 0 var(--m-line);
 }
+:root[data-theme='memphis'] .m-delete-summary {
+  border: 2px solid var(--m-line);
+  border-radius: 10px;
+  background: var(--m-red-soft);
+  box-shadow: 3px 3px 0 var(--m-line);
+}
+:root[data-theme='memphis'] .m-delete-summary li {
+  color: var(--m-text);
+}
+/* the "delete chat" trash button: a ghost button in red */
+:root[data-theme='memphis'] .m-btn-ghost.m-btn-delete {
+  color: var(--m-red);
+}
+:root[data-theme='memphis'] .m-btn-ghost.m-btn-delete:hover:not(:disabled) {
+  background: var(--m-red-soft);
+  color: var(--m-text);
+}
 :root[data-theme='memphis'] .m-callout {
   border: 2.5px solid var(--m-line);
   background: var(--m-yellow);
