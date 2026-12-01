@@ -4,6 +4,7 @@ import { ArrowDown, ArrowUp, Ghost, Merge, Search, Users } from 'lucide-react'
 import { useLayoutEffect, useRef } from 'react'
 import { Link, useParams, useSearchParams } from 'react-router'
 import { PersonActions } from '../components/Consolidate'
+import { IconThumb } from '../components/IconThumb'
 import { Avatar, Badge, Card, cx, Empty, Input, Loading, PageHeader, Select, Tabs } from '../components/ui'
 import { api, qs } from '../lib/api'
 import { fmtAgo, fmtFull, fmtNum, KIND_LABEL } from '../lib/format'
@@ -171,6 +172,22 @@ function SortHeader({
   )
 }
 
+/** A profile history row's photo, marked when it differs from the one the same account saw before. */
+function SnapshotPhoto({ u, i }: { u: UserDetailDTO; i: number }) {
+  const s = u.snapshots[i]!
+  // Snapshots are newest first; the one before this is the next older one from the same account.
+  const before = u.snapshots.slice(i + 1).find((o) => o.accountId === s.accountId && o.userType !== 'deleted')
+  const changed = before !== undefined && before.photoMediaId !== s.photoMediaId
+  const name = [s.firstName, s.lastName].filter(Boolean).join(' ') || u.identity.displayName
+  if (!s.photoMediaId) return changed ? <span className="text-xs whitespace-nowrap text-zinc-500">Icon removed</span> : <span>—</span>
+  return (
+    <div className="flex items-center gap-2">
+      <IconThumb id={u.identity.userId} name={name} mediaId={s.photoMediaId} size={28} caption={`${name} · ${fmtFull(s.observedAt)}`} />
+      {changed && <span className="text-xs whitespace-nowrap text-zinc-500">Icon changed</span>}
+    </div>
+  )
+}
+
 export function PersonPage() {
   const { id } = useParams()
   const res = useQuery({ queryKey: ['user', id], queryFn: () => api.get<UserDetailDTO>(`/api/users/${id}`) })
@@ -252,6 +269,7 @@ export function PersonPage() {
               <thead className="text-xs text-zinc-500">
                 <tr>
                   <th className="pr-4 pb-2 font-medium">Seen</th>
+                  <th className="pr-4 pb-2 font-medium">Photo</th>
                   <th className="pr-4 pb-2 font-medium">Name</th>
                   <th className="pr-4 pb-2 font-medium">Username</th>
                   <th className="pr-4 pb-2 font-medium">Phone</th>
@@ -259,15 +277,18 @@ export function PersonPage() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-zinc-100 dark:divide-zinc-800">
-                {u.snapshots.map((s) => (
+                {u.snapshots.map((s, i) => (
                   <tr key={`${s.accountId}:${s.observedAt}`} className="align-top">
                     <td className="py-2 pr-4 whitespace-nowrap text-zinc-500">{fmtFull(s.observedAt)}</td>
                     {s.userType === 'deleted' ? (
-                      <td colSpan={4} className="py-2 font-medium text-violet-700 dark:text-violet-300">
+                      <td colSpan={5} className="py-2 font-medium text-violet-700 dark:text-violet-300">
                         Account deleted
                       </td>
                     ) : (
                       <>
+                        <td className="py-2 pr-4">
+                          <SnapshotPhoto u={u} i={i} />
+                        </td>
                         <td className="py-2 pr-4">{[s.firstName, s.lastName].filter(Boolean).join(' ') || '—'}</td>
                         <td className="py-2 pr-4">{s.username ? `@${s.username}` : '—'}</td>
                         <td className="py-2 pr-4">{s.phone ? `+${s.phone}` : '—'}</td>

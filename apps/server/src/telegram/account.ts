@@ -326,6 +326,7 @@ export class AccountRuntime {
       case 'updateChatPhoto': {
         const rec = { chatId: u.chat_id, kind: this.kindOf(u.chat_id), photo: u.photo ? { role: 'main' as const, kind: 'chat_photo', tgUniqueId: u.photo.big.remote.unique_id, tgFileId: u.photo.big.id } : null }
         this.svc.merge.observeChat(this.id, this.sourceId, rec)
+        if (rec.photo) this.keepChatPhoto(u.chat_id, rec.kind)
         return
       }
       case 'updateNewMessage':
@@ -384,13 +385,16 @@ export class AccountRuntime {
     const rec = normalizeChat(chat, (uid) => this.botUsers.has(uid))
     this.chatKinds.set(chat.id, rec.kind)
     this.svc.merge.observeChat(this.id, this.sourceId, rec)
-    if (rec.photo && !PERSONAL.has(rec.kind)) {
-      const c = this.svc.db.prepare('SELECT photo_media_id, message_count FROM chats WHERE account_id = ? AND chat_id = ?').get(this.id, chat.id) as {
-        photo_media_id: number | null
-        message_count: number
-      }
-      if (c.photo_media_id) this.svc.media.handleIdentityPhoto(this.id, c.photo_media_id, c.message_count > 0)
-    }
+    if (rec.photo) this.keepChatPhoto(chat.id, rec.kind)
+  }
+
+  /** Fetch and pin a group's current photo, so its icon history keeps the picture (a new one arrives with updateChatPhoto). */
+  private keepChatPhoto(chatId: number, kind: ChatKind): void {
+    if (PERSONAL.has(kind)) return
+    const c = this.svc.db.prepare('SELECT photo_media_id, message_count FROM chats WHERE account_id = ? AND chat_id = ?').get(this.id, chatId) as
+      | { photo_media_id: number | null; message_count: number }
+      | undefined
+    if (c?.photo_media_id) this.svc.media.handleIdentityPhoto(this.id, c.photo_media_id, c.message_count > 0)
   }
 
   private kindOf(chatId: number): ChatKind {

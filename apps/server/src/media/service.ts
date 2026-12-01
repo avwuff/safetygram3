@@ -164,6 +164,11 @@ export class MediaService {
     for (const id of mediaIds) {
       const m = this.row(id)
       if (!m) continue
+      if (IDENTITY_KINDS.has(m.kind) && overrides.alwaysKeepProfilePhotos) {
+        // A "changed the group photo" message: the new icon is kept like any chat photo.
+        this.handleIdentityPhoto(ctx.accountId, id, true)
+        continue
+      }
       const decision = forced ? 'download' : this.decide(m, ctx.messageKind, policy)
       const purgeAfter = forced ? null : this.retentionPurgeAfter(policy.retentionDays)
       if (m.state === 'stored') {

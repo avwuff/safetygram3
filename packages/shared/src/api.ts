@@ -138,6 +138,11 @@ export interface ChatInfoDTO {
   titles: { observedAt: number; title: string | null; photoMediaId: number | null; source: string }[]
   /** "changed the title to …" messages in the chat: who renamed it and when. */
   renames: { date: number; title: string; by: IdentityDTO | null }[]
+  /**
+   * "changed/removed the group photo" messages in the chat, oldest first: when
+   * (unix seconds), who, and the new photo (null: removed, or not kept).
+   */
+  photoChanges: { date: number; removed: boolean; photoMediaId: number | null; by: IdentityDTO | null }[]
   /** Everyone seen sending messages here, most messages first. */
   members: { person: IdentityDTO; messages: number; deleted: number; firstAt: number; lastAt: number; isOwner: boolean }[]
   /** Members seen in total (`members` may be cut short). */
