@@ -1,3 +1,4 @@
+import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import type { FastifyInstance } from 'fastify'
@@ -188,6 +189,56 @@ describe('Queries', () => {
   })
 })
 
+/** As the browser sees it (line breaks are LF once parsed); the file has CRLF, as built on Windows. */
+const INLINE_SCRIPT = "\n  document.documentElement.dataset.theme = 'memphis'\n"
+const INLINE_SCRIPT_CRLF = INLINE_SCRIPT.replaceAll('\n', '\r\n')
+
+describe('HTTP API: limits across addresses and configured hosts', () => {
+  it('caps wrong passwords from all addresses together', async () => {
+    const svc = testServices()
+    const app = await buildServer({ svc, accounts: new AccountManager(svc) })
+    await app.inject({ method: 'POST', url: '/api/setup', payload: { password: 'long enough pw' } })
+    const login = (ip: string, password = 'wrong') => app.inject({ method: 'POST', url: '/api/login', payload: { password }, remoteAddress: ip })
+    for (let i = 0; i < 30; i++) expect((await login(`10.1.0.${i}`)).statusCode).toBe(401)
+    const next = await login('10.2.0.1', 'long enough pw')
+    expect(next.statusCode).toBe(429)
+    expect(Number(next.headers['retry-after'])).toBeGreaterThan(0)
+    await app.close()
+  })
+
+  it('answers to SAFETYGRAM_ALLOWED_HOSTS and the public URL', async () => {
+    const svc = testServices()
+    svc.cfg.allowedHosts = ['archive.lan']
+    const g = svc.settings.getGlobal()
+    svc.settings.setGlobal({ ...g, alerts: { ...g.alerts, publicUrl: 'https://Safetygram.Example.com/' } })
+    const app = await buildServer({ svc, accounts: new AccountManager(svc) })
+    for (const [host, code] of [
+      ['archive.lan:40490', 200],
+      ['safetygram.example.com', 200],
+      ['other.example.com', 421],
+    ] as const)
+      expect((await app.inject({ url: '/api/session', headers: { host } })).statusCode, host).toBe(code)
+    await app.close()
+  })
+
+  it('trusts X-Forwarded-For only from a configured proxy', async () => {
+    const svc = testServices()
+    svc.cfg.trustProxy = '10.9.0.1'
+    const app = await buildServer({ svc, accounts: new AccountManager(svc) })
+    await app.inject({ method: 'POST', url: '/api/setup', payload: { password: 'long enough pw' } })
+    const login = (remoteAddress: string, xff: string) =>
+      app.inject({ method: 'POST', url: '/api/login', payload: { password: 'wrong' }, remoteAddress, headers: { 'x-forwarded-for': xff } })
+    // Through the proxy, each client has its own throttle.
+    expect((await login('10.9.0.1', '1.1.1.1')).statusCode).toBe(401)
+    expect((await login('10.9.0.1', '2.2.2.2')).statusCode).toBe(401)
+    expect((await login('10.9.0.1', '1.1.1.1')).statusCode).toBe(429)
+    // Anyone else's header is ignored.
+    expect((await login('10.9.0.7', '3.3.3.3')).statusCode).toBe(401)
+    expect((await login('10.9.0.7', '4.4.4.4')).statusCode).toBe(429)
+    await app.close()
+  })
+})
+
 describe('HTTP API', () => {
   let app: FastifyInstance
   let cookie = ''
@@ -195,11 +246,40 @@ describe('HTTP API', () => {
 
   beforeAll(async () => {
     svc.cfg.webDir = tempDir('sg-web-')
-    fs.writeFileSync(path.join(svc.cfg.webDir, 'index.html'), '<!doctype html><title>Safetygram</title>')
+    fs.writeFileSync(path.join(svc.cfg.webDir, 'index.html'), `<!doctype html><title>Safetygram</title><script>${INLINE_SCRIPT_CRLF}</script><script type="module" src="/assets/x.js"></script>`)
     app = await buildServer({ svc, accounts: new AccountManager(svc) })
   })
   afterAll(async () => {
     await app.close()
+  })
+
+  it('percent-encoded paths are the same routes and need the same session', async () => {
+    for (const url of ['/%61pi/settings', '/%61pi/accounts', '/%61pi/sessions', '/api/%73ettings', '/%6dedia/1', '/%61pi/stream'])
+      expect((await app.inject(url)).statusCode, url).toBe(401)
+    expect((await app.inject({ method: 'PUT', url: '/%61pi/settings', payload: {} })).statusCode).toBe(401)
+  })
+
+  it('healthz says only whether the server works', async () => {
+    const r = await app.inject('/healthz')
+    expect(r.statusCode).toBe(200)
+    expect(r.json()).toEqual({ ok: true })
+  })
+
+  it('refuses host names it was not told about (DNS rebinding)', async () => {
+    expect((await app.inject({ url: '/api/session', headers: { host: 'evil.example' } })).statusCode).toBe(421)
+    expect((await app.inject({ url: '/', headers: { host: 'rebind.attacker.test:40490' } })).statusCode).toBe(421)
+    for (const host of ['localhost:40490', '127.0.0.1:40490', '[::1]:40490', '192.168.1.20', 'app.localhost'])
+      expect((await app.inject({ url: '/api/session', headers: { host } })).statusCode, host).toBe(200)
+    // The container healthcheck may use any name.
+    expect((await app.inject({ url: '/healthz', headers: { host: 'safetygram' } })).statusCode).toBe(200)
+  })
+
+  it('sends a CSP that allows only its own scripts and the inline one, by hash', async () => {
+    const csp = String((await app.inject('/chats')).headers['content-security-policy'])
+    const hash = crypto.createHash('sha256').update(INLINE_SCRIPT).digest('base64')
+    expect(csp).toContain(`script-src 'self' 'sha256-${hash}'`)
+    expect(csp).toContain("frame-ancestors 'none'")
+    expect(csp).not.toContain('unsafe-eval')
   })
 
   it('requires setup, then a session, for every API and media route', async () => {
@@ -227,6 +307,56 @@ describe('HTTP API', () => {
     const bad = () => app.inject({ method: 'POST', url: '/api/login', payload: { password: 'wrong' }, remoteAddress: '10.0.0.9' })
     expect((await bad()).statusCode).toBe(401)
     expect((await bad()).statusCode).toBe(429)
+  })
+
+  it('X-Forwarded-For does not get around the throttle (no proxy is trusted by default)', async () => {
+    const bad = (i: number) =>
+      app.inject({ method: 'POST', url: '/api/login', payload: { password: 'wrong' }, remoteAddress: '10.0.0.10', headers: { 'x-forwarded-for': `1.2.3.${i}` } })
+    expect((await bad(1)).statusCode).toBe(401)
+    expect((await bad(2)).statusCode).toBe(429)
+  })
+
+  it('throttles wrong current passwords when changing the password', async () => {
+    const change = () =>
+      app.inject({ method: 'POST', url: '/api/password', payload: { current: 'wrong', next: 'whatever long' }, headers: { cookie }, remoteAddress: '10.0.0.11' })
+    expect((await change()).statusCode).toBe(401)
+    expect((await change()).statusCode).toBe(429)
+  })
+
+  it('serves media of other types as a download, never as itself', async () => {
+    const store = new (await import('../src/media/store.ts')).MediaStore(svc.mediaRoot)
+    const add = async (body: string, ext: string, mime: string, name: string) => {
+      const src = path.join(tempDir(), `f.${ext}`)
+      fs.writeFileSync(src, body)
+      const { sha256 } = await store.putFile(src, ext)
+      return Number(
+        svc.db
+          .prepare("INSERT INTO media (kind, sha256, size, ext, mime, file_name, state) VALUES ('document', ?, ?, ?, ?, ?, 'stored')")
+          .run(sha256, body.length, ext, mime, name).lastInsertRowid,
+      )
+    }
+    for (const [ext, mime] of [
+      ['html', 'text/html'],
+      ['svg', 'image/svg+xml'],
+      ['xml', 'application/xhtml+xml'],
+      ['html', 'TEXT/HTML; charset=utf-8'],
+    ] as const) {
+      const r = await app.inject({ url: `/media/${await add('<script>alert(1)</script>', ext, mime, `x.${ext}`)}`, headers: { cookie } })
+      expect(r.statusCode).toBe(200)
+      expect(r.headers['content-type'], mime).toBe('application/octet-stream')
+      expect(String(r.headers['content-disposition'])).toMatch(/^attachment; filename\*=UTF-8''x\./)
+      expect(String(r.headers['content-security-policy'])).toMatch(/^sandbox; default-src 'none'/)
+    }
+    const jpg = await app.inject({ url: `/media/${await add('\xff\xd8\xff', 'jpg', 'image/jpeg', 'p.jpg')}`, headers: { cookie } })
+    expect(jpg.headers['content-type']).toBe('image/jpeg')
+    expect(jpg.headers['content-disposition']).toMatch(/^inline/)
+    expect(String(jpg.headers['content-security-policy'])).toMatch(/^sandbox/)
+    const pdf = await app.inject({ url: `/media/${await add('%PDF-1.4', 'pdf', 'application/pdf', 'd.pdf')}`, headers: { cookie } })
+    expect(pdf.headers['content-type']).toBe('application/pdf')
+    expect(pdf.headers['content-security-policy']).toBeUndefined()
+    const dl = await app.inject({ url: `/media/${await add('\xff\xd8\xff', 'jpg', 'image/jpeg', 'q.jpg')}?download`, headers: { cookie } })
+    expect(dl.headers['content-type']).toBe('image/jpeg')
+    expect(dl.headers['content-disposition']).toMatch(/^attachment/)
   })
 
   it('serves stored media with Range support', async () => {
