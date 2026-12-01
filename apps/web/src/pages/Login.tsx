@@ -73,7 +73,7 @@ export function SetupPage() {
     }
   }
   return (
-    <Shell title="Welcome to Safetygram" subtitle="Choose an admin password. It protects your archive and all media.">
+    <Shell title="Welcome to Safetygram" subtitle="Choose an admin password to protect your archive and media.">
       <form onSubmit={submit} className="space-y-4">
         <Field label="Password" hint="At least 8 characters.">
           <Input type="password" autoFocus autoComplete="new-password" value={password} onChange={(e) => setPassword(e.target.value)} />

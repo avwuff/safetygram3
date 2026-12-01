@@ -772,10 +772,10 @@ export class AccountRuntime {
         await this.bg('history', create as never, 5)
         return
       } catch (e) {
-        throw new Error(`Telegram doesn’t know this chat for this account (left, deleted, or never joined): ${errMessage(e)}`)
+        throw new Error(`This chat is not available to this account on Telegram (left, deleted or never joined): ${errMessage(e)}`)
       }
     }
-    throw new Error('Telegram doesn’t know this chat for this account')
+    throw new Error('This chat is not available to this account on Telegram')
   }
 
   cancelBackfill(chatId: number): void {

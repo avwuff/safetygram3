@@ -130,14 +130,13 @@ function ChatOverrides() {
   return (
     <Card title="Per-chat overrides">
       <p className="mb-3 text-sm text-zinc-500">
-        Turn logging or media on or off for individual chats from the chat itself (the sliders button at the top of a chat). For example, log just a few groups, or keep all
-        media from one channel.
+        Logging and media settings can be overridden per chat with the sliders button at the top of the chat.
       </p>
       {list.isPending ? (
         <Loading />
       ) : !list.data?.length ? (
         <p className="text-sm text-zinc-500">
-          No overrides yet. <Link to="/chats" className="text-brand-600 hover:underline">Browse chats</Link> (untick “only chats with logged messages” to see everything).
+          No overrides. <Link to="/chats" className="text-brand-600 hover:underline">Browse chats</Link> (untick “Only chats with logged messages” to see all chats).
         </p>
       ) : (
         <ul className="divide-y divide-zinc-100 dark:divide-zinc-800">
@@ -196,19 +195,19 @@ function AlertsSection({ s, set, dirty }: SectionProps & { dirty: boolean }) {
     <>
       <Card title="What to alert on">
         <div className="space-y-4">
-          <p className="text-sm text-zinc-500">Deleted chats are always alerted immediately. Everything is also recorded on the Alerts page.</p>
+          <p className="text-sm text-zinc-500">Wiped chats always send an alert immediately. All events are logged on the Alerts page.</p>
           <Field label="Individual deleted messages">
             <Select value={a.messageDeletions} onChange={(e) => upd((x) => void (x.messageDeletions = e.target.value as typeof x.messageDeletions))} className="max-w-xs">
               <option value="instant">Alert immediately</option>
               <option value="hourly">Hourly summary</option>
-              <option value="off">Don't alert (still recorded)</option>
+              <option value="off">No alert (logged only)</option>
             </Select>
           </Field>
           <Switch
             checked={a.groupMessageDeletions}
             onChange={(v) => upd((x) => void (x.groupMessageDeletions = v))}
             label="Deleted messages in groups and channels"
-            hint="Show them on the Alerts page and the dashboard, and alert on them as above. Off by default: people delete their own messages in groups all the time. They are still marked deleted in the chat either way."
+            hint="Shows them on the Alerts page and Overview, and sends alerts using the setting above. Deleted messages are marked in the chat either way."
           />
           <div className="space-y-3">
             <div className="text-sm font-medium">Deleted accounts</div>
@@ -218,7 +217,7 @@ function AlertsSection({ s, set, dirty }: SectionProps & { dirty: boolean }) {
               checked={a.accountDeletion.groupMembers}
               onChange={(v) => upd((x) => void (x.accountDeletion.groupMembers = v))}
               label="Anyone in your groups"
-              hint="Can be noisy in large groups. You can instead watch specific groups from their chat settings."
+              hint="To watch specific groups only, turn on “Alert when members delete their account” in that group's chat settings."
             />
           </div>
           <Switch checked={a.logins} onChange={(v) => upd((x) => void (x.logins = v))} label="Sign-ins to this web interface" />
@@ -264,7 +263,7 @@ function AlertsSection({ s, set, dirty }: SectionProps & { dirty: boolean }) {
 
       <Card title="ntfy">
         <div className="space-y-4">
-          <Switch checked={a.ntfy.enabled} onChange={(v) => upd((x) => void (x.ntfy.enabled = v))} label="Push alerts to an ntfy topic" />
+          <Switch checked={a.ntfy.enabled} onChange={(v) => upd((x) => void (x.ntfy.enabled = v))} label="Send alerts to an ntfy topic" />
           <Field label="Topic URL" hint="e.g. https://ntfy.sh/your-secret-topic">
             <Input value={a.ntfy.url} onChange={(e) => upd((x) => void (x.ntfy.url = e.target.value.trim()))} />
           </Field>
@@ -276,7 +275,7 @@ function AlertsSection({ s, set, dirty }: SectionProps & { dirty: boolean }) {
 
       <Card title="Webhook">
         <div className="space-y-4">
-          <Switch checked={a.webhook.enabled} onChange={(v) => upd((x) => void (x.webhook.enabled = v))} label="POST alerts as JSON to a URL" />
+          <Switch checked={a.webhook.enabled} onChange={(v) => upd((x) => void (x.webhook.enabled = v))} label="Send alerts as JSON POST requests to a URL" />
           <Field label="URL">
             <Input value={a.webhook.url} onChange={(e) => upd((x) => void (x.webhook.url = e.target.value.trim()))} />
           </Field>
@@ -284,7 +283,7 @@ function AlertsSection({ s, set, dirty }: SectionProps & { dirty: boolean }) {
       </Card>
 
       <Card title="Links">
-        <Field label="Public URL of this Safetygram" hint="Optional. Used to put clickable links in alerts, e.g. http://nas.local:40490">
+        <Field label="Public URL of this Safetygram" hint="Optional. Adds clickable links to alerts, e.g. http://nas.local:40490">
           <Input value={a.publicUrl} onChange={(e) => upd((x) => void (x.publicUrl = e.target.value.trim()))} />
         </Field>
       </Card>
@@ -293,7 +292,7 @@ function AlertsSection({ s, set, dirty }: SectionProps & { dirty: boolean }) {
         <Button busy={test.isPending} disabled={dirty} onClick={() => test.mutate()} title={dirty ? 'Save changes first' : undefined}>
           <Send className="size-4" /> Send test alert
         </Button>
-        {dirty && <span className="text-sm text-zinc-500">Save first to test the new settings.</span>}
+        {dirty && <span className="text-sm text-zinc-500">Save changes before sending a test alert.</span>}
         <ErrorBox error={test.error} />
         {test.data && <TestResult results={test.data} />}
       </div>
@@ -311,19 +310,19 @@ function RetentionSection({ s, set }: SectionProps) {
   const row = (k: keyof GlobalSettings['retention'], label: ReactNode, hint: ReactNode) => <Switch checked={r[k]} onChange={upd(k)} label={label} hint={hint} />
   return (
     <>
-      <Card title="Keep media that matters">
+      <Card title="Media kept forever">
         <div className="space-y-4">
-          <p className="text-sm text-zinc-500">These win over the time limits set under Logging & media.</p>
-          {row('pinDeletedMessageMedia', 'Keep media from deleted messages forever', 'When a message is deleted, its photos and files are never cleaned up.')}
-          {row('pinWipedChatMedia', 'Keep media from deleted chats forever', 'Applies to the whole chat when it is wiped.')}
-          {row('pinDeletedAccountMedia', 'Keep media from deleted accounts forever', 'Everything shared by someone who later deleted their account.')}
-          {row('alwaysKeepProfilePhotos', 'Always save profile photos', 'Of chat partners and contacts, even if media saving is off.')}
-          {row('alwaysCaptureSelfDestructing', 'Always save self-destructing media', 'Downloaded right away, before it disappears.')}
+          <p className="text-sm text-zinc-500">These settings override the time limits in Logging & media.</p>
+          {row('pinDeletedMessageMedia', 'Keep media from deleted messages forever', 'Photos and files from deleted messages are not removed by time limits.')}
+          {row('pinWipedChatMedia', 'Keep media from wiped chats forever', 'All media in a chat is kept after the chat is wiped.')}
+          {row('pinDeletedAccountMedia', 'Keep media from deleted accounts forever', 'Media sent by a person is kept after they delete their account.')}
+          {row('alwaysKeepProfilePhotos', 'Always save profile photos', 'Profile photos of chat partners and contacts are also saved when media saving is off.')}
+          {row('alwaysCaptureSelfDestructing', 'Always save self-destructing media', 'Self-destructing media is downloaded immediately.')}
         </div>
       </Card>
       <Card title="Background checks">
         <div className="grid gap-4 sm:grid-cols-2">
-          <Field label="Look for chats deleted while offline every (hours)">
+          <Field label="Check for chats wiped while offline every (hours)">
             <Input
               type="number"
               min={1}
@@ -384,7 +383,7 @@ function SecuritySection() {
           <Field label="Current password">
             <Input type="password" autoComplete="current-password" value={current} onChange={(e) => setCurrent(e.target.value)} />
           </Field>
-          <Field label="New password" hint="At least 8 characters. Other browsers are signed out; this one stays signed in.">
+          <Field label="New password" hint="At least 8 characters. Changing it signs out other browsers. This browser stays signed in.">
             <Input type="password" autoComplete="new-password" value={next} onChange={(e) => setNext(e.target.value)} />
           </Field>
           <ErrorBox error={change.error} />
@@ -415,15 +414,15 @@ function SecuritySection() {
 }
 
 const THEMES: { value: Theme; title: string; hint: string }[] = [
-  { value: 'memphis', title: 'Memphis', hint: 'Bold outlines, loud colours and a few shapes.' },
-  { value: 'classic', title: 'Classic', hint: 'Quiet greys and blue.' },
+  { value: 'memphis', title: 'Memphis', hint: 'Bold outlines and bright colours.' },
+  { value: 'classic', title: 'Classic', hint: 'Grey and blue.' },
 ]
 
 function AppearanceSection() {
   const [theme, setTheme] = useTheme()
   return (
-    <Card title="Look">
-      <p className="mb-4 text-sm text-zinc-500">Applies right away, in this browser only. Light or dark follows your system.</p>
+    <Card title="Theme">
+      <p className="mb-4 text-sm text-zinc-500">Theme changes apply immediately to this browser only. Light or dark mode matches your system setting.</p>
       <div className="grid gap-4 sm:grid-cols-2">
         {THEMES.map((t) => (
           <button

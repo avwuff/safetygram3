@@ -1,6 +1,6 @@
 # Demo archive
 
-A ready-made Safetygram archive full of made-up data, for screenshots, trying the UI and tests. Every person, chat and message in it is fictional.
+A ready-made Safetygram archive full of made-up data, for screenshots, trying the UI and tests. All people, chats and messages in it are made up.
 
 It holds:
 - **Chats:** 15 private chats, 4 groups and a channel.
@@ -13,7 +13,7 @@ It holds:
 |---|---|
 | `snapshot/` | The archive itself: `safetygram.db` and its `media/` folder. Committed, so nothing needs generating. |
 | `seed.ts` | Rebuilds `snapshot/` from scratch. Dates are relative to when it runs. |
-| `start.ts` | Runs the server on a temporary copy of the snapshot, so the snapshot itself never changes. Telegram stays off. |
+| `start.ts` | Runs the server on a temporary copy of the snapshot, so the snapshot is not changed. Telegram stays off. |
 | `screenshots.ts` | Takes the README screenshots in headless Chrome or Edge and writes them to `docs/screenshots/`. |
 
 ```sh

@@ -58,7 +58,7 @@ export function PeoplePage() {
   useHistoryScroll('people', main, !res.isPending)
   return (
     <>
-      <PageHeader title="People" subtitle="Everyone you've talked to. Names are kept even after someone deletes their account." />
+      <PageHeader title="People" subtitle="People list contains everyone with logged messages. Names are kept after an account is deleted." />
       <div className="mb-4 flex flex-wrap items-center gap-3">
         <div className="relative max-w-sm flex-1">
           <Search className="pointer-events-none absolute top-2.5 left-3 size-4 text-zinc-400" />
@@ -120,7 +120,7 @@ export function PeoplePage() {
                       {p.mergedCount > 0 ? (
                         <span
                           className={cx('inline-flex items-center gap-1 tabular-nums', p.mergedCount > 1 && 'font-medium text-amber-600 dark:text-amber-400')}
-                          title={`${p.mergedCount} other record(s) were merged into this person`}
+                          title={`${p.mergedCount} other record(s) merged into this person`}
                         >
                           <Merge className="size-3.5" /> {fmtNum(p.mergedCount)}
                         </span>
@@ -206,7 +206,7 @@ export function PersonPage() {
             {ident.phone && <span>+{ident.phone}</span>}
             <span>ID {ident.userId}</span>
             {ident.isBot && <Badge>bot</Badge>}
-            {ident.placeholder && <Badge title="Created by an import that couldn't identify this person">from an import</Badge>}
+            {ident.placeholder && <Badge title="Created by an import that could not identify this person">from an import</Badge>}
             {ident.customName && <Badge title="A name you set">renamed</Badge>}
           </div>
         </div>
@@ -218,17 +218,17 @@ export function PersonPage() {
         <div className="rounded-xl bg-violet-50 p-4 text-sm text-violet-900 ring-1 ring-violet-200 dark:bg-violet-500/10 dark:text-violet-200 dark:ring-violet-500/30">
           <div className="font-semibold">👻 This account was deleted</div>
           <div className="mt-1">
-            Noticed {fmtFull(ident.deletedAt)}
-            {u.deletedHow === 'refresh_sweep' && ' during a periodic check, so it may have happened a little earlier'}
+            Detected {fmtFull(ident.deletedAt)}
+            {u.deletedHow === 'refresh_sweep' && ' by a periodic check (the deletion may be earlier)'}
             {u.deletedHow === 'imported' && ' from a backup'}
-            {u.lastActiveAt && `. Last seen active ${fmtFull(u.lastActiveAt)}`}. Telegram now shows them as “Deleted Account”;{' '}
-            {ident.customName ? 'the name above is one you set.' : ident.firstName || ident.lastName ? 'the name above is the last one Safetygram saw.' : 'their name was never seen. Use “Set name” or merge them into the person they were.'}
+            {u.lastActiveAt && `. Last active ${fmtFull(u.lastActiveAt)}`}. Telegram shows this account as “Deleted Account”.{' '}
+            {ident.customName ? 'The name above is a name you set.' : ident.firstName || ident.lastName ? 'The name above is the last logged name.' : 'No name was logged. Use “Set name”, or merge this account into the matching person.'}
           </div>
         </div>
       )}
       {u.possibleSuccessors.length > 0 && (
         <Card title="Possibly the same person">
-          <p className="mb-3 text-sm text-zinc-500">These accounts appeared later with the same phone number.</p>
+          <p className="mb-3 text-sm text-zinc-500">Later accounts with the same phone number.</p>
           <div className="flex flex-wrap gap-3">
             {u.possibleSuccessors.map((s) => (
               <Link key={s.userId} to={`/people/${s.userId}`} className="flex items-center gap-2 rounded-lg px-2 py-1 hover:bg-zinc-100 dark:hover:bg-zinc-800">

@@ -36,7 +36,7 @@ export function ChatsPage() {
           <ChatView key={`${selected.accountId}:${selected.chatId}`} accountId={selected.accountId} chatId={selected.chatId} />
         ) : (
           <Empty icon={<MessagesSquare className="size-10" />} title="Select a chat">
-            Everything Safetygram has logged is here, including messages that were deleted on Telegram.
+            Chat list contains all logged chats, including deleted messages.
           </Empty>
         )}
       </div>
@@ -127,7 +127,7 @@ function ChatList({ selected }: { selected: { accountId: number; chatId: number 
         {chats.isPending ? (
           <Loading />
         ) : list.length === 0 ? (
-          <Empty title="No chats">{wiped ? 'No chats have been wiped.' : logged ? 'Nothing logged yet for this filter.' : 'No chats match.'}</Empty>
+          <Empty title="No chats">{wiped ? 'No wiped chats.' : logged ? 'No logged chats match this filter.' : 'No chats match this filter.'}</Empty>
         ) : (
           <div style={{ height: virt.getTotalSize(), position: 'relative' }}>
             {items.map((v) => {
@@ -396,8 +396,8 @@ function ChatView({ accountId, chatId }: { accountId: number; chatId: number }) 
                 <Badge>{KIND_LABEL[c.kind]}</Badge>
                 {c.customTitle && <Badge title={c.telegramTitle ? `Telegram calls it “${c.telegramTitle}”` : 'A name you set'}>renamed</Badge>}
                 {c.wipedAt && (
-                  <Badge tone="red" title={`Chat deleted ${fmtFull(c.wipedAt)}`}>
-                    <Trash2 className="size-3" /> deleted {fmtFull(c.wipedAt)}
+                  <Badge tone="red" title={`Chat wiped ${fmtFull(c.wipedAt)}`}>
+                    <Trash2 className="size-3" /> wiped {fmtFull(c.wipedAt)}
                   </Badge>
                 )}
               </div>
@@ -423,7 +423,7 @@ function ChatView({ accountId, chatId }: { accountId: number; chatId: number }) 
                 </div>
               )}
               {c.needsOwner && (
-                <Button variant="ghost" size="sm" onClick={() => setOwnerOpen(true)} title="An import couldn't tell which messages here are yours" className="text-amber-600 dark:text-amber-400">
+                <Button variant="ghost" size="sm" onClick={() => setOwnerOpen(true)} title="An import could not tell which messages here are yours" className="text-amber-600 dark:text-amber-400">
                   <UserCheck className="size-4" /> Which is me?
                 </Button>
               )}
@@ -458,7 +458,7 @@ function ChatView({ accountId, chatId }: { accountId: number; chatId: number }) 
                   <Spinner className="size-4" /> Stop
                 </Button>
               ) : (
-                <Button variant="ghost" size="sm" busy={backfill.isPending} onClick={() => backfill.mutate()} title="Download older history still on Telegram">
+                <Button variant="ghost" size="sm" busy={backfill.isPending} onClick={() => backfill.mutate()} title="Download older history from Telegram">
                   <DownloadCloud className="size-4" />
                 </Button>
               )}
@@ -535,7 +535,7 @@ function ChatView({ accountId, chatId }: { accountId: number; chatId: number }) 
               <Loading />
             ) : messages.length === 0 ? (
               <Empty title={sender ? 'No messages from this person here' : 'No messages logged'}>
-                {c && !c.resolved.logMessages ? 'Logging is off for this chat. Change it with the settings button above.' : 'Try importing older history with the download button above.'}
+                {c && !c.resolved.logMessages ? 'Logging is off for this chat. Turn it on with the settings button above.' : 'Download older history with the download button above.'}
               </Empty>
             ) : (
               <>

@@ -47,8 +47,8 @@ export function RenamePersonModal({ person, open, onClose }: { person: IdentityD
           label="Name to show"
           hint={
             telegramName
-              ? `Shown instead of the name Telegram last gave (“${telegramName}”). Leave empty to use that again.`
-              : 'Telegram has no name for this person. Leave empty to show their id.'
+              ? `Replaces the last name from Telegram (“${telegramName}”). Leave empty to use the Telegram name.`
+              : 'Telegram has no name for this person. Leave empty to show their ID.'
           }
         >
           <Input autoFocus value={name} maxLength={128} onChange={(e) => setName(e.target.value)} placeholder="e.g. Alex (old account)" />
@@ -95,8 +95,8 @@ export function RenameChatModal({ chat, open, onClose }: { chat: ChatDTO; open: 
           label="Name to show"
           hint={
             chat.telegramTitle
-              ? `Shown instead of the title Telegram last gave (“${chat.telegramTitle}”), which is still recorded. Leave empty to use that again.`
-              : 'Telegram gave no title for this chat. Leave empty to show its id.'
+              ? `Replaces the last title from Telegram (“${chat.telegramTitle}”). The Telegram title is kept in the name history. Leave empty to use the Telegram title.`
+              : 'Telegram has no title for this chat. Leave empty to show its ID.'
           }
         >
           <Input autoFocus value={name} maxLength={128} onChange={(e) => setName(e.target.value)} placeholder="e.g. Climbing club (old group)" />
@@ -148,8 +148,8 @@ export function MergePersonModal({ person, open, onClose }: { person: IdentityDT
       {!target ? (
         <div className="space-y-3">
           <p className="text-sm text-zinc-500">
-            Pick the person this really is. Their messages, chats and name history are combined. A chat with each of them becomes one chat. Later imports
-            that mention this {person.placeholder ? 'name' : 'account'} go to the person you pick.
+            Pick the matching person. Messages, chats and name history are combined, and private chats with both become one chat. Later imports that
+            mention this {person.placeholder ? 'name' : 'account'} are added to the person you pick.
           </p>
           <div className="relative">
             <Search className="pointer-events-none absolute top-2.5 left-3 size-4 text-zinc-400" />
@@ -192,7 +192,7 @@ export function MergePersonModal({ person, open, onClose }: { person: IdentityDT
             <ArrowDown className="mx-auto size-4 text-zinc-400" />
             <PersonLine p={target} note="kept" />
           </div>
-          <p className="text-sm text-zinc-500">This can't be undone. Messages that were saved twice are combined, and nothing is deleted.</p>
+          <p className="text-sm text-zinc-500">This can't be undone. Duplicate messages are combined. No messages are deleted.</p>
           <ErrorBox error={merge.error} />
           <div className="flex justify-end gap-2">
             <Button variant="ghost" onClick={() => setTarget(null)}>
@@ -236,9 +236,9 @@ export function ClearImportedModal({ person, open, onClose }: { person: Identity
       {done ? (
         <div className="space-y-4 text-sm">
           <p>
-            Removed {fmtNum(done.messages)} message(s){done.unmerged > 0 && ` and separated ${fmtNum(done.unmerged)} merged person(s)`}. Now import the backups
-            below again (“Run again” on the <Link to="/import" className="text-brand-600 underline" onClick={onClose}>Import</Link> page): each person
-            and chat comes back under its own record.
+            Removed {fmtNum(done.messages)} message(s){done.unmerged > 0 && ` and separated ${fmtNum(done.unmerged)} merged person(s)`}. Next, import the
+            backups below again with “Run again” on the <Link to="/import" className="text-brand-600 underline" onClick={onClose}>Import</Link> page.
+            Each person and chat is re-created as its own record.
           </p>
           <SourceList sources={done.sources} />
           <div className="flex justify-end">
@@ -250,9 +250,8 @@ export function ClearImportedModal({ person, open, onClose }: { person: Identity
       ) : (
         <div className="space-y-4 text-sm">
           <p className="text-zinc-500">
-            For fixing a wrong merge, or an import that put several people together. Every message in chats with this person that came only from
-            backups is removed, and people merged into them are separated again, so the backups can be imported once more. Messages logged live and
-            messages they sent in groups stay.
+            Fixes a wrong merge, or an import that combined several people. Removes messages in chats with this person that came only from backups,
+            and separates people merged into them, so the backups can be imported again. Live-logged messages and their group messages are kept.
           </p>
           <ErrorBox error={preview.error ?? clear.error} />
           {preview.isPending ? (
@@ -328,7 +327,7 @@ export function PersonActions({ person, size = 'sm' }: { person: IdentityDTO; si
         </Button>
       )}
       {size === 'md' && (
-        <Button size={size} variant="secondary" onClick={() => setClear(true)} title="Remove what imports added here, to import it again">
+        <Button size={size} variant="secondary" onClick={() => setClear(true)} title="Remove imported messages so they can be imported again">
           <Eraser className="size-3.5" /> Clear imported…
         </Button>
       )}
@@ -379,7 +378,7 @@ export function DeleteChatModal({ chat, open, onClose }: { chat: { accountId: nu
         }}
       >
         <p className="text-sm">
-          This removes the chat from the archive for good, as if it had never been logged. It can’t be undone. The people in it stay (with their other chats).
+          This permanently deletes the chat from the archive. It can’t be undone. People in the chat and their other chats are kept.
         </p>
         {plan.isLoading ? (
           <Loading />
@@ -393,7 +392,7 @@ export function DeleteChatModal({ chat, open, onClose }: { chat: { accountId: nu
             </li>
             {p.mediaKept > 0 && (
               <li className="text-red-700/80 dark:text-red-200/70">
-                {fmtNum(p.mediaKept)} {p.mediaKept === 1 ? 'file stays' : 'files stay'}: another chat or a profile photo uses {p.mediaKept === 1 ? 'it' : 'them'} too
+                {fmtNum(p.mediaKept)} {p.mediaKept === 1 ? 'file is' : 'files are'} kept because another chat or a profile photo uses {p.mediaKept === 1 ? 'it' : 'them'}
               </li>
             )}
             <li>Its name history, settings and merge records</li>
@@ -402,7 +401,7 @@ export function DeleteChatModal({ chat, open, onClose }: { chat: { accountId: nu
           <ErrorBox error={plan.error} />
         )}
         <p className="text-xs text-zinc-500">
-          If Telegram sends a new message in this chat, or you import a backup that has it, it comes back as a new chat. To stop logging it instead, use the chat’s settings.
+          A new message in this chat, or an import of a backup that contains it, adds it again as a new chat. To stop logging the chat instead, use the chat’s settings.
         </p>
         <Field label="Your Safetygram password">
           <Input type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} autoFocus />
@@ -459,7 +458,7 @@ export function MergeChatModal({ chat, open, onClose }: { chat: ChatDTO; open: b
       {!other ? (
         <div className="space-y-3">
           <p className="text-sm text-zinc-500">
-            For two copies of the same conversation, for example one from an old import and the one Safetygram logs now. Messages saved in both are combined.
+            Merges two copies of the same chat, for example one from an old import and the live-logged one. Duplicate messages are combined.
           </p>
           <div className="relative">
             <Search className="pointer-events-none absolute top-2.5 left-3 size-4 text-zinc-400" />
@@ -515,8 +514,8 @@ export function MergeChatModal({ chat, open, onClose }: { chat: ChatDTO; open: b
               </div>
             </div>
             <p className="text-sm text-zinc-500">
-              Keeping “{plan.data.keep.title}” because {plan.data.reason}. Its name, type and settings stay; the other chat's messages move into it. This
-              can't be undone.
+              Keeping “{plan.data.keep.title}” because {plan.data.reason}. Its name, type and settings are kept, and the other chat's messages are moved into
+              it. This can't be undone.
             </p>
             <ErrorBox error={merge.error} />
             <div className="flex justify-end gap-2">
