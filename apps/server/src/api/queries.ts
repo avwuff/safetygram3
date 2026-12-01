@@ -485,7 +485,8 @@ export class Queries {
       args.push(long.map((t) => `"${t.replaceAll('"', '""')}"`).join(' '))
       snippetExpr = `snippet(messages_fts, 0, '${HL_START}', '${HL_END}', '…', 16)`
     }
-    for (const t of short) (where.push('m.text LIKE ?'), args.push(`%${t}%`))
+    // Too short for the trigram index: match the same text it holds (edited-away text too).
+    for (const t of short) (where.push('m.search_text LIKE ?'), args.push(`%${t}%`))
     if (opts.accountId) (where.push('m.account_id = ?'), args.push(opts.accountId))
     if (opts.chatId) (where.push('m.chat_id = ?'), args.push(opts.chatId))
     if (opts.senderId) (where.push('m.sender_user_id = ?'), args.push(opts.senderId))
