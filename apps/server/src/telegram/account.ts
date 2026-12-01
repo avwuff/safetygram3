@@ -9,7 +9,7 @@ import { isSyntheticChat } from '../ingest/consolidate.ts'
 import type { Logger } from '../log.ts'
 import type { Services } from '../services.ts'
 import { errMessage, now, sleep, unpackJson } from '../util.ts'
-import { normalizeChat, normalizeContent, normalizeMessage, normalizeUser, statusSeenAt } from './normalize.ts'
+import { CALL_CONTENT_TYPES, normalizeChat, normalizeContent, normalizeMessage, normalizeUser, statusSeenAt } from './normalize.ts'
 import { type FileLookup, FileMismatchError, StaleFileRefError } from '../media/service.ts'
 import { createLanes, type Lanes, stopLanes } from './ratelimit.ts'
 import { createTdClient } from './tdl.ts'
@@ -265,6 +265,7 @@ export class AccountRuntime {
     }
     this.log.info({ chats: this.chatKinds.size }, 'chat list loaded')
     this.upgradeRichMessages()
+    this.upgradeCallMessages()
     this.scheduleBackgroundJobs()
   }
 
@@ -424,6 +425,8 @@ export class AccountRuntime {
   }
 
   private handleEdit(chatId: number, messageId: number, content: Td.MessageContent): void {
+    // A call's message changes as the call goes on (a video chat ends, a group call is joined): not an edit.
+    if (CALL_CONTENT_TYPES.includes(content._)) return this.reinterpret(chatId, messageId, content)
     const rec = normalizeContent(chatId, messageId, content, null)
     const res = this.svc.merge.applyEdit(this.id, this.sourceId, rec)
     if (!res) return
@@ -482,6 +485,29 @@ export class AccountRuntime {
       }
     }
     if (rows.length) this.log.info({ upgraded, found: rows.length }, 'rich messages upgraded')
+  }
+
+  /** Group calls and video chats saved before they were understood (as "unsupported") are read again from what was saved of them. */
+  private upgradeCallMessages(): void {
+    const rows = this.svc.db
+      .prepare(
+        `SELECT chat_id, message_id, raw FROM messages WHERE account_id = ? AND message_id IS NOT NULL AND kind = 'other'
+           AND json_extract(extra_json, '$.type') IN (SELECT value FROM json_each(?))`,
+      )
+      .all(this.id, JSON.stringify(CALL_CONTENT_TYPES)) as { chat_id: number; message_id: number; raw: Buffer | null }[]
+    let upgraded = 0
+    for (const r of rows) {
+      try {
+        const raw = unpackJson<Td.message | Td.MessageContent>(r.raw)
+        const content = raw && '_' in raw && raw._ === 'message' ? raw.content : (raw as Td.MessageContent | null)
+        if (!content || !CALL_CONTENT_TYPES.includes(content._)) continue
+        this.reinterpret(r.chat_id, r.message_id, content)
+        upgraded++
+      } catch (e) {
+        this.log.warn({ chatId: r.chat_id, messageId: r.message_id, err: errMessage(e) }, 'could not read a saved call')
+      }
+    }
+    if (rows.length) this.log.info({ upgraded, found: rows.length }, 'calls upgraded')
   }
 
   // --------------------------------------------------------- tdlib queries
