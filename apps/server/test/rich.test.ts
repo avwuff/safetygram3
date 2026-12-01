@@ -1,3 +1,4 @@
+import { safeLinkUrl } from '@safetygram/shared'
 import type * as Td from 'tdlib-types'
 import { describe, expect, it } from 'vitest'
 import { Queries } from '../src/api/queries.ts'
@@ -71,6 +72,42 @@ const message = (isFull: boolean) =>
     media_album_id: '0',
     content: rich(isFull),
   }) as unknown as Td.message
+
+describe('rich message links', () => {
+  it('only http, https, tg, mailto and tel URLs count as links', () => {
+    for (const ok of ['https://example.com/x', 'http://a.b', 'tg://resolve?domain=x', 'mailto:a@b.c', 'tel:+123', ' HTTPS://Example.com']) expect(safeLinkUrl(ok)).toBe(ok.trim())
+    for (const bad of ['javascript:alert(1)', ' JavaScript:alert(1)', 'data:text/html,<script>', 'vbscript:x', 'file:///etc/passwd', '/relative', '//evil.example', '', null, undefined])
+      expect(safeLinkUrl(bad)).toBeNull()
+  })
+
+  it('a link with another scheme is kept as plain text, and its button gets no URL', () => {
+    const content = {
+      _: 'messageRichMessage',
+      message: {
+        _: 'richMessage',
+        is_rtl: false,
+        is_full: true,
+        blocks: [
+          {
+            _: 'pageBlockParagraph',
+            text: { _: 'richTexts', texts: [{ _: 'richTextUrl', url: 'javascript:alert(1)', text: plain('click') }, { _: 'richTextUrl', url: 'https://ok.example', text: plain('ok') }] },
+          },
+          {
+            _: 'pageBlockButtonRow',
+            buttons: [
+              { _: 'inlineKeyboardButton', text: plain('bad'), type: { _: 'inlineKeyboardButtonTypeUrl', url: 'data:text/html,x' } },
+              { _: 'inlineKeyboardButton', text: plain('good'), type: { _: 'inlineKeyboardButtonTypeUrl', url: 'https://ok.example' } },
+            ],
+          },
+        ],
+      },
+    } as unknown as Td.MessageContent
+    const r = normalizeMessage({ ...message(true), content } as Td.message)
+    const doc = (r.extra as { rich: { blocks: unknown[] } }).rich
+    expect(doc.blocks[0]).toEqual({ k: 'p', c: ['click', { k: 'link', url: 'https://ok.example', c: ['ok'] }] })
+    expect(doc.blocks[1]).toEqual({ k: 'buttons', buttons: [{ c: ['bad'] }, { c: ['good'], url: 'https://ok.example' }] })
+  })
+})
 
 describe('rich messages', () => {
   it('keep their blocks, their files, and a plain text for search', () => {

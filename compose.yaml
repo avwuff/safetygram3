@@ -35,11 +35,18 @@ services:
       # Your own app credentials from https://my.telegram.org (required).
       TG_API_ID: ${TG_API_ID:?set TG_API_ID in .env}
       TG_API_HASH: ${TG_API_HASH:?set TG_API_HASH in .env}
-      # Encrypts the tdlib session databases and signs web sessions.
+      # Encrypts the tdlib session databases. (Web logins are random tokens
+      # stored hashed in the database, not derived from it.)
       # Generate with: openssl rand -hex 32. Keep it: tdlib sessions can't be
       # opened without it.
       SAFETYGRAM_SECRET: ${SAFETYGRAM_SECRET:?set SAFETYGRAM_SECRET in .env}
       SAFETYGRAM_LOG_LEVEL: ${SAFETYGRAM_LOG_LEVEL:-info}
+      # Behind a reverse proxy: which proxy may set X-Forwarded-For (true, a
+      # hop count, or proxy addresses/CIDRs). Off by default.
+      SAFETYGRAM_TRUST_PROXY: ${SAFETYGRAM_TRUST_PROXY:-}
+      # Host names the UI is reached at, besides localhost, IP addresses and
+      # the public URL set under Settings → Alerts. Comma-separated.
+      SAFETYGRAM_ALLOWED_HOSTS: ${SAFETYGRAM_ALLOWED_HOSTS:-}
       SAFETYGRAM_TDLIB_VERBOSITY: ${SAFETYGRAM_TDLIB_VERBOSITY:-}
 
     volumes:

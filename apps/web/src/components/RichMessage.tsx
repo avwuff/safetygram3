@@ -1,4 +1,4 @@
-import type { MediaDTO, MessageDTO, RichBlock, RichDoc, RichInline } from '@safetygram/shared'
+import { type MediaDTO, type MessageDTO, type RichBlock, type RichDoc, type RichInline, safeLinkUrl } from '@safetygram/shared'
 import { ChevronRight, Download, ExternalLink, MapPin, MessagesSquare } from 'lucide-react'
 import { Fragment, type ReactNode, useState } from 'react'
 import { Link } from 'react-router'
@@ -119,7 +119,7 @@ function Block({ b, ctx }: { b: RichBlock; ctx: Ctx }): ReactNode {
     case 'embed':
       return (
         <div className="space-y-1">
-          <a href={b.url} target="_blank" rel="noreferrer noopener" className="flex items-center gap-1 text-sm break-all text-brand-600 underline dark:text-brand-100">
+          <a href={safeLinkUrl(b.url) ?? undefined} target="_blank" rel="noreferrer noopener" className="flex items-center gap-1 text-sm break-all text-brand-600 underline dark:text-brand-100">
             <ExternalLink className="size-3.5 shrink-0" /> {b.url}
           </a>
           {b.caption && (
@@ -132,7 +132,7 @@ function Block({ b, ctx }: { b: RichBlock; ctx: Ctx }): ReactNode {
     case 'post':
       return (
         <div className="space-y-1 rounded-lg border border-black/10 p-2 dark:border-white/15">
-          <a href={b.url} target="_blank" rel="noreferrer noopener" className="text-sm font-semibold hover:underline">
+          <a href={safeLinkUrl(b.url) ?? undefined} target="_blank" rel="noreferrer noopener" className="text-sm font-semibold hover:underline">
             {b.author}
           </a>
           {b.date ? <div className="text-xs opacity-60">{fmtFull(b.date * 1000)}</div> : null}
@@ -199,7 +199,7 @@ function Block({ b, ctx }: { b: RichBlock; ctx: Ctx }): ReactNode {
             <Inline c={b.header} />
           </div>
           {b.articles.map((a, i) => (
-            <a key={i} href={a.url} target="_blank" rel="noreferrer noopener" className="block rounded-lg bg-black/5 px-3 py-1.5 text-sm hover:bg-black/10 dark:bg-white/5 dark:hover:bg-white/10">
+            <a key={i} href={safeLinkUrl(a.url) ?? undefined} target="_blank" rel="noreferrer noopener" className="block rounded-lg bg-black/5 px-3 py-1.5 text-sm hover:bg-black/10 dark:bg-white/5 dark:hover:bg-white/10">
               <div className="font-medium">{a.title || a.url}</div>
               {a.description && <div className="line-clamp-2 text-xs opacity-70">{a.description}</div>}
             </a>
@@ -228,8 +228,8 @@ function Block({ b, ctx }: { b: RichBlock; ctx: Ctx }): ReactNode {
       return (
         <div className="flex flex-wrap gap-1">
           {b.buttons.map((x, i) =>
-            x.url ? (
-              <a key={i} href={x.url} target="_blank" rel="noreferrer noopener" className="rounded-lg bg-black/5 px-3 py-1 text-sm hover:bg-black/10 dark:bg-white/10 dark:hover:bg-white/15">
+            safeLinkUrl(x.url) ? (
+              <a key={i} href={safeLinkUrl(x.url)!} target="_blank" rel="noreferrer noopener" className="rounded-lg bg-black/5 px-3 py-1 text-sm hover:bg-black/10 dark:bg-white/10 dark:hover:bg-white/15">
                 <Inline c={x.c} />
               </a>
             ) : (
@@ -394,7 +394,7 @@ function inline(x: RichInline): ReactNode {
       )
     case 'link':
       return (
-        <a href={x.url} target="_blank" rel="noreferrer noopener" className="text-brand-600 underline decoration-brand-600/30 hover:decoration-brand-600 dark:text-brand-100">
+        <a href={safeLinkUrl(x.url) ?? undefined} target="_blank" rel="noreferrer noopener" className="text-brand-600 underline decoration-brand-600/30 hover:decoration-brand-600 dark:text-brand-100">
           <InlinePlain c={x.c} />
         </a>
       )
