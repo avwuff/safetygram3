@@ -50,7 +50,7 @@ const STATE_LABEL: Record<string, string> = {
   queued: 'Downloading…',
   skipped_policy: 'Not saved (media policy)',
   too_large: 'Not saved (too large)',
-  purged: 'No longer kept (retention)',
+  purged: 'Removed (time limit)',
   failed: 'Download failed',
   unavailable: 'No longer available on Telegram',
 }
@@ -88,7 +88,7 @@ export function MediaPlaceholder({ m, label, rowid }: { m: MediaDTO; label: stri
         </Button>
       )}
       {m.state !== 'queued' && (
-        <Button size="sm" variant="ghost" busy={repair.isPending} onClick={() => repair.mutate()} title="Look for the file in other copies of this message and in the backups it came from">
+        <Button size="sm" variant="ghost" busy={repair.isPending} onClick={() => repair.mutate()} title="Search other copies of this message and its backups for the file">
           Repair
         </Button>
       )}
@@ -212,7 +212,7 @@ function Extra({ msg }: { msg: MessageDTO }) {
     case 'call':
       return <CallView msg={msg} />
     case 'expired_media':
-      return <div className="text-sm italic opacity-70">Self-destructing media (expired before it could be saved)</div>
+      return <div className="text-sm italic opacity-70">Self-destructing media (expired before saving)</div>
     case 'other':
       return <div className="text-sm italic opacity-60">Unsupported message type ({String(e.type ?? 'unknown')})</div>
     default:

@@ -82,7 +82,7 @@ describe('format detection', () => {
   it('refuses paths outside the imports directory', async () => {
     const { mgr } = setup()
     await expect(mgr.start({ accountId: 1, path: '../../etc' })).rejects.toThrow()
-    await expect(mgr.start({ accountId: 1, path: FIXTURES })).rejects.toThrow(/inside the imports directory/)
+    await expect(mgr.start({ accountId: 1, path: FIXTURES })).rejects.toThrow(/in the imports folder/)
   })
 })
 
@@ -291,7 +291,7 @@ describe('Telegram HTML export', () => {
     expect(known).toBeGreaterThanOrEqual(3)
     const job = await run({ path: 'tg-html-chat' })
     expect(job.state).toBe('done')
-    expect(job.progress!.warnings.join(' ')).toMatch(/1 chat\(s\) were matched/)
+    expect(job.progress!.warnings.join(' ')).toMatch(/1 chat\(s\) matched/)
     expect(count('SELECT count(*) AS c FROM chats')).toBe(1)
     expect(count('SELECT count(*) AS c FROM messages WHERE chat_id <> 2002')).toBe(0)
     expect(job.progress!.counts.messagesNew).toBe(8 - known)
@@ -341,7 +341,7 @@ describe('Telegram HTML export', () => {
     const job = await run({ path: 'tg-html-chat' })
     expect(job.state).toBe('done')
     expect(count('SELECT count(*) AS c FROM messages WHERE chat_id <> 2002')).toBe(0)
-    expect(job.progress!.warnings.join(' ')).toMatch(/1 personal chat\(s\) were put with a known person/)
+    expect(job.progress!.warnings.join(' ')).toMatch(/1 personal chat\(s\) with a different name were matched to a known person/)
   })
 
   it('with fewer shared messages, the name must be one the chat has had', async () => {
@@ -360,7 +360,7 @@ describe('Telegram HTML export', () => {
     const { svc, run, count } = setup({ loggedIn: false })
     const job = await run({ path: 'tg-html-chat' })
     expect(job.state).toBe('done')
-    expect(job.progress!.warnings.join(' ')).toMatch(/not logged in/)
+    expect(job.progress!.warnings.join(' ')).toMatch(/not signed in/)
     const chat = svc.db.prepare('SELECT chat_id, kind, peer_user_id FROM chats').get() as { chat_id: number; kind: string; peer_user_id: number }
     expect(chat.kind).toBe('private')
     expect(chat.chat_id).toBeGreaterThanOrEqual(SYNTHETIC_USER_BASE)

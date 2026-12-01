@@ -1,28 +1,28 @@
 # Safetygram 3
 
-A self-hosted archive for your Telegram account. Safetygram signs in like Telegram Desktop does (through tdlib), logs everything as it happens, and never forgets: deleted messages, edited-away text, wiped chats and deleted accounts all stay readable in a web UI.
+A self-hosted archive for Telegram accounts. Safetygram signs in as a linked device (through tdlib) and logs messages as they arrive. Deleted messages, edited messages, wiped chats and deleted accounts stay readable in a web UI.
 
 ![A chat in Safetygram: a photo, an edited message (yellow), a deleted message (red), and calls](docs/screenshots/chat.png)
 
 ## Features
 
 **Archive and browse**
-- **Continuous logging** of every chat, group and channel you choose, for **several Telegram accounts** at once.
-- **A chat view like Telegram's.** It shows photos, videos, voice notes, files, stickers, polls, locations, rich messages and replies. Photos open in a viewer with a download button.
-- **Calls are logged:** who called, whether it was answered, missed, declined or busy, and how long it lasted. Group calls and video chats are logged too.
-- **Full-text search** across everything, including deleted messages and text that was later edited away. You can also search inside one chat, jump to a date, and filter a group down to one person's messages.
-- **Chat list** filtered by people, groups or channels, or by chats that were wiped on Telegram. Back and Forward return you to where you were.
+- **Live logging** of selected chats, groups and channels, for **multiple Telegram accounts**.
+- **Telegram-style chat view** with photos, videos, voice notes, files, stickers, polls, locations, rich messages and replies. Photos open in a viewer with a download button.
+- **Call logging:** caller, outcome (answered, missed, declined or busy) and duration, including group calls and video chats.
+- **Full-text search** of all logged, deleted and edited messages. Search within one chat, jump to a date, or filter a group to one person's messages.
+- **Chat list** filterable by people, groups, channels or wiped chats. Back and Forward return to the previous position.
 
-**Never lose anything**
-- **Deleted messages stay**, marked in red with when they were deleted. They are also collected on their own **Deleted** page.
-- **Every edit is kept.** Edited messages turn yellow, and a click shows each earlier version with its date, including a photo the edit replaced.
-- **Wiped chats** ("delete for both sides") are detected live, and also when the wipe happened while Safetygram was offline. The messages remain readable.
-- **Deleted accounts** keep their last known name, username, phone number and photo, so you don't just see "Deleted Account".
+**Deletion and edit tracking**
+- **Deleted messages** are kept and marked in red with the deletion time. They are also listed on the **Deleted** page.
+- **Edit history:** edited messages are marked yellow. Click one to see all earlier versions with dates, including replaced photos.
+- **Wiped chats** ("delete for both sides") are detected live, and also when the wipe happened while Safetygram was offline. The messages stay readable.
+- **Deleted accounts** keep their last known name, username, phone number and photo instead of showing "Deleted Account".
 
 **People and chats**
-- **People page.** It lists everyone, people you have private chats with (counting each private chat's messages), or deleted accounts. Sort by recent activity, message count or name.
-- **Person page.** It shows every chat you share with someone, and their profile history: names, usernames, phone numbers, bios and **profile photo changes**, each with dates.
-- **Group and channel info pages.** These show message, deletion and edit stats, a timeline with messages per year, the **name and icon history** with who changed them, and every member seen with their message count.
+- **People page** with tabs for all people, private chats (with each chat's message count) and deleted accounts. Sortable by recent activity, message count or name.
+- **Person page** with shared chats and profile history: names, usernames, phone numbers, bios and **profile photo changes**, with dates.
+- **Group and channel info pages** with message, deletion and edit stats, messages per year, **name and icon history** (including who changed them) and members with message counts.
 - **Clean-up tools:**
   - merge a person recorded more than once, or two copies of a chat;
   - rename chats and people;
@@ -34,36 +34,36 @@ A self-hosted archive for your Telegram account. Safetygram signs in like Telegr
 - **What they cover:** wiped chats, deleted messages (instantly or as an hourly summary), deleted accounts, and name or username changes.
 
 **Media and storage**
-- **Media rules per chat type**, which any single chat can override:
+- **Media rules** configurable by chat type and overridable per chat:
   - which kinds of media to save;
   - a size cap;
   - how long to keep media.
 
   Media from deleted messages, wiped chats and deleted accounts is kept forever.
-- **Content-addressed media store.** The same file seen in many chats is stored once.
+- **Single-copy media store:** if the same media is seen in multiple chats, only one copy is kept on disk.
 - **Tools:**
   - repair attachments whose files went missing;
-  - **find unused media** (records and files nothing uses any more) and delete it;
+  - **find and delete unused media** records and files;
   - **permanently delete a chat** and its media, protected by your password.
 
-**Importing:** Telegram Desktop exports (JSON and HTML) and older Safetygram backups (v1 SQLite, v2 MongoDB). Imports merge with what's already logged instead of creating duplicates.
+**Importing:** Telegram Desktop exports (JSON and HTML) and older Safetygram backups (v1 SQLite, v2 MongoDB). Messages already logged are merged instead of duplicated.
 
-**Looks:** two themes, a bold **Memphis** look and a quieter **Classic** one. Both have light and dark modes and work on phones.
+**Themes:** **Memphis** (bold outlines and bright colours) and **Classic** (grey and blue). Both have light and dark modes and work on phones.
 
 ## Screenshots
 
-These come from the [demo archive](demo/README.md), so every person in them is made up. Regenerate them with `pnpm demo:screenshots`.
+Screenshots are from the [demo archive](demo/README.md). All people in them are made up. Regenerate them with `pnpm demo:screenshots`.
 
 | | |
 |---|---|
 | ![Overview: counts of messages, chats, deleted messages and chats, people, deleted accounts and media, and recent alerts](docs/screenshots/overview.png) | ![Edit history popup showing the original text and the edit, with dates](docs/screenshots/edit-history.png) |
-| **Overview:** what's logged, and recent alerts | **Edit history:** every version of an edited message |
+| **Overview:** logged totals and recent alerts | **Edit history:** all versions of an edited message |
 | ![Group info page: stats, timeline, name and icon history, members](docs/screenshots/group-info.png) | ![A person's page: their chats and profile history with photos](docs/screenshots/person.png) |
 | **Group info:** stats, timeline, name and icon history, members | **Person:** chats and profile history |
 | ![People page on the Private chats tab, sorted by most messages](docs/screenshots/people.png) | ![Deleted messages page](docs/screenshots/deleted.png) |
 | **People:** private chats, sorted by message count | **Deleted messages:** newest deletions first |
 | ![Alerts page](docs/screenshots/alerts.png) | ![Search results, including a deleted message](docs/screenshots/search.png) |
-| **Alerts:** wiped chats, deleted accounts, name changes | **Search:** finds deleted and edited-away text too |
+| **Alerts:** wiped chats, deleted accounts, name changes | **Search:** includes deleted and edited messages |
 
 The screenshots above use the Memphis theme in dark mode. Here is the same chat in the Classic theme, in light mode:
 
@@ -86,8 +86,8 @@ Open <http://127.0.0.1:40490>, choose an admin password, then go to **Accounts �
 
 Put a reverse proxy with TLS in front of it, then in `.env`:
 
-- `SAFETYGRAM_ALLOWED_HOSTS=safetygram.example.com`: the name you open it at. Safetygram refuses host names it doesn't know (so a malicious web page can't reach it through DNS rebinding). `localhost`, IP addresses and the public URL under **Settings → Alerts** always work.
-- `SAFETYGRAM_TRUST_PROXY=172.16.0.0/12` (the proxy's address or network, a hop count, or `true`): lets the proxy pass on the client's address, so the login throttle sees real clients. Leave it unset if clients connect directly, or anyone could fake their address.
+- `SAFETYGRAM_ALLOWED_HOSTS=safetygram.example.com`: the host name used to open Safetygram. Unknown host names are refused, which blocks DNS rebinding attacks from malicious web pages. `localhost`, IP addresses and the public URL under **Settings → Alerts** are always allowed.
+- `SAFETYGRAM_TRUST_PROXY=172.16.0.0/12` (the proxy's address or network, a hop count, or `true`): lets the proxy pass on the client's address, so the login throttle sees each client's address. Leave it unset if clients connect directly; otherwise clients can fake their address.
 
 ### Where data lives
 
@@ -97,7 +97,7 @@ Put a reverse proxy with TLS in front of it, then in `.env`:
 | `SAFETYGRAM_MEDIA_DIR`   | `/data/media` | Media files, content-addressed (`ab/cd/<sha256>.<ext>`). Can sit on a different disk or a NAS share. |
 | `SAFETYGRAM_IMPORTS_DIR` | `/imports`    | Read-only drop folder for backups to import (see [Importing backups](#importing-backups)). |
 
-**Back up `SAFETYGRAM_SECRET`** with your data. It encrypts the tdlib sessions; without it you'd have to sign in to Telegram again. The archive itself stays readable without it.
+**Back up `SAFETYGRAM_SECRET`** with your data. It encrypts the tdlib sessions. Without it, accounts must sign in to Telegram again. The archive is readable without it.
 
 To back up a running instance, run `sqlite3 data/safetygram.db ".backup backup.db"` and copy the media folder.
 
@@ -109,11 +109,11 @@ Under **Settings → Alerts** you can send alerts to:
 - an **ntfy** topic
 - a **webhook**
 
-Deleted chats always alert immediately. Single deleted messages alert immediately, as an hourly summary, or not at all. Deleted accounts alert for chat partners and contacts by default, and for group members per group if you opt in.
+Wiped chats always send an alert immediately. Deleted messages send an alert immediately, as an hourly summary, or not at all. Deleted-account alerts cover chat partners and contacts by default, and group members for groups where it is turned on.
 
 ### Importing backups
 
-Put each backup in its own folder inside `SAFETYGRAM_IMPORTS_DIR` (mounted read-only at `/imports`), then open **Import** in the web UI. Backups are detected automatically. Pick the account they belong to and start the import. Each import runs in the background with live progress, and you can cancel it. If it stops part-way (cancelled, or the container restarted) it resumes from its last checkpoint.
+Put each backup in its own folder in `SAFETYGRAM_IMPORTS_DIR` (mounted read-only at `/imports`), then open **Import** in the web UI. Backups are detected automatically. Pick the account the backup belongs to and start the import. Imports run in the background with live progress and can be cancelled. An import that stops part-way (cancelled, or the container restarted) resumes from its last checkpoint.
 
 | Format | What to copy in |
 |---|---|
@@ -122,19 +122,19 @@ Put each backup in its own folder inside `SAFETYGRAM_IMPORTS_DIR` (mounted read-
 | Safetygram v1 (SQLite) | A folder with the `.db` file and its `thumbnails/` folder. |
 | Safetygram v2 (MongoDB) | A `mongodump` output folder (`<db>/messages.bson` etc., `.bson.gz` works too). Alternatively use **From MongoDB…** and give a `mongodb://` URI of a running instance. |
 
-Importing never changes the originals. Messages already logged (live or from another backup) are matched by Telegram id, so overlapping backups merge instead of duplicating, and importing the same backup again is a no-op. Text that differs from what's logged becomes an edit in the message's history, so an old backup can supply the original text of a message that was edited later. Messages a Safetygram backup marked deleted stay deleted ("deleted (from backup)"). Media found in a backup is copied into the media store and kept regardless of media policy. Deleted accounts seen in a backup are recorded without sending alerts.
+Imports do not change the original files. Messages already logged (live or from another backup) are matched by Telegram ID, so overlapping backups are merged instead of duplicated, and importing the same backup again changes nothing. Text that differs from the logged text is added to the message's edit history, so an old backup can add the original text of a message that was edited later. Messages marked deleted in a Safetygram backup stay deleted ("deleted (from backup)"). Media in a backup is copied into the media store and kept regardless of media rules. Deleted accounts found in a backup are logged without sending alerts.
 
 Limitations:
 
-- **HTML exports** have no chat or user ids. Chats and senders are matched to what's already known by display name (import the JSON export first if you have both). Anything unmatched gets a placeholder chat or person. Your own messages are recognized by your account's name, so sign the account in first.
+- **HTML exports** have no chat or user IDs. Chats and senders are matched to known chats and people by display name (import the JSON export first if you have both). Unmatched chats and senders get a placeholder chat or person. Your own messages are recognized by your account's name, so sign the account in first.
 - **Exports** without `date_unixtime` (very old Telegram Desktop versions) and HTML dates without a UTC offset are read as the server's local time.
-- **Telegram Desktop exports** don't contain deleted messages or edit history, only the latest text and an edit time.
-- **Safetygram v1** only logged private chats. Its photos were never stored, only cached stickers in `thumbnails/`.
+- **Telegram Desktop exports** do not contain deleted messages or edit history, only the latest text and an edit time.
+- **Safetygram v1** logged only private chats. It did not store photos, only cached stickers in `thumbnails/`.
 - **Safetygram v2 dumps**: GridFS media is extracted into `SAFETYGRAM_DATA_DIR/import-tmp` during the import, so you need free space roughly the size of `files.chunks.bson`.
 
 #### Turning a raw MongoDB data directory into a dump
 
-If you only have the old `mongod` data folder (for example the v2 `mongo` volume), start a throwaway MongoDB on a copy of it and run `mongodump`:
+If you only have the old `mongod` data folder (for example the v2 `mongo` volume), start a temporary MongoDB on a copy of it and run `mongodump`:
 
 ```sh
 cp -a /path/to/old/mongo-data /tmp/sg2-data         # work on a copy
@@ -148,7 +148,7 @@ Use the MongoDB version the data was written with, or the next major version (Sa
 
 ### Media
 
-Each chat type (private, secret, bot, group, channel) has its own rules: whether to log messages at all, which media types to save, a size cap, and how long to keep media. Any chat can override these from its settings button. The defaults keep everything from private chats, only photos and voice notes from groups (for 30 days), and nothing from channels. Media from deleted messages, wiped chats and deleted accounts is kept forever by default.
+Each chat type (private, secret, bot, group, channel) has its own rules: whether to log messages, which media types to save, a size cap, and how long to keep media. Each chat can override these rules from its settings button. By default, private chats keep all media, groups keep only photos and voice notes (for 30 days), and channels keep no media. Media from deleted messages, wiped chats and deleted accounts is kept forever by default.
 
 ## Development
 

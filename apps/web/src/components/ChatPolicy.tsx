@@ -22,7 +22,7 @@ export function MediaPolicyEditor({ value, onChange }: { value: MediaPolicy; onC
     onChange({ ...value, kinds: value.kinds.includes(k) ? value.kinds.filter((x) => x !== k) : [...value.kinds, k] })
   return (
     <div className="space-y-4">
-      <Switch checked={value.download} onChange={(download) => onChange({ ...value, download })} label="Save media" hint="Download files to disk as they arrive." />
+      <Switch checked={value.download} onChange={(download) => onChange({ ...value, download })} label="Save media" hint="Downloads files to disk as they arrive." />
       <div className={cx('space-y-4', !value.download && 'pointer-events-none opacity-40')}>
         <div className="flex flex-wrap gap-1.5">
           {MEDIA_KINDS.map((k) => (
@@ -99,15 +99,15 @@ export function ChatPolicyModal({ open, onClose, chat }: { open: boolean; onClos
         />
         {mode === 'inherit' && (
           <p className="text-sm text-zinc-500">
-            Uses the default for this type of chat, set under Settings → Logging & media.
+            Uses the default for this chat type from Settings → Logging & media.
             {chat.resolved.source !== 'chat' &&
               ` Currently: messages ${chat.resolved.logMessages ? 'are logged' : 'are not logged'}, media ${chat.resolved.media.download ? 'is saved' : 'is not saved'}.`}
           </p>
         )}
-        {mode === 'ignore' && <p className="text-sm text-zinc-500">Nothing new from this chat will be logged. Messages already logged are kept.</p>}
+        {mode === 'ignore' && <p className="text-sm text-zinc-500">New messages in this chat are not logged. Logged messages are kept.</p>}
         {mode === 'custom' && (
           <div className="space-y-5">
-            <Switch checked={logMessages} onChange={setLogMessages} label="Log messages" hint="Store every message, edit and deletion." />
+            <Switch checked={logMessages} onChange={setLogMessages} label="Log messages" hint="Logs messages, edits and deletions." />
             <div className="rounded-lg bg-zinc-50 p-4 dark:bg-zinc-800/50">
               <MediaPolicyEditor value={media} onChange={setMedia} />
             </div>
@@ -118,7 +118,7 @@ export function ChatPolicyModal({ open, onClose, chat }: { open: boolean; onClos
             checked={watch}
             onChange={setWatch}
             label="Alert when members delete their account"
-            hint="By default only chat partners and contacts trigger deleted-account alerts."
+            hint="Sends deleted-account alerts for members of this chat."
           />
         )}
         <ErrorBox error={save.error} />

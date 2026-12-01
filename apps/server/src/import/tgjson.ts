@@ -363,7 +363,7 @@ export async function openTgJson(target: ImportTarget): Promise<ImportReader> {
           if (chat.chatId === 0) continue
           if (selfId === null && !warnedNoSelf) {
             warnedNoSelf = true
-            ctx.warn('The export does not say whose it is and the account is not logged in: outgoing messages cannot be told apart')
+            ctx.warn('The export does not name its owner and the account is not signed in, so outgoing messages cannot be recognized')
           }
           const parsed = convertExportMessage(v, chat.chatId, selfId, baseDir)
           if (!parsed) {

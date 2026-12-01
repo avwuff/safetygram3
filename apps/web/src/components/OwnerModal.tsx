@@ -44,11 +44,11 @@ export function OwnerModal({ chat, open, onClose }: { chat: ChatDTO; open: boole
         <div className="space-y-3 text-sm">
           <p>
             {fmtNum(save.data.messages)} message{save.data.messages === 1 ? ' is' : 's are'} now shown as yours.
-            {save.data.merged > 0 && ` ${fmtNum(save.data.merged)} name${save.data.merged === 1 ? ' was' : 's were'} added to your own name history, so importing this backup again recognizes you.`}
+            {save.data.merged > 0 && ` ${fmtNum(save.data.merged)} name${save.data.merged === 1 ? ' was' : 's were'} added to your name history, so future imports of this backup recognize you.`}
           </p>
           {save.data.personal && (
             <p>
-              This is now a personal chat. If you have another copy of it (for example the one Telegram logs), merge the two with the merge button at the top of
+              This is now a personal chat. If there is another copy of it (for example the live-logged one), merge them with the merge button at the top of
               the chat.
             </p>
           )}
@@ -62,8 +62,8 @@ export function OwnerModal({ chat, open, onClose }: { chat: ChatDTO; open: boole
         <div className="space-y-4">
           <p className="text-sm text-zinc-500">
             {isGroup
-              ? 'This chat was imported as a group because Safetygram couldn’t tell which name in it is yours. Pick every name that is you (you may have been renamed). If one person is left, it becomes a personal chat with them.'
-              : 'Some messages here are from someone who is neither you nor the other person: usually you, under a name an import didn’t recognize. Pick every name that is you.'}
+              ? 'This chat was imported as a group because the import could not tell which name is yours. Pick all names that are you (including old names). If one other person is left, the chat becomes a personal chat with them.'
+              : 'Some messages here are from a sender who is neither you nor the other person, usually you under a name the import did not recognize. Pick all names that are you.'}
           </p>
           <ErrorBox error={senders.error ?? save.error} />
           {senders.isPending ? (

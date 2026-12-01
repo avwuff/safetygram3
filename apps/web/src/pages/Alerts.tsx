@@ -9,8 +9,8 @@ import { useAppState } from '../lib/state'
 import { useState } from 'react'
 
 const KIND_LABELS: Record<string, string> = {
-  chat_wiped: 'Chat deleted',
-  chat_wiped_offline: 'Chat deleted (offline)',
+  chat_wiped: 'Chat wiped',
+  chat_wiped_offline: 'Chat wiped (offline)',
   messages_deleted: 'Messages deleted',
   account_deleted: 'Account deleted',
   possible_reregistration: 'Possible new account',
@@ -36,7 +36,7 @@ function detailLine(e: EventDTO): string | null {
   switch (e.kind) {
     case 'chat_wiped':
     case 'chat_wiped_offline':
-      return d.preserved !== undefined ? `${d.preserved} messages preserved` : null
+      return d.preserved !== undefined ? `${d.preserved} messages kept` : null
     case 'messages_deleted':
       return Array.isArray(d.preview) && d.preview.length ? `“${String(d.preview[0]).slice(0, 140)}”${d.count && Number(d.count) > 1 ? ` and ${Number(d.count) - 1} more` : ''}` : null
     case 'account_deleted':
@@ -47,7 +47,7 @@ function detailLine(e: EventDTO): string | null {
     case 'username_changed':
       return d.from !== undefined ? `${String(d.from || '—')} → ${String(d.to || '—')}` : null
     case 'possible_reregistration':
-      return d.previousName ? `Same phone number as ${d.previousName}, who deleted their account` : null
+      return d.previousName ? `Same phone number as deleted account ${d.previousName}` : null
     case 'login':
     case 'login_failed':
       return d.ip ? `from ${d.ip}` : null
@@ -76,7 +76,7 @@ export function AlertsPage() {
     <>
       <PageHeader
         title="Alerts"
-        subtitle="Everything Safetygram noticed. Muted items were recorded without sending a notification."
+        subtitle="Alert history. Muted alerts are logged but do not send notifications."
         actions={
           <Select value={kind} onChange={(e) => setKind(e.target.value)} className="w-auto">
             <option value="">All events</option>
