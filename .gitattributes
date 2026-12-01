@@ -1,2 +1,4 @@
 *.sh text eol=lf
 Dockerfile text eol=lf
+# The demo archive is content-addressed: keep its bytes exactly as written.
+demo/snapshot/** -text
