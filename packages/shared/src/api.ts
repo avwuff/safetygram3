@@ -76,6 +76,50 @@ export interface MediaRepairDTO {
   missing: number
 }
 
+/** One thing the "unused media" tool found. */
+export interface OrphanMediaItemDTO {
+  /** row: a media record nothing refers to; stray: a file in the media folder no record points at; partial: a copy left by an interrupted save. */
+  kind: 'row' | 'stray' | 'partial'
+  mediaId: number | null
+  /** The file's name (records), or its path inside the media folder (files). */
+  name: string
+  size: number | null
+  mime: string | null
+  /** photo, video, profile_photo… (records only). */
+  mediaKind: string | null
+  state: string | null
+  /** Whether deleting it frees a file on disk. */
+  hasFile: boolean
+  /** When it was saved (records) or last written (files), unix ms. */
+  seenAt: number | null
+}
+
+export interface OrphanMediaGroupDTO {
+  count: number
+  bytes: number
+  /** The first few found. */
+  sample: OrphanMediaItemDTO[]
+}
+
+export interface OrphanMediaDTO {
+  /** Media records nothing refers to; `files` of them have a file on disk only they use (`bytes`). */
+  rows: OrphanMediaGroupDTO & { files: number }
+  /** Files in the media folder no media record points at. */
+  stray: OrphanMediaGroupDTO
+  /** Partial copies left in the media folder by interrupted saves. */
+  partial: OrphanMediaGroupDTO
+  /** Unreferenced media whose file may still arrive (not offered for deletion). */
+  inProgress: number
+}
+
+export interface OrphanMediaDeleteDTO {
+  /** Media records deleted. */
+  rows: number
+  /** Files removed from disk, and their size. */
+  files: number
+  bytes: number
+}
+
 /** One thing looked at while repairing an attachment, and what was found. */
 export interface MediaRepairStep {
   check: string
