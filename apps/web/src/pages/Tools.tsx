@@ -1,20 +1,29 @@
-import type { DuplicateCandidateDTO, MediaRepairDTO, NameRecoveryDTO, PersonSummaryDTO } from '@safetygram/shared'
+import type {
+  DuplicateCandidateDTO,
+  MediaRepairDTO,
+  NameRecoveryDTO,
+  OrphanMediaDeleteDTO,
+  OrphanMediaDTO,
+  OrphanMediaItemDTO,
+  PersonSummaryDTO,
+} from '@safetygram/shared'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ArrowLeftRight, ArrowRight, Check, Ghost, ImageOff, Merge, RefreshCw, UserCheck, Wrench, X } from 'lucide-react'
+import { ArrowLeftRight, ArrowRight, Check, Ghost, HardDrive, ImageOff, Merge, RefreshCw, Trash2, UserCheck, Wrench, X } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router'
-import { Avatar, Badge, Button, Card, cx, Empty, ErrorBox, Loading, PageHeader, Tabs } from '../components/ui'
+import { Avatar, Badge, Button, Card, cx, Empty, ErrorBox, Loading, Modal, PageHeader, Tabs } from '../components/ui'
 import { api } from '../lib/api'
-import { fmtAgo, fmtFull, fmtNum } from '../lib/format'
+import { fmtAgo, fmtBytes, fmtFull, fmtNum } from '../lib/format'
 
 export function ToolsPage() {
   return (
     <>
-      <PageHeader title="Tools" subtitle="Clean up people records: name deleted accounts and combine one person recorded more than once." />
+      <PageHeader title="Tools" subtitle="Clean up people records and media: name deleted accounts, combine one person recorded more than once, and free disk space." />
       <div className="space-y-6">
         <DeletedNames />
         <Duplicates />
         <RepairMedia />
+        <UnusedMedia />
       </div>
     </>
   )
@@ -90,6 +99,145 @@ function RepairMedia() {
         </p>
       )}
     </Card>
+  )
+}
+
+// ----------------------------------------------------------- unused media
+
+type OrphanGroup = 'rows' | 'stray' | 'partial'
+
+const ORPHAN_LABEL: Record<OrphanGroup, string> = {
+  rows: 'Records nothing uses',
+  stray: 'Files without a record',
+  partial: 'Unfinished copies',
+}
+
+function UnusedMedia() {
+  const [confirming, setConfirming] = useState(false)
+  const [tab, setTab] = useState<OrphanGroup>('rows')
+  const scan = useMutation({ mutationFn: () => api.get<OrphanMediaDTO>('/api/tools/orphan-media') })
+  const remove = useMutation({
+    mutationFn: () => api.post<OrphanMediaDeleteDTO>('/api/tools/orphan-media/delete', {}),
+    onSuccess: () => {
+      setConfirming(false)
+      scan.reset()
+    },
+  })
+  const found = scan.data
+  const total = found ? found.rows.count + found.stray.count + found.partial.count : 0
+  const bytes = found ? found.rows.bytes + found.stray.bytes + found.partial.bytes : 0
+  const files = found ? found.stray.count + found.partial.count : 0
+  const groups = found ? (['rows', 'stray', 'partial'] as const).filter((g) => found[g].count > 0) : []
+  const shown = groups.includes(tab) ? tab : groups[0]
+  return (
+    <Card
+      title="Find unused media"
+      actions={
+        <div className="flex items-center gap-2">
+          {found && total > 0 && (
+            <Button variant="danger" size="sm" onClick={() => setConfirming(true)}>
+              <Trash2 className="size-4" /> Delete these
+            </Button>
+          )}
+          <Button size="sm" variant={found ? 'ghost' : 'secondary'} busy={scan.isPending} onClick={() => (remove.reset(), scan.mutate())}>
+            {found ? <RefreshCw className="size-3.5" /> : <HardDrive className="size-4" />} {found ? 'Check again' : 'Check'}
+          </Button>
+        </div>
+      }
+    >
+      <p className="mb-3 text-sm text-zinc-500">
+        Finds photos and files no message, profile or chat uses any more, and files in the media folder no record points at, to free disk space. Anything
+        still in use, or still being downloaded, is never offered. Checking a large media folder can take a while.
+      </p>
+      <ErrorBox error={scan.error ?? remove.error} />
+      {remove.data && (
+        <p className="text-sm text-emerald-600 dark:text-emerald-400">
+          Deleted {fmtNum(remove.data.rows)} record(s) and {fmtNum(remove.data.files)} file(s), freeing {fmtBytes(remove.data.bytes)}.
+        </p>
+      )}
+      {found && (
+        <div className="space-y-3">
+          <ul className="space-y-1 text-sm">
+            <li>
+              {fmtNum(found.rows.count)} media record(s) nothing uses
+              {found.rows.files > 0 && `, with ${fmtNum(found.rows.files)} file(s) (${fmtBytes(found.rows.bytes)}) only they use`}
+            </li>
+            <li>
+              {fmtNum(found.stray.count)} file(s) in the media folder no record points at{found.stray.count > 0 && ` (${fmtBytes(found.stray.bytes)})`}
+            </li>
+            {found.partial.count > 0 && (
+              <li>
+                {fmtNum(found.partial.count)} unfinished cop{found.partial.count === 1 ? 'y' : 'ies'} left by interrupted saves ({fmtBytes(found.partial.bytes)})
+              </li>
+            )}
+            {found.inProgress > 0 && <li className="text-zinc-500">{fmtNum(found.inProgress)} unused record(s) still waiting for their file are left alone.</li>}
+            {total === 0 ? (
+              <li className="text-emerald-600 dark:text-emerald-400">No unused media.</li>
+            ) : (
+              <li className="font-medium">Deleting frees {fmtBytes(bytes)}.</li>
+            )}
+          </ul>
+          {shown && (
+            <>
+              {groups.length > 1 && (
+                <Tabs value={shown} onChange={setTab} options={groups.map((g) => ({ value: g, label: `${ORPHAN_LABEL[g]} (${fmtNum(found[g].count)})` }))} />
+              )}
+              <OrphanSample items={found[shown].sample} more={found[shown].count - found[shown].sample.length} />
+            </>
+          )}
+        </div>
+      )}
+      <Modal open={confirming} onClose={() => setConfirming(false)} title="Delete unused media?">
+        <div className="space-y-4 text-sm">
+          {found && (
+            <p>
+              {[found.rows.count > 0 && `${fmtNum(found.rows.count)} media record(s) nothing uses`, files > 0 && `${fmtNum(files)} file(s) without a record`]
+                .filter(Boolean)
+                .join(' and ')}{' '}
+              will be deleted, freeing about {fmtBytes(bytes)}.
+            </p>
+          )}
+          <p className="text-zinc-500">This can't be undone. Each item is checked again first: anything that came into use since the check is kept.</p>
+          <ErrorBox error={remove.error} />
+          <div className="flex justify-end gap-2">
+            <Button variant="ghost" onClick={() => setConfirming(false)}>
+              Cancel
+            </Button>
+            <Button variant="danger" busy={remove.isPending} onClick={() => remove.mutate()}>
+              <Trash2 className="size-4" /> Delete
+            </Button>
+          </div>
+        </div>
+      </Modal>
+    </Card>
+  )
+}
+
+function OrphanSample({ items, more }: { items: OrphanMediaItemDTO[]; more: number }) {
+  return (
+    <div>
+      <ul className="-mx-2 divide-y divide-zinc-100 text-sm dark:divide-zinc-800">
+        {items.map((it) => (
+          <li key={`${it.kind}:${it.mediaId ?? it.name}`} className="flex flex-wrap items-center gap-x-3 gap-y-0.5 px-2 py-1.5">
+            <span className="min-w-0 flex-1 truncate font-mono text-xs" title={it.name}>
+              {it.name}
+            </span>
+            {it.mediaKind && <Badge>{it.mediaKind.replace('_', ' ')}</Badge>}
+            {it.mime && <span className="text-xs text-zinc-500">{it.mime}</span>}
+            <span
+              className={cx('w-16 text-right text-xs tabular-nums', it.hasFile ? 'text-zinc-700 dark:text-zinc-300' : 'text-zinc-400')}
+              title={it.hasFile ? undefined : 'No file on disk to free'}
+            >
+              {it.size !== null ? fmtBytes(it.size) : '—'}
+            </span>
+            <span className="w-28 text-right text-xs text-zinc-500" title={it.seenAt ? fmtFull(it.seenAt) : undefined}>
+              {it.seenAt ? fmtAgo(it.seenAt) : '—'}
+            </span>
+          </li>
+        ))}
+      </ul>
+      {more > 0 && <p className="mt-1 text-xs text-zinc-500">and {fmtNum(more)} more</p>}
+    </div>
   )
 }
 
