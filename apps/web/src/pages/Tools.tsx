@@ -389,6 +389,15 @@ function Duplicates() {
 function DuplicateRow({ d }: { d: DuplicateCandidateDTO }) {
   const qc = useQueryClient()
   const [swapped, setSwapped] = useState(false)
+  // A row that is done stays put for a moment, then collapses before it leaves
+  // the list, so the rows below don't jump up under the pointer.
+  const [done, setDone] = useState<'merged' | 'dismissed' | null>(null)
+  const [collapsing, setCollapsing] = useState(false)
+  const leave = (how: 'merged' | 'dismissed', remove: () => void) => {
+    setDone(how)
+    setTimeout(() => setCollapsing(true), 600)
+    setTimeout(remove, 600 + 350)
+  }
   const from = swapped ? d.into : d.from
   const into = swapped ? d.from : d.into
   const merge = useMutation({
@@ -397,11 +406,13 @@ function DuplicateRow({ d }: { d: DuplicateCandidateDTO }) {
       // Finding duplicates reads the whole archive: rather than run it again
       // after every merge, drop this pair here, and point the merged-away
       // person's other suggestions at the one kept.
-      qc.setQueryData<DuplicateCandidateDTO[]>(['tools', 'duplicates'], (list) =>
-        list
-          ?.filter((x) => !(x.from.userId === from.userId && x.into.userId === into.userId) && !(x.from.userId === into.userId && x.into.userId === from.userId))
-          .map((x) => (x.into.userId === from.userId ? { ...x, into } : x.from.userId === from.userId ? { ...x, from: into } : x))
-          .filter((x) => x.from.userId !== x.into.userId),
+      leave('merged', () =>
+        qc.setQueryData<DuplicateCandidateDTO[]>(['tools', 'duplicates'], (list) =>
+          list
+            ?.filter((x) => !(x.from.userId === from.userId && x.into.userId === into.userId) && !(x.from.userId === into.userId && x.into.userId === from.userId))
+            .map((x) => (x.into.userId === from.userId ? { ...x, into } : x.from.userId === from.userId ? { ...x, from: into } : x))
+            .filter((x) => x.from.userId !== x.into.userId),
+        ),
       )
       return qc.invalidateQueries({ predicate: (q) => !(q.queryKey[0] === 'tools' && q.queryKey[1] === 'duplicates') })
     },
@@ -409,40 +420,61 @@ function DuplicateRow({ d }: { d: DuplicateCandidateDTO }) {
   const dismiss = useMutation({
     mutationFn: () => api.post('/api/tools/duplicates/dismiss', { a: d.from.userId, b: d.into.userId }),
     onSuccess: () =>
-      qc.setQueryData<DuplicateCandidateDTO[]>(['tools', 'duplicates'], (list) =>
-        list?.filter((x) => !(x.from.userId === d.from.userId && x.into.userId === d.into.userId)),
+      leave('dismissed', () =>
+        qc.setQueryData<DuplicateCandidateDTO[]>(['tools', 'duplicates'], (list) =>
+          list?.filter((x) => !(x.from.userId === d.from.userId && x.into.userId === d.into.userId)),
+        ),
       ),
   })
   return (
-    <li className="px-2 py-2.5">
-      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-        <PersonChip p={from} className="w-64" />
-        <div className="flex items-center gap-1 text-zinc-400">
-          <ArrowRight className="size-4" />
-          {d.swappable && (
-            <button type="button" onClick={() => setSwapped((s) => !s)} className="rounded p-1 hover:bg-zinc-100 dark:hover:bg-zinc-800" title="Swap: keep the other one">
-              <ArrowLeftRight className="size-3.5" />
-            </button>
-          )}
-        </div>
-        <PersonChip p={into} className="w-64" />
-        <div className="ml-auto flex items-center gap-2">
-          <Button size="sm" variant="primary" busy={merge.isPending} disabled={dismiss.isPending} onClick={() => merge.mutate()} title={`Merge into ${into.displayName}`}>
-            <Merge className="size-3.5" /> Merge
-          </Button>
-          <Button size="sm" variant="ghost" busy={dismiss.isPending} disabled={merge.isPending} onClick={() => dismiss.mutate()} title="Stop suggesting these two">
-            <X className="size-3.5" /> Not the same
-          </Button>
+    <li
+      className={cx(
+        'grid transition-[grid-template-rows,opacity] duration-300 ease-out',
+        collapsing ? 'grid-rows-[0fr] opacity-0' : 'grid-rows-[1fr]',
+        done && 'pointer-events-none',
+      )}
+      aria-hidden={collapsing || undefined}
+    >
+      <div className={cx('min-h-0 overflow-hidden transition-colors', done === 'merged' && 'bg-emerald-50 dark:bg-emerald-950/40')}>
+        <div className="px-2 py-2.5">
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+            <PersonChip p={from} className="w-64" />
+            <div className="flex items-center gap-1 text-zinc-400">
+              <ArrowRight className="size-4" />
+              {d.swappable && (
+                <button type="button" onClick={() => setSwapped((s) => !s)} className="rounded p-1 hover:bg-zinc-100 dark:hover:bg-zinc-800" title="Swap: keep the other one">
+                  <ArrowLeftRight className="size-3.5" />
+                </button>
+              )}
+            </div>
+            <PersonChip p={into} className="w-64" />
+            <div className="ml-auto flex items-center gap-2">
+              {done ? (
+                <span className="flex h-8 items-center gap-1.5 px-2 text-sm font-medium text-emerald-700 dark:text-emerald-400">
+                  <Check className="size-4" /> {done === 'merged' ? `Merged into ${into.displayName}` : 'Won’t be suggested again'}
+                </span>
+              ) : (
+                <>
+                  <Button size="sm" variant="primary" busy={merge.isPending} disabled={dismiss.isPending} onClick={() => merge.mutate()} title={`Merge into ${into.displayName}`}>
+                    <Merge className="size-3.5" /> Merge
+                  </Button>
+                  <Button size="sm" variant="ghost" busy={dismiss.isPending} disabled={merge.isPending} onClick={() => dismiss.mutate()} title="Stop suggesting these two">
+                    <X className="size-3.5" /> Not the same
+                  </Button>
+                </>
+              )}
+            </div>
+          </div>
+          <div className="mt-1 flex flex-wrap gap-1.5 pl-1.5">
+            {d.evidence.map((e) => (
+              <Badge key={`${e.kind}:${e.detail}`} tone={e.kind === 'name' ? 'zinc' : 'blue'}>
+                {EVIDENCE_LABEL[e.kind]}: {e.detail}
+              </Badge>
+            ))}
+          </div>
+          <ErrorBox error={merge.error ?? dismiss.error} />
         </div>
       </div>
-      <div className="mt-1 flex flex-wrap gap-1.5 pl-1.5">
-        {d.evidence.map((e) => (
-          <Badge key={`${e.kind}:${e.detail}`} tone={e.kind === 'name' ? 'zinc' : 'blue'}>
-            {EVIDENCE_LABEL[e.kind]}: {e.detail}
-          </Badge>
-        ))}
-      </div>
-      <ErrorBox error={merge.error ?? dismiss.error} />
     </li>
   )
 }
