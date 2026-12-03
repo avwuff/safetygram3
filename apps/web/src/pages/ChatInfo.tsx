@@ -75,10 +75,10 @@ export function ChatInfoPage() {
 
   return (
     <div className="space-y-5">
-      <div className="flex items-center gap-4">
+      <div className="flex flex-wrap items-center gap-4">
         <Avatar id={c.chatId} name={c.title} mediaId={c.photoMediaId} size={72} />
-        <div className="min-w-0">
-          <h1 className="m-title text-xl font-semibold tracking-tight">{c.title}</h1>
+        <div className="min-w-0 flex-1 basis-48">
+          <h1 className="m-title text-xl font-semibold tracking-tight break-words">{c.title}</h1>
           <div className="mt-1 flex flex-wrap items-center gap-2 text-sm text-zinc-500">
             <Badge>{KIND_LABEL[c.kind]}</Badge>
             <span>ID {c.chatId}</span>
@@ -90,7 +90,7 @@ export function ChatInfoPage() {
             )}
           </div>
         </div>
-        <div className="ml-auto shrink-0">
+        <div className="shrink-0">
           <Link to={chatUrl}>
             <Button variant="primary">
               <MessagesSquare className="size-4" /> Open chat
