@@ -174,6 +174,8 @@ interface BackfillStatus {
   fetched: number
   inserted: number
   oldestDate: number | null
+  restored: number
+  missing: number
   error?: string
 }
 type ChatDetail = ChatDTO & { backfill: BackfillStatus | null; needsOwner: boolean }
@@ -410,6 +412,8 @@ function ChatView({ accountId, chatId }: { accountId: number; chatId: number }) 
                     {' '}
                     · history import {c.backfill.state}: {fmtNum(c.backfill.inserted)} new of {fmtNum(c.backfill.fetched)}
                     {c.backfill.oldestDate ? ` (back to ${fmtListDate(c.backfill.oldestDate)})` : ''}
+                    {c.backfill.restored ? ` · ${fmtNum(c.backfill.restored)} no longer marked deleted` : ''}
+                    {c.backfill.missing ? ` · ${fmtNum(c.backfill.missing)} missing, marked deleted` : ''}
                     {c.backfill.error ? ` — ${c.backfill.error}` : ''}
                   </span>
                 )}

@@ -325,7 +325,7 @@ function DeletedNames() {
 
 // ------------------------------------------------------------- duplicates
 
-const EVIDENCE_LABEL: Record<string, string> = { username: 'Same username', phone: 'Same phone', messages: 'Same messages', name: 'Same name' }
+const EVIDENCE_LABEL: Record<string, string> = { username: 'Same username', phone: 'Same phone', messages: 'Same messages', name: 'Same name', chat: 'Chat named' }
 
 function Duplicates() {
   const res = useQuery({
@@ -467,7 +467,7 @@ function DuplicateRow({ d }: { d: DuplicateCandidateDTO }) {
           </div>
           <div className="mt-1 flex flex-wrap gap-1.5 pl-1.5">
             {d.evidence.map((e) => (
-              <Badge key={`${e.kind}:${e.detail}`} tone={e.kind === 'name' ? 'zinc' : 'blue'}>
+              <Badge key={`${e.kind}:${e.detail}`} tone={e.kind === 'name' || e.kind === 'chat' ? 'zinc' : 'blue'}>
                 {EVIDENCE_LABEL[e.kind]}: {e.detail}
               </Badge>
             ))}
