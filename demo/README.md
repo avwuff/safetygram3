@@ -12,7 +12,8 @@ It holds:
 | Path | What it is |
 |---|---|
 | `snapshot/` | The archive itself: `safetygram.db` and its `media/` folder. Committed, so nothing needs generating. |
-| `seed.ts` | Rebuilds `snapshot/` from scratch. Dates are relative to when it runs. |
+| `seed.ts` | Rebuilds `snapshot/` from scratch. Dates are relative to when it runs. Its pictures are drawn as SVG and saved as PNG by headless Chrome or Edge, because the app serves SVG files only as downloads. |
+| `browser.ts` | Finds Chrome or Edge, and turns SVG into PNG for `seed.ts`. |
 | `start.ts` | Runs the server on a temporary copy of the snapshot, so the snapshot is not changed. Telegram stays off. |
 | `screenshots.ts` | Takes the README screenshots in headless Chrome or Edge and writes them to `docs/screenshots/`. |
 
@@ -23,7 +24,7 @@ pnpm demo:screenshots     # all screenshots (or: node demo/screenshots.ts chat,p
 pnpm demo:seed            # regenerate the snapshot (then commit it)
 ```
 
-The web UI is served from `apps/web/dist`, so run `pnpm build` first if you changed it (`demo:screenshots` builds it when it is missing). If no browser is found, set `SAFETYGRAM_BROWSER` to the Chrome or Edge executable.
+The web UI is served from `apps/web/dist`, so run `pnpm build` first if you changed it (`demo:screenshots` builds it when it is missing). `demo:seed` and `demo:screenshots` both need Chrome or Edge. If no browser is found, set `SAFETYGRAM_BROWSER` to the Chrome or Edge executable.
 
 Server tests can use it through `demoDb()` in `apps/server/test/helpers.ts`, which opens a private copy with any newer migrations applied. `test/demo.test.ts` checks that the snapshot still opens and has what the screenshots rely on.
 

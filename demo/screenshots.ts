@@ -7,6 +7,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { findBrowser } from './browser.ts'
 import { DEMO_PASSWORD, startDemo } from './start.ts'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
@@ -35,24 +36,6 @@ export const SHOTS: Shot[] = [
   { name: 'alerts', path: '/alerts', theme: 'memphis', dark: true },
   { name: 'search', path: '/search?q=pick', theme: 'memphis', dark: true },
 ]
-
-function findBrowser(): string {
-  const candidates = [
-    process.env.SAFETYGRAM_BROWSER,
-    'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
-    'C:/Program Files/Microsoft/Edge/Application/msedge.exe',
-    'C:/Program Files/Google/Chrome/Application/chrome.exe',
-    '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
-    '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge',
-    '/usr/bin/google-chrome',
-    '/usr/bin/chromium',
-    '/usr/bin/chromium-browser',
-    '/usr/bin/microsoft-edge',
-  ]
-  const found = candidates.find((c) => c && fs.existsSync(c))
-  if (!found) throw new Error('No Chrome or Edge found: set SAFETYGRAM_BROWSER to the browser executable')
-  return found
-}
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
