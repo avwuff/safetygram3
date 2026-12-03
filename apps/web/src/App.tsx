@@ -14,6 +14,7 @@ import { DashboardPage } from './pages/Dashboard'
 import { DeletedPage } from './pages/Deleted'
 import { ImportPage } from './pages/Import'
 import { LoginPage, SetupPage } from './pages/Login'
+import { LogsPage } from './pages/Logs'
 import { PeoplePage, PersonPage } from './pages/People'
 import { SearchPage } from './pages/Search'
 import { SettingsPage } from './pages/Settings'
@@ -45,6 +46,7 @@ export function App() {
           <Route path="settings" element={<SettingsPage />} />
           <Route path="accounts" element={<AccountsPage />} />
           <Route path="import" element={<ImportPage />} />
+          <Route path="logs" element={<LogsPage />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Route>
       </Routes>

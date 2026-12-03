@@ -8,7 +8,7 @@ import { AccountWatcher } from './detect/accounts.ts'
 import { Directory } from './directory.ts'
 import { ImportManager } from './import/manager.ts'
 import { MergeEngine } from './ingest/merge.ts'
-import { createLogger } from './log.ts'
+import { createLogger, normalizeLevel } from './log.ts'
 import { runPreflight } from './preflight.ts'
 import { MediaService } from './media/service.ts'
 import { MediaStore } from './media/store.ts'
@@ -19,8 +19,8 @@ import { configureTdlib } from './telegram/tdl.ts'
 
 async function main(): Promise<void> {
   const cfg = loadConfig()
-  const log = createLogger(cfg.logLevel)
-  log.info({ dataDir: cfg.dataDir, mediaDir: cfg.mediaDir, logLevel: log.level }, 'starting Safetygram')
+  const log = createLogger({ level: cfg.logLevel, panelLevel: cfg.logPanelLevel })
+  log.info({ dataDir: cfg.dataDir, mediaDir: cfg.mediaDir, logLevel: normalizeLevel(cfg.logLevel), logPanelLevel: normalizeLevel(cfg.logPanelLevel, 'debug') }, 'starting Safetygram')
   if (!cfg.tgApiId || !cfg.tgApiHash) log.warn('TG_API_ID / TG_API_HASH are not set: Telegram accounts cannot connect')
   runPreflight(cfg, log)
 
@@ -35,7 +35,7 @@ async function main(): Promise<void> {
   const svc: Services = { cfg, db, log, settings, merge, media, events, dir, bus, watcher }
 
   const accounts = new AccountManager(svc)
-  configureTdlib(log.level, log.child({ mod: 'tdlib' }))
+  configureTdlib(cfg, log.child({ mod: 'tdlib' }))
   const imports = new ImportManager(svc)
   imports.recover()
   const app = await buildServer({ svc, accounts, imports })
