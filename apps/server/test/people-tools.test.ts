@@ -3,7 +3,7 @@ import { buildServer } from '../src/api/server.ts'
 import { Consolidator } from '../src/ingest/consolidate.ts'
 import { PeopleTools } from '../src/ingest/people-tools.ts'
 import type { MessageRecord } from '../src/ingest/types.ts'
-import { SYNTHETIC_USER_BASE } from '../src/import/util.ts'
+import { SYNTHETIC_CHAT_BASE, SYNTHETIC_USER_BASE } from '../src/import/util.ts'
 import { AccountManager } from '../src/telegram/manager.ts'
 import { serverToTdMessageId } from '../src/util.ts'
 import { importSource, testServices } from './helpers.ts'
@@ -149,6 +149,37 @@ describe('finding one person split across records', () => {
     person(PH + 12, imp, 'Kimberly')
     texts.forEach((t, i) => (say(live, 800, 400 + i, t, T0 + i * 60), say(imp, PH + 12, 400 + i, t, T0 + i * 60 + (i + 1) * 3_600)))
     expect(evidence(800, PH + 12)).toEqual([])
+  })
+
+  it('a two-person chat an import made a group of is named after the other person', () => {
+    const { svc, live, imp, tools, c } = setup()
+    svc.db.prepare('UPDATE accounts SET tg_user_id = 1 WHERE account_id = 1').run()
+    svc.merge.observeUser(1, live, { userId: 1, userType: 'regular', firstName: 'Me' })
+    svc.merge.observeUser(1, live, { userId: 900, userType: 'regular', firstName: 'Jamie', lastName: 'Lee' })
+    svc.merge.observeChat(1, live, { chatId: 900, kind: 'private', peerUserId: 900 })
+    svc.merge.upsertMessage(1, live, msg(900, 1, { senderUserId: 900 }))
+    // The export called the chat "Jamie Lee", but Jamie's messages "J".
+    const G = SYNTHETIC_CHAT_BASE - 77
+    svc.merge.observeChat(1, imp, { chatId: G, kind: 'basic_group', title: 'Jamie Lee' })
+    svc.merge.observeUser(1, imp, { userId: PH + 20, userType: 'regular', firstName: 'J' })
+    svc.merge.upsertMessage(1, imp, msg(G, 50, { senderUserId: PH + 20 }))
+    svc.merge.upsertMessage(1, imp, msg(G, 51, { senderUserId: 1, isOutgoing: true }))
+    // A third person: a real group, not suggested.
+    const G2 = SYNTHETIC_CHAT_BASE - 78
+    svc.merge.observeChat(1, imp, { chatId: G2, kind: 'basic_group', title: 'Jamie Lee' })
+    for (const [i, u] of [PH + 21, PH + 22].entries()) {
+      svc.merge.observeUser(1, imp, { userId: u, userType: 'regular', firstName: `K${i}` })
+      svc.merge.upsertMessage(1, imp, msg(G2, 60 + i, { senderUserId: u }))
+    }
+    svc.merge.upsertMessage(1, imp, msg(G2, 62, { senderUserId: 1, isOutgoing: true }))
+
+    const d = tools.duplicates()
+    expect(d.map((x) => [x.from.userId, x.into.userId, x.strong, x.evidence.map((e) => `${e.kind}:${e.detail}`)])).toEqual([[PH + 20, 900, false, ['chat:Jamie Lee']]])
+    // Merged: the made-up group is the personal chat with Jamie.
+    c.mergeUsers(PH + 20, 900)
+    expect(svc.db.prepare('SELECT count(*) AS n FROM messages WHERE account_id = 1 AND chat_id = 900').get()).toEqual({ n: 3 })
+    expect(svc.db.prepare('SELECT count(*) AS n FROM chats WHERE chat_id = ?').get(G)).toEqual({ n: 0 })
+    expect(tools.duplicates()).toEqual([])
   })
 
   it('works through the API', async () => {

@@ -61,6 +61,15 @@ function richText(el: HTMLElement | null): string | null {
   return t || null
 }
 
+/**
+ * "Alice via @gif": Alice sent it through an inline bot. The sender is Alice;
+ * the bot is kept apart (as the JSON export's via_bot).
+ */
+export function splitViaBot(name: string | null): { name: string | null; viaBot: string | null } {
+  const m = name ? /^(.*\S)\s+via\s+(@[A-Za-z0-9_]+)$/s.exec(name) : null
+  return m ? { name: m[1]!, viaBot: m[2]! } : { name, viaBot: null }
+}
+
 const MEDIA_CLASSES: [RegExp, string][] = [
   [/voice/, 'voice'],
   [/audio/, 'audio'],
@@ -171,14 +180,15 @@ export function parseHtmlPage(html: string, baseDir: string, prevFrom: string | 
     const date = parseHtmlDate(dateEl?.getAttribute('title'))
     if (date !== null) lastDate = date
     const fromEl = child(body, 'from_name')
-    if (fromEl) lastFrom = richText(fromEl)
+    let viaBot: string | null = null
+    if (fromEl) ({ name: lastFrom, viaBot } = splitViaBot(richText(fromEl)))
     else if (!has(el, 'joined')) lastFrom = null
     let content: HTMLElement = body
     let forwardedFrom: string | null = null
     const fwd = children(body).find((c) => has(c, 'forwarded', 'body'))
     if (fwd) {
       const fn = child(fwd, 'from_name')
-      forwardedFrom = fn ? (fn.childNodes.find((n) => (n as HTMLElement).tagName === undefined || (n as HTMLElement).tagName === null)?.text.trim() ?? richText(fn)) : null
+      forwardedFrom = fn ? splitViaBot(fn.childNodes.find((n) => (n as HTMLElement).tagName === undefined || (n as HTMLElement).tagName === null)?.text.trim() ?? richText(fn)).name : null
       content = fwd
     }
     const replyA = child(body, 'reply_to')?.querySelector('a')
@@ -222,6 +232,7 @@ export function parseHtmlPage(html: string, baseDir: string, prevFrom: string | 
         }
       }
     }
+    if (viaBot) extra = { ...extra, viaBot }
     out.push({
       serverId,
       service: false,

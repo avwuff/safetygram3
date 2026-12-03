@@ -310,6 +310,8 @@ export function MessageBubble({ msg, showSender, isGroup, avatars = false }: { m
   // Stickers never show their text (an export's emoji), so they never get a bubble either.
   const bare = msg.kind === 'sticker' || (msg.kind === 'video_note' && !msg.text)
   const senderName = msg.sender?.displayName ?? msg.senderChatTitle ?? 'Unknown'
+  // Sent through an inline bot ("Alice via @gif"): Alice is the sender.
+  const viaBot = typeof msg.extra?.viaBot === 'string' ? msg.extra.viaBot : null
   const avatar = avatars && !own
   return (
     <div className={cx('flex px-3 py-0.5', own ? 'justify-end' : 'justify-start', avatar && 'gap-2')}>
@@ -358,11 +360,16 @@ export function MessageBubble({ msg, showSender, isGroup, avatars = false }: { m
             <History className="size-3.5" />
           </button>
         )}
-        {showSender && isGroup && !own && (
-          <Link to={msg.sender ? `/people/${msg.sender.userId}` : '#'} className="m-sender mb-0.5 block text-sm font-semibold text-brand-600 hover:underline dark:text-brand-100">
-            {senderName}
-            {msg.sender?.deletedAt ? ' 👻' : ''}
-          </Link>
+        {showSender && isGroup && !own ? (
+          <div className="m-sender mb-0.5 text-sm text-brand-600 dark:text-brand-100">
+            <Link to={msg.sender ? `/people/${msg.sender.userId}` : '#'} className="font-semibold hover:underline">
+              {senderName}
+              {msg.sender?.deletedAt ? ' 👻' : ''}
+            </Link>
+            {viaBot && <span className="opacity-70"> via {viaBot}</span>}
+          </div>
+        ) : (
+          viaBot && <div className="mb-0.5 text-xs opacity-70">via {viaBot}</div>
         )}
         {msg.forward && (
           <div className="mb-1 flex items-center gap-1 border-l-2 border-brand-500 pl-2 text-xs text-brand-700 dark:text-brand-100">
