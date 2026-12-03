@@ -30,6 +30,10 @@ export interface BackfillStatus {
   fetched: number
   inserted: number
   oldestDate: number | null
+  /** Messages marked deleted that the download brought down, so no longer marked. */
+  restored: number
+  /** Messages the finished download didn't bring down, now marked deleted. */
+  missing: number
   error?: string
 }
 
@@ -686,7 +690,7 @@ export class AccountRuntime {
   backfill(chatId: number): BackfillStatus {
     const existing = this.backfills.get(chatId)
     if (existing?.state === 'running') return existing
-    const status: BackfillStatus = { chatId, state: 'running', fetched: 0, inserted: 0, oldestDate: null }
+    const status: BackfillStatus = { chatId, state: 'running', fetched: 0, inserted: 0, oldestDate: null, restored: 0, missing: 0 }
     this.backfills.set(chatId, status)
     void (async () => {
       let opened = false
@@ -698,6 +702,8 @@ export class AccountRuntime {
           () => undefined, // only helps tdlib fetch; history works without it
         )
         this.log.info({ chatId }, 'downloading chat history')
+        const startedAt = Math.floor(now() / 1000)
+        const present = new Set<number>()
         let from = 0
         let emptyFirst = 0
         for (;;) {
@@ -723,14 +729,21 @@ export class AccountRuntime {
             const res = this.svc.merge.upsertMessage(this.id, this.sourceId, rec)
             this.svc.media.handleMessageMedia({ accountId: this.id, chatId, chatKind: kind, messageKind: rec.kind }, res.mediaIds)
             this.completeIfShort(m.chat_id, m.id, m.content)
+            // Telegram has it, so it isn't deleted.
+            status.restored += this.svc.merge.confirmPresent(this.id, chatId, [res.rowid], startedAt)
+            present.add(res.rowid)
             status.fetched++
             if (res.inserted) status.inserted++
             status.oldestDate = m.date
             from = Math.min(from || m.id, m.id)
           }
         }
+        // The whole history came down: what we have that it didn't bring is deleted.
+        if (status.oldestDate !== null && this.historyIsWhole(chatId, kind)) {
+          status.missing = this.svc.merge.markMissingFromHistory(this.id, chatId, present, status.oldestDate, startedAt).length
+        }
         status.state = 'done'
-        this.log.info({ chatId, fetched: status.fetched, inserted: status.inserted }, 'chat history downloaded')
+        this.log.info({ chatId, fetched: status.fetched, inserted: status.inserted, restored: status.restored, missing: status.missing }, 'chat history downloaded')
         this.svc.bus.emit({ type: 'message', accountId: this.id, chatId })
       } catch (e) {
         status.state = 'failed'
@@ -741,6 +754,19 @@ export class AccountRuntime {
       }
     })()
     return status
+  }
+
+  /**
+   * Can a history download of this chat show which of its messages are gone?
+   * Not for secret chats (Telegram keeps no history of them), nor when
+   * another Telegram chat was merged into it (e.g. a deleted account's chat
+   * with the person's new one): its messages were never in this chat's history.
+   */
+  private historyIsWhole(chatId: number, kind: ChatKind): boolean {
+    if (kind === 'secret') return false
+    const into = this.svc.merge.chatId(this.id, chatId)
+    const merged = this.svc.db.prepare('SELECT from_chat_id AS id FROM chat_aliases WHERE account_id = ? AND to_chat_id = ?').all(this.id, into) as { id: number }[]
+    return merged.every((m) => m.id === chatId || isSyntheticChat(m.id))
   }
 
   /**

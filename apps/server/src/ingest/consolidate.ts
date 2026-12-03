@@ -617,9 +617,29 @@ export class Consolidator {
     return { moved, combined }
   }
 
+  /**
+   * Whether one message recorded twice is deleted. Deleted in both: the
+   * earlier deletion. Deleted in one only: not deleted, unless every source of
+   * the other copy is older than the deletion (a backup made before it).
+   */
+  private combinedDeletion(a: number, b: number): { at: number; how: string | null } | null {
+    const get = this.db.prepare('SELECT id, deleted_at, deleted_how FROM messages WHERE id = ?')
+    const ra = get.get(a) as { id: number; deleted_at: number | null; deleted_how: string | null }
+    const rb = get.get(b) as typeof ra
+    if (ra.deleted_at === null && rb.deleted_at === null) return null
+    if (ra.deleted_at !== null && rb.deleted_at !== null) {
+      const first = rb.deleted_at < ra.deleted_at ? rb : ra
+      return { at: first.deleted_at!, how: first.deleted_how }
+    }
+    const [dead, alive] = ra.deleted_at !== null ? [ra, rb] : [rb, ra]
+    if (new BackupGaps(this.db).lastSeen(alive.id) * 1000 >= dead.deleted_at!) return null
+    return { at: dead.deleted_at!, how: dead.deleted_how }
+  }
+
   /** Fold message row `dropId` into `keepId` (the same message, recorded twice), then delete it. */
   private combineMessages(keepId: number, dropId: number): void {
     const d = this.db.prepare('SELECT * FROM messages WHERE id = ?').get(dropId) as Record<string, unknown>
+    const deleted = this.combinedDeletion(keepId, dropId)
     this.db
       .prepare(
         `UPDATE messages SET
@@ -632,8 +652,9 @@ export class Consolidator {
            forward_json = coalesce(forward_json, ?),
            extra_json = coalesce(extra_json, ?),
            raw = coalesce(raw, ?),
-           deleted_how = CASE WHEN deleted_at IS NULL THEN ? ELSE deleted_how END,
-           deleted_at = CASE WHEN deleted_at IS NULL THEN ? WHEN ? IS NOT NULL AND ? < deleted_at THEN ? ELSE deleted_at END
+           present_at = max(coalesce(present_at, 0), coalesce(?, 0)),
+           deleted_how = ?,
+           deleted_at = ?
          WHERE id = ?`,
       )
       .run(
@@ -646,13 +667,12 @@ export class Consolidator {
         d.forward_json,
         d.extra_json,
         d.raw,
-        d.deleted_how,
-        d.deleted_at,
-        d.deleted_at,
-        d.deleted_at,
-        d.deleted_at,
+        d.present_at,
+        deleted?.how ?? null,
+        deleted?.at ?? null,
         keepId,
       )
+    this.db.prepare('UPDATE messages SET present_at = NULL WHERE id = ? AND present_at = 0').run(keepId)
     const versions = this.db.prepare('SELECT version_at, text, source_id FROM message_versions WHERE message_rowid = ? ORDER BY version_at').all(dropId) as {
       version_at: number
       text: string | null
