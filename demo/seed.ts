@@ -12,6 +12,7 @@ import { privateCall } from '../apps/server/src/ingest/calls.ts'
 import { MergeEngine } from '../apps/server/src/ingest/merge.ts'
 import { MediaStore } from '../apps/server/src/media/store.ts'
 import { SettingsStore } from '../apps/server/src/settings.ts'
+import { svgToPng } from './browser.ts'
 
 /** The demo's web password. */
 export const DEMO_PASSWORD = 'demo-password'
@@ -31,13 +32,19 @@ const D = 86400
 let mid = 1
 const nextId = () => mid++ * 2 ** 20
 
-// ---- pictures (SVG drawn here, stored like any file)
-function svgFile(svg: string): { sha: Buffer; size: number } {
-  const sha = crypto.createHash('sha256').update(svg).digest()
-  const p = store.pathFor(sha, 'svg')
+// ---- pictures (SVG drawn here, turned into PNG in a headless browser, stored like any file)
+const drawn = new Map<string, { sha: Buffer; size: number }>()
+function pngFile(svg: string, width: number, height: number): { sha: Buffer; size: number } {
+  const known = drawn.get(svg)
+  if (known) return known
+  const png = svgToPng(svg, width, height)
+  const sha = crypto.createHash('sha256').update(png).digest()
+  const p = store.pathFor(sha, 'png')
   fs.mkdirSync(path.dirname(p), { recursive: true })
-  fs.writeFileSync(p, svg)
-  return { sha, size: Buffer.byteLength(svg) }
+  fs.writeFileSync(p, png)
+  const f = { sha, size: png.length }
+  drawn.set(svg, f)
+  return f
 }
 const lake = `<svg xmlns="http://www.w3.org/2000/svg" width="800" height="560" viewBox="0 0 800 560">
 <defs><linearGradient id="sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffb37a"/><stop offset=".55" stop-color="#ffd9a8"/><stop offset="1" stop-color="#bfe3f0"/></linearGradient>
@@ -55,13 +62,14 @@ const groupSvg = (bg: string, fg: string) => `<svg xmlns="http://www.w3.org/2000
 
 let uniq = 0
 function picture(svg: string, kind: string) {
-  const f = svgFile(svg)
-  const ref = { role: 'main' as const, kind, tgUniqueId: `demo-${++uniq}`, mime: 'image/svg+xml', size: f.size, width: 800, height: 560 }
+  const [, width, height] = /width="(\d+)" height="(\d+)"/.exec(svg)!.map(Number) as [number, number, number]
+  const f = pngFile(svg, width, height)
+  const ref = { role: 'main' as const, kind, tgUniqueId: `demo-${++uniq}`, mime: 'image/png', size: f.size, width, height }
   return { ref, f }
 }
 /** After ingesting: mark the media row with this unique id as stored with its file. */
 function stored(tgUniqueId: string, f: { sha: Buffer; size: number }) {
-  db.prepare("UPDATE media SET state = 'stored', sha256 = ?, ext = 'svg', mime = 'image/svg+xml', size = ?, stored_at = ?, purge_after = NULL WHERE tg_unique_id = ?").run(
+  db.prepare("UPDATE media SET state = 'stored', sha256 = ?, ext = 'png', mime = 'image/png', size = ?, stored_at = ?, purge_after = NULL WHERE tg_unique_id = ?").run(
     f.sha,
     f.size,
     Date.now(),
