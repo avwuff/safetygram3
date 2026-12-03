@@ -1,4 +1,4 @@
-import type { DuplicateCandidateDTO, DuplicateEvidenceDTO, NameRecoveryDTO, PersonSummaryDTO } from '@safetygram/shared'
+import type { DuplicateCandidateDTO, DuplicateEvidenceDTO, GroupToPrivateDTO, NameRecoveryDTO, PersonSummaryDTO } from '@safetygram/shared'
 import { type DB, tx } from '../db/db.ts'
 import { identityFromRow } from '../directory.ts'
 import { displayName, isPlaceholderName, normalizeName, now, timeShift } from '../util.ts'
@@ -66,6 +66,30 @@ export class PeopleTools {
 
   private summary(r: UserRow): PersonSummaryDTO {
     return { ...identityFromRow(r), messageCount: r.message_count, lastActiveAt: r.last_active_at }
+  }
+
+  private person(userId: number): PersonSummaryDTO | null {
+    const r = this.db
+      .prepare('SELECT u.*, (SELECT count(*) FROM messages m WHERE m.sender_user_id = u.user_id) AS message_count FROM users u WHERE u.user_id = ?')
+      .get(userId) as UserRow | undefined
+    return r ? this.summary(r) : null
+  }
+
+  // ------------------------------------------------------ groups to private
+
+  /** Groups an import made up where only the account and one other person speak. */
+  groupsToPrivate(): GroupToPrivateDTO[] {
+    return this.consolidate.likelyPrivateGroups().map((g) => ({
+      accountId: g.accountId,
+      chatId: g.chatId,
+      title: g.title,
+      messageCount: g.messageCount,
+      lastMessageAt: g.lastMessageAt,
+      ownMessages: g.ownMessages,
+      peer: g.peerUserId === null ? null : this.person(g.peerUserId),
+      alsoAs: g.alsoAs.map((u) => this.person(u)).filter((p): p is PersonSummaryDTO => p !== null),
+      privateChatId: g.privateChatId,
+    }))
   }
 
   // --------------------------------------------------------- deleted names

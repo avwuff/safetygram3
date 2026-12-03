@@ -90,3 +90,34 @@ export function errMessage(e: unknown): string {
   if (e && typeof e === 'object' && 'message' in e) return String((e as { message: unknown }).message)
   return String(e)
 }
+
+function editDistance(a: string, b: string): number {
+  let prev = Array.from({ length: b.length + 1 }, (_, j) => j)
+  for (let i = 1; i <= a.length; i++) {
+    const cur = [i]
+    for (let j = 1; j <= b.length; j++) cur[j] = Math.min(prev[j]! + 1, cur[j - 1]! + 1, prev[j - 1]! + (a[i - 1] === b[j - 1] ? 0 : 1))
+    prev = cur
+  }
+  return prev[b.length]!
+}
+
+/**
+ * Two display names that are likely one person: the same name compared
+ * loosely ("Dana Smith" / "dana smith 🦊"), one a shorter form of the other
+ * ("Dana" / "Dana Smith" / "Dana S."), or a small typo ("Jon Smith" / "John
+ * Smith").
+ */
+export function similarNames(a: string, b: string): boolean {
+  const x = normalizeName(a).split(' ').filter(Boolean)
+  const y = normalizeName(b).split(' ').filter(Boolean)
+  if (!x.length || !y.length) return false
+  const s = x.join(' ')
+  const t = y.join(' ')
+  if (s === t) return true
+  const [short, long] = x.length <= y.length ? [x, y] : [y, x]
+  const sameWord = (p: string, q: string) => p === q || (p.length === 1 && q.startsWith(p)) || (q.length === 1 && p.startsWith(q))
+  if (short[0] === long[0] && short[0]!.length >= 2 && short.every((w, i) => sameWord(w, long[i]!))) return true
+  const len = Math.min(s.length, t.length)
+  const d = editDistance(s, t)
+  return (len >= 4 && d <= 1) || (len >= 8 && d <= 2)
+}

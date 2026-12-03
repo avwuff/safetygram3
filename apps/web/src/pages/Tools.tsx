@@ -1,5 +1,7 @@
 import type {
   DuplicateCandidateDTO,
+  GroupToPrivateDTO,
+  GroupToPrivateResultDTO,
   MediaRepairDTO,
   NameRecoveryDTO,
   OrphanMediaDeleteDTO,
@@ -8,7 +10,7 @@ import type {
   PersonSummaryDTO,
 } from '@safetygram/shared'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ArrowLeftRight, ArrowRight, Check, Ghost, HardDrive, ImageOff, Merge, RefreshCw, Trash2, UserCheck, Wrench, X } from 'lucide-react'
+import { ArrowLeftRight, ArrowRight, Check, Ghost, HardDrive, ImageOff, Merge, MessageCircle, RefreshCw, Trash2, UserCheck, Users, Wrench, X } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router'
 import { Avatar, Badge, Button, Card, cx, Empty, ErrorBox, Loading, Modal, PageHeader, Tabs } from '../components/ui'
@@ -18,10 +20,14 @@ import { fmtAgo, fmtBytes, fmtFull, fmtNum } from '../lib/format'
 export function ToolsPage() {
   return (
     <>
-      <PageHeader title="Tools" subtitle="Clean-up tools for people and media: name deleted accounts, merge duplicate people, repair media and free disk space." />
+      <PageHeader
+        title="Tools"
+        subtitle="Clean-up tools for people, chats and media: name deleted accounts, merge duplicate people, fix imported chats, repair media and free disk space."
+      />
       <div className="space-y-6">
         <DeletedNames />
         <Duplicates />
+        <GroupsToPrivate />
         <RepairMedia />
         <UnusedMedia />
       </div>
@@ -44,6 +50,98 @@ function PersonChip({ p, className }: { p: PersonSummaryDTO; className?: string 
         </div>
       </div>
     </Link>
+  )
+}
+
+// ------------------------------------------------------ groups to private
+
+function GroupsToPrivate() {
+  const check = useMutation({ mutationFn: () => api.get<GroupToPrivateDTO[]>('/api/tools/groups-to-private') })
+  const found = check.data
+  return (
+    <Card
+      title="Find private chats imported as groups"
+      actions={
+        <Button size="sm" variant={found ? 'ghost' : 'secondary'} busy={check.isPending} onClick={() => check.mutate()}>
+          {found ? <RefreshCw className="size-3.5" /> : <Users className="size-4" />} {found ? 'Check again' : 'Check'}
+        </Button>
+      }
+    >
+      <p className="mb-3 text-sm text-zinc-500">
+        Finds groups from HTML imports that have no Telegram group ID, where only you and one other person send messages. Similar names count as one
+        person. Converting makes the group a private chat with that person and merges their other records into them.
+      </p>
+      <ErrorBox error={check.error} />
+      {found &&
+        (!found.length ? (
+          <Empty icon={<Check className="size-8" />} title="Nothing to convert">
+            No imported groups with only you and one other person.
+          </Empty>
+        ) : (
+          <ul className="-mx-2 divide-y divide-zinc-100 dark:divide-zinc-800">
+            {found.map((g) => (
+              <GroupToPrivateRow key={`${g.accountId}:${g.chatId}`} g={g} />
+            ))}
+          </ul>
+        ))}
+    </Card>
+  )
+}
+
+function GroupToPrivateRow({ g }: { g: GroupToPrivateDTO }) {
+  const qc = useQueryClient()
+  const convert = useMutation({
+    mutationFn: () => api.post<GroupToPrivateResultDTO>('/api/tools/groups-to-private', { accountId: g.accountId, chatId: g.chatId }),
+    onSuccess: () => qc.invalidateQueries({ predicate: (q) => q.queryKey[0] !== 'tools' }),
+  })
+  const done = convert.data
+  return (
+    <li className={cx('px-2 py-2.5 transition-colors', done && 'bg-emerald-50 dark:bg-emerald-950/40')}>
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+        <Link to={`/chats/${g.accountId}/${g.chatId}`} className="w-full min-w-0 rounded-lg p-1.5 hover:bg-zinc-50 sm:w-64 dark:hover:bg-zinc-800/60">
+          <div className="flex items-center gap-1.5">
+            <span className="truncate text-sm font-medium">{g.title ?? 'Untitled group'}</span>
+            <Badge>group</Badge>
+          </div>
+          <div className="truncate text-xs text-zinc-500">
+            {[`${fmtNum(g.messageCount)} messages`, `${fmtNum(g.ownMessages)} from you`, g.lastMessageAt && `last ${fmtAgo(g.lastMessageAt * 1000)}`]
+              .filter(Boolean)
+              .join(' · ')}
+          </div>
+        </Link>
+        <ArrowRight className="hidden size-4 shrink-0 text-zinc-400 sm:block" />
+        {g.peer ? (
+          <PersonChip p={g.peer} className="w-full sm:w-64" />
+        ) : (
+          <div className="w-full p-1.5 text-sm text-zinc-500 sm:w-64">A new person named {g.title}</div>
+        )}
+        <div className="ml-auto flex items-center gap-2">
+          {done ? (
+            <Link
+              to={`/chats/${done.accountId}/${done.chatId}`}
+              className="flex h-8 items-center gap-1.5 px-2 text-sm font-medium text-emerald-700 hover:underline dark:text-emerald-400"
+            >
+              <Check className="size-4" /> Open the private chat
+            </Link>
+          ) : (
+            <Button size="sm" variant="primary" busy={convert.isPending} onClick={() => convert.mutate()} title="Make this group a private chat">
+              <MessageCircle className="size-3.5" /> Make private chat
+            </Button>
+          )}
+        </div>
+      </div>
+      {(g.alsoAs.length > 0 || g.privateChatId !== null) && (
+        <div className="mt-1 flex flex-wrap gap-1.5 pl-1.5">
+          {g.alsoAs.map((p) => (
+            <Badge key={p.userId} tone="zinc" title={`${fmtNum(p.messageCount)} messages. Merged into the other person.`}>
+              Also as: {p.displayName}
+            </Badge>
+          ))}
+          {g.privateChatId !== null && <Badge tone="blue">Joins the existing private chat</Badge>}
+        </div>
+      )}
+      <ErrorBox error={convert.error} />
+    </li>
   )
 }
 

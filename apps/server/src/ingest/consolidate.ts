@@ -1,10 +1,30 @@
 import type { ChatKind } from '@safetygram/shared'
 import { combineMessageMedia } from '../media/repair.ts'
 import { type DB, tx } from '../db/db.ts'
-import { SYNTHETIC_CHAT_BASE, SYNTHETIC_USER_BASE } from '../import/util.ts'
-import { normalizeName, normalizeText, now } from '../util.ts'
+import { SYNTHETIC_CHAT_BASE, SYNTHETIC_USER_BASE, splitName, syntheticUserId } from '../import/util.ts'
+import { normalizeName, normalizeText, now, similarNames } from '../util.ts'
 import { BackupGaps } from './backup-gaps.ts'
 import { type MergeEngine, messageFingerprint } from './merge.ts'
+
+/**
+ * A group an import made up that looks like a private chat: only the account
+ * and at most one other person (under one or more similar names) speak in it.
+ */
+export interface LikelyPrivate {
+  accountId: number
+  chatId: number
+  title: string | null
+  messageCount: number
+  lastMessageAt: number | null
+  /** Messages sent by the account. */
+  ownMessages: number
+  /** The other person (the record to keep); null when only the account speaks. */
+  peerUserId: number | null
+  /** Other records of the other person (similar names), merged into the peer. */
+  alsoAs: number[]
+  /** The private chat with the peer, if there is one: the messages move into it. */
+  privateChatId: number | null
+}
 
 /** A merge or rename the data doesn't allow (shown to the user as is). */
 export class ConsolidateError extends Error {}
@@ -286,6 +306,126 @@ export class Consolidator {
     if (!c || (c.kind !== 'private' && c.kind !== 'bot') || !isSyntheticUser(c.chat_id) || c.peer_user_id === null || !isSyntheticUser(c.peer_user_id)) return false
     this.db.prepare('UPDATE chats SET kind = ?, peer_user_id = NULL, title = ? WHERE account_id = ? AND chat_id = ?').run(kind, title, accountId, c.chat_id)
     return true
+  }
+
+  /** Groups an import made up that look like private chats (see LikelyPrivate). Reads every such group. */
+  likelyPrivateGroups(): LikelyPrivate[] {
+    const chats = this.db.prepare("SELECT account_id, chat_id FROM chats WHERE kind = 'basic_group'").all() as { account_id: number; chat_id: number }[]
+    return chats
+      .filter((c) => isSyntheticChat(c.chat_id))
+      .map((c) => this.likelyPrivate(c.account_id, c.chat_id))
+      .filter((x): x is LikelyPrivate => x !== null)
+      .sort((a, b) => (b.lastMessageAt ?? 0) - (a.lastMessageAt ?? 0))
+  }
+
+  likelyPrivate(accountId: number, chatId: number): LikelyPrivate | null {
+    const c = this.chat(accountId, this.merge.chatId(accountId, chatId))
+    if (!c || c.kind !== 'basic_group' || !isSyntheticChat(c.chat_id)) return null
+    // A Telegram group merged into it: a real group.
+    const aliases = this.db.prepare('SELECT from_chat_id AS id FROM chat_aliases WHERE account_id = ? AND to_chat_id = ?').all(accountId, c.chat_id) as { id: number }[]
+    if (aliases.some((a) => !isSyntheticChat(a.id))) return null
+    const owner = this.ownerOf(accountId)
+    const senders = this.db
+      .prepare(
+        `SELECT sender_user_id AS id, count(*) AS n, max(is_outgoing) AS out FROM messages
+         WHERE account_id = ? AND chat_id = ? AND sender_user_id IS NOT NULL GROUP BY sender_user_id`,
+      )
+      .all(accountId, c.chat_id) as { id: number; n: number; out: number }[]
+    const isMe = (s: { id: number; out: number }) => s.id === owner || s.out === 1
+    const me = senders.filter(isMe)
+    if (!me.length) return null
+    const others = senders.filter((s) => !isMe(s)).sort((a, b) => b.n - a.n)
+    const users = new Map(others.map((s) => [s.id, this.user(s.id)]))
+    const namesOf = (id: number) => {
+      const u = users.get(id)
+      return u ? [[u.first_name, u.last_name].filter(Boolean).join(' '), u.custom_name ?? ''].filter(Boolean) : []
+    }
+    // One person: every name linked to the first through similar names.
+    const linked = new Set(others.slice(0, 1).map((s) => s.id))
+    for (let grew = true; grew; ) {
+      grew = false
+      for (const s of others) {
+        if (linked.has(s.id)) continue
+        if ([...linked].some((l) => namesOf(l).some((a) => namesOf(s.id).some((b) => similarNames(a, b))))) {
+          linked.add(s.id)
+          grew = true
+        }
+      }
+    }
+    if (linked.size !== others.length) return null
+    // Telegram accounts that are not deleted are separate people.
+    const real = others.filter((s) => {
+      const u = users.get(s.id)
+      return u && !this.canMergeAway(u)
+    })
+    if (real.length > 1) return null
+    // Keep the Telegram account, else the record named like the chat, else the one with the most messages.
+    const titled = others.find((s) => namesOf(s.id).some((n) => normalizeName(n) === normalizeName(c.title ?? '')))
+    const peer = real[0] ?? titled ?? others[0] ?? null
+    if (!peer && !normalizeName(c.title ?? '')) return null
+    const privateChat = peer
+      ? (this.db
+          .prepare("SELECT chat_id FROM chats WHERE account_id = ? AND peer_user_id = ? AND kind = 'private' ORDER BY last_message_at DESC LIMIT 1")
+          .get(accountId, peer.id) as { chat_id: number } | undefined)
+      : undefined
+    return {
+      accountId,
+      chatId: c.chat_id,
+      title: c.title,
+      messageCount: c.message_count,
+      lastMessageAt: c.last_message_at,
+      ownMessages: me.reduce((t, s) => t + s.n, 0),
+      peerUserId: peer?.id ?? null,
+      alsoAs: others.filter((s) => s.id !== peer?.id).map((s) => s.id),
+      privateChatId: privateChat?.chat_id ?? null,
+    }
+  }
+
+  /**
+   * Make a group that looks like a private chat (see likelyPrivate) the
+   * private chat with the other person: merged into their private chat, or
+   * made one. Their other records here are merged into them. When only the
+   * account speaks, the other person is a new import placeholder named after
+   * the chat.
+   */
+  groupToPrivate(accountId: number, chatId: number): { chatId: number; peerUserId: number; people: number } {
+    const lp = this.likelyPrivate(accountId, chatId)
+    if (!lp) throw new ConsolidateError('This chat is not a group from an import with only you and one other person in it')
+    const r = tx(this.db, () => {
+      const source =
+        (
+          this.db
+            .prepare('SELECT s.source_id FROM message_sources s JOIN messages m ON m.id = s.message_rowid WHERE m.account_id = ? AND m.chat_id = ? LIMIT 1')
+            .get(accountId, lp.chatId) as { source_id: number } | undefined
+        )?.source_id ?? this.merge.liveSource(accountId)
+      let peer = lp.peerUserId
+      if (peer === null) {
+        peer = this.merge.userId(syntheticUserId(`html|${lp.title}`))
+        if (!this.user(peer)) this.merge.observeUser(accountId, source, { userId: peer, userType: 'unknown', ...splitName(lp.title!) })
+      }
+      let into = lp.privateChatId
+      if (into === null) {
+        // A private chat's id is the person's id.
+        this.merge.observeChat(accountId, source, { chatId: peer, kind: 'private', peerUserId: peer })
+        into = this.merge.chatId(accountId, peer)
+      }
+      const names = [peer, ...lp.alsoAs].flatMap((id) => {
+        const u = this.user(id)
+        return u ? [[u.first_name, u.last_name].filter(Boolean).join(' '), u.custom_name ?? ''].filter(Boolean) : []
+      })
+      let { people } = this.placeholderToPrivate(accountId, lp.chatId, peer, into, names)
+      for (const u of lp.alsoAs) {
+        const id = this.merge.userId(u)
+        const who = id === peer ? undefined : this.user(id)
+        if (who && this.canMergeAway(who)) {
+          this.mergeUsers(id, peer)
+          people++
+        }
+      }
+      return { chatId: this.merge.chatId(accountId, into), peerUserId: peer, people }
+    })
+    this.merge.reloadAliases()
+    return r
   }
 
   private maybePersonalAfter(c: ChatRow): boolean {
