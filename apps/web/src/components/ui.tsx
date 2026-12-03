@@ -1,5 +1,5 @@
 import { Loader2, X } from 'lucide-react'
-import { type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes, useEffect } from 'react'
+import { type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes, useEffect, useState } from 'react'
 import { avatarColor, initials } from '../lib/format'
 
 export const cx = (...xs: (string | number | false | null | undefined)[]) => xs.filter(Boolean).join(' ')
@@ -40,7 +40,7 @@ export function Button({
 }
 
 const fieldCls =
-  'm-field w-full rounded-lg border-0 bg-white px-3 py-2 text-sm ring-1 ring-zinc-300 placeholder:text-zinc-400 focus:ring-2 focus:ring-brand-500 focus:outline-none dark:bg-zinc-900 dark:ring-zinc-700'
+  'm-field w-full rounded-lg border-0 bg-white px-3 py-2 text-base ring-1 sm:text-sm ring-zinc-300 placeholder:text-zinc-400 focus:ring-2 focus:ring-brand-500 focus:outline-none dark:bg-zinc-900 dark:ring-zinc-700'
 
 export function Input({ className, ...rest }: InputHTMLAttributes<HTMLInputElement>) {
   return <input {...rest} className={cx(fieldCls, className)} />
@@ -176,10 +176,12 @@ export function Modal({ open, onClose, title, children, wide }: { open: boolean;
 
 export function Avatar({ id, name, mediaId, deleted, size = 40 }: { id: number; name: string; mediaId?: number | null; deleted?: boolean; size?: number }) {
   const style = { width: size, height: size, fontSize: size * 0.38 }
+  // A photo that can't be shown (missing on disk, not an image) falls back to initials.
+  const [failed, setFailed] = useState<number | null>(null)
   return (
     <span className={cx('relative inline-flex shrink-0', deleted && 'grayscale opacity-70')} style={style}>
-      {mediaId ? (
-        <img src={`/media/${mediaId}`} alt="" className="m-avatar size-full rounded-full object-cover" loading="lazy" onError={(e) => (e.currentTarget.style.display = 'none')} />
+      {mediaId && failed !== mediaId ? (
+        <img src={`/media/${mediaId}`} alt="" className="m-avatar size-full rounded-full object-cover" loading="lazy" onError={() => setFailed(mediaId)} />
       ) : (
         <span className={cx('m-avatar flex size-full items-center justify-center rounded-full font-semibold text-white', avatarColor(id))}>{initials(name)}</span>
       )}
@@ -206,13 +208,13 @@ export function PageHeader({ title, subtitle, actions }: { title: ReactNode; sub
 
 export function Tabs<T extends string>({ value, onChange, options }: { value: T; onChange: (v: T) => void; options: { value: T; label: ReactNode }[] }) {
   return (
-    <div className="m-tabs inline-flex rounded-lg bg-zinc-100 p-0.5 dark:bg-zinc-800">
+    <div className="m-tabs inline-flex max-w-full overflow-x-auto rounded-lg bg-zinc-100 p-0.5 dark:bg-zinc-800">
       {options.map((o) => (
         <button
           key={o.value}
           onClick={() => onChange(o.value)}
           className={cx(
-            'm-tab rounded-md px-3 py-1 text-sm font-medium transition-colors',
+            'm-tab shrink-0 rounded-md px-3 py-1 text-sm font-medium whitespace-nowrap transition-colors',
             value === o.value ? 'm-tab-on bg-white shadow-sm dark:bg-zinc-700' : 'text-zinc-600 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100',
           )}
         >

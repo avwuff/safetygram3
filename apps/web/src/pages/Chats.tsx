@@ -379,7 +379,7 @@ function ChatView({ accountId, chatId }: { accountId: number; chatId: number }) 
 
   return (
     <div className="flex h-full flex-col">
-      <header className="m-chathead flex items-center gap-3 border-b border-zinc-200 bg-white px-3 py-2 dark:border-zinc-800 dark:bg-zinc-900">
+      <header className="m-chathead @container flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-zinc-200 bg-white px-3 py-2 dark:border-zinc-800 dark:bg-zinc-900">
         <button onClick={() => navigate('/chats')} className="rounded p-1 hover:bg-zinc-100 md:hidden dark:hover:bg-zinc-800" aria-label="Back">
           <ArrowLeft className="size-5" />
         </button>
@@ -420,7 +420,7 @@ function ChatView({ accountId, chatId }: { accountId: number; chatId: number }) 
                 {backfill.error && <span className="text-red-600"> · history import could not start: {backfill.error.message}</span>}
               </div>
             </div>
-            <div className="flex shrink-0 items-center gap-1">
+            <div className="flex w-full flex-wrap items-center justify-end gap-1 @2xl:w-auto @2xl:shrink-0">
               {c.peer && isUnresolved(c.peer) && (
                 <div className="hidden items-center gap-1 sm:flex">
                   <PersonActions person={c.peer} />

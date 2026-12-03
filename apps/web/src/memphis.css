@@ -606,6 +606,15 @@
   font-weight: 800;
   letter-spacing: -0.03em;
 }
+/* Phones: two narrow tiles per row. The label stays clear of the corner shape; the number gets smaller. */
+@media (max-width: 639px) {
+  :root[data-theme='memphis'] .m-stat-label {
+    padding-right: 3rem;
+  }
+  :root[data-theme='memphis'] .m-stat-value {
+    font-size: 1.5rem;
+  }
+}
 :root[data-theme='memphis'] .m-stat-link:hover {
   opacity: 1;
 }

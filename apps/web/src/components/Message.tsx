@@ -419,10 +419,10 @@ export function MessageLine({ msg, chatTitle, snippet }: { msg: MessageDTO; chat
       to={`/chats/${msg.accountId}/${msg.chatId}?at=${msg.date}&focus=${msg.rowid}`}
       className="m-line block rounded-lg px-4 py-3 hover:bg-zinc-50 dark:hover:bg-zinc-800/60"
     >
-      <div className="flex items-center gap-2 text-xs text-zinc-500">
-        <span className="truncate font-medium text-zinc-700 dark:text-zinc-300">{chatTitle}</span>
+      <div className="flex flex-wrap items-center gap-x-2 text-xs text-zinc-500">
+        <span className="min-w-0 truncate font-medium text-zinc-700 dark:text-zinc-300">{chatTitle}</span>
         <span>·</span>
-        <span className="truncate">{msg.isOutgoing ? 'You' : (msg.sender?.displayName ?? msg.senderChatTitle ?? '')}</span>
+        <span className="min-w-0 truncate">{msg.isOutgoing ? 'You' : (msg.sender?.displayName ?? msg.senderChatTitle ?? '')}</span>
         <span className="ml-auto shrink-0">{fmtFull(msg.date * 1000)}</span>
       </div>
       <div className="mt-0.5 line-clamp-3 text-sm">

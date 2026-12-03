@@ -73,7 +73,7 @@ export function PeoplePage() {
             { value: 'deleted', label: 'Deleted accounts' },
           ]}
         />
-        <div className="w-44">
+        <div className="w-52 sm:w-44">
           <Select value={sort} onChange={(e) => setSort(e.target.value as PeopleSort)} aria-label="Sort by">
             {sorts.map((s) => (
               <option key={s} value={s}>
@@ -92,9 +92,9 @@ export function PeoplePage() {
           <>
             <div className="flex items-center gap-3 border-b border-zinc-100 px-4 py-2 text-xs font-medium text-zinc-500 dark:border-zinc-800">
               <SortHeader className="flex-1" label="Person" sort={sort} asc="name" onSort={setSort} />
-              <SortHeader className="w-24 justify-end" label={tab === 'private' ? 'In private' : 'Messages'} sort={sort} desc="messages_desc" asc="messages_asc" onSort={setSort} />
-              <SortHeader className="w-20 justify-end" label="Merged" sort={sort} desc="merged" onSort={setSort} />
-              <SortHeader className="w-32 justify-end" label={tab === 'deleted' ? 'Deleted' : 'Last active'} sort={sort} desc={timeSort} onSort={setSort} />
+              <SortHeader className="w-20 justify-end sm:w-24" label={tab === 'private' ? 'In private' : 'Messages'} sort={sort} desc="messages_desc" asc="messages_asc" onSort={setSort} />
+              <SortHeader className="hidden w-20 justify-end sm:flex" label="Merged" sort={sort} desc="merged" onSort={setSort} />
+              <SortHeader className="hidden w-32 justify-end sm:flex" label={tab === 'deleted' ? 'Deleted' : 'Last active'} sort={sort} desc={timeSort} onSort={setSort} />
             </div>
             <ul className="divide-y divide-zinc-100 dark:divide-zinc-800">
               {res.data.map((p) => (
@@ -109,14 +109,23 @@ export function PeoplePage() {
                         {p.isBot && <Badge>bot</Badge>}
                       </div>
                       <div className="truncate text-xs text-zinc-500">{[p.username && `@${p.username}`, p.phone && `+${p.phone}`].filter(Boolean).join(' · ')}</div>
+                      {/* On phones the Merged and time columns are hidden: shown here instead. */}
+                      <div className="truncate text-xs text-zinc-500 sm:hidden">
+                        {[
+                          tab === 'deleted' ? (p.deletedAt ? `deleted ${fmtAgo(p.deletedAt)}` : null) : p.lastActiveAt ? `active ${fmtAgo(p.lastActiveAt)}` : null,
+                          p.mergedCount > 0 ? `${fmtNum(p.mergedCount)} merged` : null,
+                        ]
+                          .filter(Boolean)
+                          .join(' · ')}
+                      </div>
                     </div>
                     <span
-                      className="w-24 shrink-0 text-right text-sm tabular-nums"
+                      className="w-20 shrink-0 text-right text-sm tabular-nums sm:w-24"
                       title={tab === 'private' ? 'Messages in your private chat with them, from both of you' : 'Messages they sent, in any chat'}
                     >
                       {fmtNum(p.messageCount)}
                     </span>
-                    <span className="w-20 shrink-0 text-right text-sm">
+                    <span className="hidden w-20 shrink-0 text-right text-sm sm:block">
                       {p.mergedCount > 0 ? (
                         <span
                           className={cx('inline-flex items-center gap-1 tabular-nums', p.mergedCount > 1 && 'font-medium text-amber-600 dark:text-amber-400')}
@@ -128,7 +137,7 @@ export function PeoplePage() {
                         <span className="text-zinc-300 dark:text-zinc-600">–</span>
                       )}
                     </span>
-                    <span className="w-32 shrink-0 text-right text-xs text-zinc-500">
+                    <span className="hidden w-32 shrink-0 text-right text-xs text-zinc-500 sm:block">
                       {tab === 'deleted' ? (p.deletedAt ? fmtAgo(p.deletedAt) : '') : p.lastActiveAt ? fmtAgo(p.lastActiveAt) : ''}
                     </span>
                   </Link>
@@ -197,10 +206,10 @@ export function PersonPage() {
   const ident = u.identity
   return (
     <div className="space-y-5">
-      <div className="flex items-center gap-4">
+      <div className="flex flex-wrap items-center gap-4">
         <Avatar id={ident.userId} name={ident.displayName} mediaId={ident.photoMediaId} deleted={!!ident.deletedAt} size={72} />
-        <div className="min-w-0">
-          <h1 className="text-xl font-semibold">{ident.displayName}</h1>
+        <div className="min-w-0 flex-1 basis-48">
+          <h1 className="text-xl font-semibold break-words">{ident.displayName}</h1>
           <div className="mt-1 flex flex-wrap items-center gap-2 text-sm text-zinc-500">
             {ident.username && <span>@{ident.username}</span>}
             {ident.phone && <span>+{ident.phone}</span>}
@@ -210,7 +219,7 @@ export function PersonPage() {
             {ident.customName && <Badge title="A name you set">renamed</Badge>}
           </div>
         </div>
-        <div className="ml-auto flex shrink-0 flex-wrap gap-2">
+        <div className="flex flex-wrap gap-2">
           <PersonActions person={ident} size="md" />
         </div>
       </div>
