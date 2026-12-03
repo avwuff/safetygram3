@@ -12,6 +12,7 @@ import {
 } from '@safetygram/shared'
 import { BackupGaps } from '../ingest/backup-gaps.ts'
 import type { UserObservation } from '../ingest/merge.ts'
+import type { Logger } from '../log.ts'
 import type { Services } from '../services.ts'
 import { displayName, errMessage, normalizeText } from '../util.ts'
 import { detectFormat, scanCandidates } from './detect.ts'
@@ -122,8 +123,9 @@ export class ImportManager {
     if (marked) this.log.info({ backups: ids.length, marked }, 'messages missing from a later backup were marked deleted')
   }
 
-  private get log() {
-    return this.svc.log
+  private _log: Logger | null = null
+  private get log(): Logger {
+    return (this._log ??= this.svc.log.child({ mod: 'import' }))
   }
 
   /** At startup: jobs that were running when the process stopped are now interrupted. */

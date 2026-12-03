@@ -33,6 +33,8 @@ export interface LaneOptions {
   jitterMs?: number
   /** Give up after this many flood retries of one call (default: effectively never). */
   maxFloodRetries?: number
+  /** Warn when one call has been waiting for an answer this long (default 60s; 0 = never). */
+  slowCallMs?: number
 }
 
 interface Task<T> {
@@ -42,6 +44,7 @@ interface Task<T> {
   reject: (e: unknown) => void
   floodRetries: number
   label: string
+  queuedAt: number
 }
 
 export class LaneStoppedError extends Error {
@@ -65,7 +68,7 @@ export class Lane {
 
   constructor(name: string, opts: LaneOptions, log: Logger, deps: { clock?: () => number; random?: () => number } = {}) {
     this.name = name
-    this.opts = { jitterMs: 0, maxFloodRetries: 1000, ...opts }
+    this.opts = { jitterMs: 0, maxFloodRetries: 1000, slowCallMs: 60_000, ...opts }
     this.log = log
     this.clock = deps.clock ?? Date.now
     this.random = deps.random ?? Math.random
@@ -75,7 +78,7 @@ export class Lane {
   run<T>(fn: () => Promise<T>, opts: { priority?: number; label?: string } = {}): Promise<T> {
     if (this.stopped) return Promise.reject(new LaneStoppedError())
     return new Promise<T>((resolve, reject) => {
-      const task: Task<T> = { fn, priority: opts.priority ?? 0, resolve, reject, floodRetries: 0, label: opts.label ?? this.name }
+      const task: Task<T> = { fn, priority: opts.priority ?? 0, resolve, reject, floodRetries: 0, label: opts.label ?? this.name, queuedAt: this.clock() }
       this.insert(task as Task<unknown>)
       this.pump()
     })
@@ -129,8 +132,24 @@ export class Lane {
   }
 
   private async exec(task: Task<unknown>): Promise<void> {
+    const startedAt = this.clock()
+    const queuedMs = startedAt - task.queuedAt
+    if (queuedMs > 30_000) this.log.debug({ lane: this.name, call: task.label, queuedSec: Math.round(queuedMs / 1000) }, `${task.label} started after waiting in the ${this.name} queue`)
+    // A call tdlib never answers holds its lane's slot (and everything queued behind it) forever: say so.
+    let slow = false
+    const watchdog = this.opts.slowCallMs
+      ? setInterval(() => {
+          slow = true
+          this.log.warn(
+            { lane: this.name, call: task.label, waitingSec: Math.round((this.clock() - startedAt) / 1000), queued: this.queue.length },
+            `no answer from Telegram to ${task.label} yet; other ${this.name} requests are waiting for it`,
+          )
+        }, this.opts.slowCallMs)
+      : null
+    watchdog?.unref?.()
     try {
       task.resolve(await task.fn())
+      if (slow) this.log.info({ lane: this.name, call: task.label, tookSec: Math.round((this.clock() - startedAt) / 1000) }, `${task.label} answered after a long wait`)
     } catch (e) {
       const wait = floodWaitSeconds(e)
       if (wait !== null && !this.stopped && task.floodRetries < this.opts.maxFloodRetries) {
@@ -145,9 +164,12 @@ export class Lane {
         }
         this.queue.unshift(task) // retry first once the pause ends
       } else {
+        const err = e as { code?: unknown }
+        this.log.debug({ lane: this.name, call: task.label, code: err?.code, err: errMessage(e) }, `${task.label} failed`)
         task.reject(e)
       }
     } finally {
+      if (watchdog) clearInterval(watchdog)
       this.active--
       this.pump()
     }

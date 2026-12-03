@@ -61,7 +61,7 @@ export class AccountRuntime {
     this.svc = svc
     this.id = row.account_id
     this.sourceId = svc.merge.liveSource(row.account_id)
-    this.log = svc.log.child({ account: row.account_id })
+    this.log = svc.log.child({ mod: 'telegram', account: row.account_id })
     this.onChange = onChange
   }
 
@@ -689,40 +689,60 @@ export class AccountRuntime {
   /** Pull a chat's server history into the log (for chats that predate Safetygram). */
   backfill(chatId: number): BackfillStatus {
     const existing = this.backfills.get(chatId)
-    if (existing?.state === 'running') return existing
+    if (existing?.state === 'running') {
+      this.log.info({ chatId, fetched: existing.fetched, historyQueue: this.lanes?.history.pending ?? 0 }, 'chat history download already running')
+      return existing
+    }
     const status: BackfillStatus = { chatId, state: 'running', fetched: 0, inserted: 0, oldestDate: null, restored: 0, missing: 0 }
     this.backfills.set(chatId, status)
     void (async () => {
       let opened = false
       try {
         const kind = this.kindOf(chatId)
+        const lane = this.lanes?.history
+        this.log.info(
+          { chatId, kind, historyQueue: lane?.pending ?? 0, pausedUntil: lane?.pausedUntilMs || undefined },
+          'chat history download requested; looking up the chat',
+        )
         await this.loadChatForHistory(chatId, kind)
+        this.log.debug({ chatId }, 'chat found; opening it')
         await this.bg('history', { _: 'openChat', chat_id: chatId }, 5).then(
           () => (opened = true),
           () => undefined, // only helps tdlib fetch; history works without it
         )
-        this.log.info({ chatId }, 'downloading chat history')
+        this.log.info({ chatId, opened }, 'downloading chat history')
         const startedAt = Math.floor(now() / 1000)
         const present = new Set<number>()
         let from = 0
         let emptyFirst = 0
+        let page = 0
         for (;;) {
           if (this.abort.signal.aborted || status.state === 'cancelled') {
             status.state = 'cancelled'
             this.log.info({ chatId, fetched: status.fetched, inserted: status.inserted }, 'chat history download cancelled')
             return
           }
+          page++
+          const asked = Date.now()
+          this.log.debug({ chatId, page, from, fetched: status.fetched }, 'asking Telegram for a page of chat history')
           const h = await this.bg('history', { _: 'getChatHistory', chat_id: chatId, from_message_id: from, offset: 0, limit: 100, only_local: false }, 5)
           // Only older messages than the last one seen (guards against tdlib handing the same one back).
           const msgs = h.messages.filter((m): m is Td.message => Boolean(m) && (from === 0 || m!.id < from))
+          this.log.debug(
+            { chatId, page, from, got: h.messages.length, kept: msgs.length, total: h.total_count, tookMs: Date.now() - asked, oldest: msgs.at(-1)?.date },
+            'chat history page received',
+          )
           if (!msgs.length) {
             // tdlib can answer the first request for a chat it hasn't synced yet with nothing: give it a moment.
             if (from === 0 && emptyFirst++ < 3) {
+              this.log.debug({ chatId, attempt: emptyFirst }, 'first history page was empty; trying again')
               await sleep(1500 * emptyFirst)
               continue
             }
+            this.log.debug({ chatId, page, from, got: h.messages.length }, 'no older messages: history download reached the start')
             break
           }
+          if (page % 20 === 0) this.log.info({ chatId, page, fetched: status.fetched, inserted: status.inserted, oldestDate: status.oldestDate }, 'chat history download progress')
           for (const m of msgs) {
             if ((status.state as BackfillStatus['state']) === 'cancelled') break // e.g. the chat was deleted while this page was on its way
             const rec = normalizeMessage(m)
@@ -748,7 +768,8 @@ export class AccountRuntime {
       } catch (e) {
         status.state = 'failed'
         status.error = errMessage(e)
-        this.log.warn({ chatId, err: status.error, fetched: status.fetched }, 'chat history download failed')
+        const code = (e as { code?: unknown }).code
+        this.log.warn({ chatId, code, err: status.error, fetched: status.fetched, oldestDate: status.oldestDate }, 'chat history download failed')
       } finally {
         if (opened) void this.bg('history', { _: 'closeChat', chat_id: chatId }, 1).catch(() => undefined)
       }
@@ -785,6 +806,7 @@ export class AccountRuntime {
       () => false,
     )
     if (ok) return
+    this.log.debug({ chatId, kind }, 'tdlib does not know this chat yet; asking Telegram for it')
     const create: Td.$Function | null =
       kind === 'private' || kind === 'bot'
         ? { _: 'createPrivateChat', user_id: chatId, force: false }
@@ -806,7 +828,10 @@ export class AccountRuntime {
 
   cancelBackfill(chatId: number): void {
     const s = this.backfills.get(chatId)
-    if (s?.state === 'running') s.state = 'cancelled'
+    if (s?.state === 'running') {
+      s.state = 'cancelled'
+      this.log.info({ chatId, fetched: s.fetched }, 'chat history download cancel requested')
+    }
   }
 
   /** Stop a running history download and forget its status (the chat is being deleted). */

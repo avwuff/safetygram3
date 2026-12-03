@@ -14,6 +14,7 @@ import {
   type ChatDeletePlanDTO,
   type ChatMergePlanDTO,
   type ChatSenderDTO,
+  type LogsDTO,
   type MarkOwnerResultDTO,
   type MediaRepairDTO,
   type MediaRepairOneDTO,
@@ -34,6 +35,7 @@ import { MediaStore } from '../media/store.ts'
 import { ImportFormatError } from '../import/types.ts'
 import type { Services } from '../services.ts'
 import { NotFoundError, type AccountManager } from '../telegram/manager.ts'
+import { levelIncludes, logBuffer, normalizeLevel, type LogBuffer } from '../log.ts'
 import { errMessage } from '../util.ts'
 import { Auth, SESSION_COOKIE } from './auth.ts'
 import { Queries } from './queries.ts'
@@ -64,12 +66,14 @@ export interface ServerDeps {
   svc: Services
   accounts: AccountManager
   imports?: ImportManager
+  /** Where the Logs page reads from (default: the process-wide buffer). */
+  logs?: LogBuffer
 }
 
-export async function buildServer({ svc, accounts, imports = new ImportManager(svc) }: ServerDeps): Promise<FastifyInstance> {
+export async function buildServer({ svc, accounts, imports = new ImportManager(svc), logs = logBuffer }: ServerDeps): Promise<FastifyInstance> {
   // Child logger at 'warn' suppresses per-request info logs.
   // Request logs only at debug/trace; otherwise just warnings and errors.
-  const httpLevel = svc.log.isLevelEnabled('debug') ? svc.log.level : 'warn'
+  const httpLevel = levelIncludes(svc.cfg.logLevel, 'debug') ? normalizeLevel(svc.cfg.logLevel) : 'warn'
   // trustProxy is off unless configured: otherwise anyone could pick their own
   // req.ip with X-Forwarded-For and dodge the login throttle.
   const tp = svc.cfg.trustProxy
@@ -636,6 +640,13 @@ export async function buildServer({ svc, accounts, imports = new ImportManager(s
   app.post('/api/imports/:id/resume', async (req) => {
     const { restart } = z.object({ restart: z.boolean().optional() }).parse(req.body ?? {})
     return imports.resume(z.object({ id }).parse(req.params).id, restart)
+  })
+
+  // -------------------------------------------------------------------- logs
+
+  app.get('/api/logs', async (req): Promise<LogsDTO> => {
+    const p = z.object({ after: z.coerce.number().int().min(0).default(0), limit: z.coerce.number().int().min(1).max(logs.capacity).default(logs.capacity) }).parse(req.query)
+    return { ...logs.since(p.after, p.limit), capacity: logs.capacity, level: normalizeLevel(svc.cfg.logPanelLevel, 'debug') }
   })
 
   // -------------------------------------------------------------------- live

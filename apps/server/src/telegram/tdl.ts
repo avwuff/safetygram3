@@ -1,19 +1,21 @@
 import os from 'node:os'
 import * as tdl from 'tdl'
 import { getTdjson } from 'prebuilt-tdlib'
-import type { Logger } from '../log.ts'
+import type { Config } from '../config.ts'
+import { levelIncludes, type Logger } from '../log.ts'
 
 let configured = false
 
 /**
- * Route tdlib's internal log into ours. Verbosity follows SAFETYGRAM_LOG_LEVEL
- * (errors at info, warnings at debug, tdlib info at trace) unless
- * SAFETYGRAM_TDLIB_VERBOSITY (0-5) overrides it.
+ * Route tdlib's internal log into ours. Verbosity follows the more detailed of
+ * SAFETYGRAM_LOG_LEVEL and the Logs page level (errors at info, warnings at
+ * debug, tdlib info at trace) unless SAFETYGRAM_TDLIB_VERBOSITY (0-5) overrides it.
  */
-export function configureTdlib(logLevel: string, log: Logger): void {
+export function configureTdlib(cfg: Pick<Config, 'logLevel' | 'logPanelLevel'>, log: Logger): void {
   if (configured) return
   const override = process.env.SAFETYGRAM_TDLIB_VERBOSITY
-  const verbosity = override !== undefined && override !== '' ? Number(override) : logLevel === 'trace' ? 3 : logLevel === 'debug' ? 2 : 1
+  const wants = (at: string) => levelIncludes(cfg.logLevel, at) || levelIncludes(cfg.logPanelLevel || 'debug', at)
+  const verbosity = override !== undefined && override !== '' ? Number(override) : wants('trace') ? 3 : wants('debug') ? 2 : 1
   tdl.configure({ tdjson: getTdjson(), verbosityLevel: verbosity })
   // Send tdlib's log only through the callback below (not raw to stderr).
   tdl.execute({ _: 'setLogStream', log_stream: { _: 'logStreamEmpty' } })

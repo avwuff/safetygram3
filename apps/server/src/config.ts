@@ -21,6 +21,8 @@ export interface Config {
   tgApiHash: string | null
   secret: string | null
   logLevel: string
+  /** Most detailed level kept in memory for the Logs page (default debug). */
+  logPanelLevel: string
   /** Display name reported to Telegram (shows in "Active sessions"). */
   deviceModel: string
   appVersion: string
@@ -50,6 +52,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     tgApiHash: env.TG_API_HASH || null,
     secret: env.SAFETYGRAM_SECRET || null,
     logLevel: env.SAFETYGRAM_LOG_LEVEL ?? 'info',
+    logPanelLevel: env.SAFETYGRAM_LOG_PANEL_LEVEL ?? 'debug',
     deviceModel: 'Safetygram',
     appVersion: '3.0.0',
   }
