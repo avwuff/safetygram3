@@ -68,8 +68,9 @@ function GroupsToPrivate() {
       }
     >
       <p className="mb-3 text-sm text-zinc-500">
-        Finds groups from HTML imports that have no Telegram group ID, where only you and one other person send messages. Similar names count as one
-        person. Converting makes the group a private chat with that person and merges their other records into them.
+        Finds groups from HTML imports that have no Telegram group ID, where the only people are you and one other person who sent at least a few
+        messages. Similar names count as one person. Converting makes the group a private chat with that person and merges their other records into
+        them. Groups you keep are not suggested again.
       </p>
       <ErrorBox error={check.error} />
       {found &&
@@ -94,7 +95,9 @@ function GroupToPrivateRow({ g }: { g: GroupToPrivateDTO }) {
     mutationFn: () => api.post<GroupToPrivateResultDTO>('/api/tools/groups-to-private', { accountId: g.accountId, chatId: g.chatId }),
     onSuccess: () => qc.invalidateQueries({ predicate: (q) => q.queryKey[0] !== 'tools' }),
   })
+  const keep = useMutation({ mutationFn: () => api.post('/api/tools/groups-to-private/keep', { accountId: g.accountId, chatId: g.chatId }) })
   const done = convert.data
+  const kept = keep.isSuccess
   return (
     <li className={cx('px-2 py-2.5 transition-colors', done && 'bg-emerald-50 dark:bg-emerald-950/40')}>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
@@ -110,11 +113,7 @@ function GroupToPrivateRow({ g }: { g: GroupToPrivateDTO }) {
           </div>
         </Link>
         <ArrowRight className="hidden size-4 shrink-0 text-zinc-400 sm:block" />
-        {g.peer ? (
-          <PersonChip p={g.peer} className="w-full sm:w-64" />
-        ) : (
-          <div className="w-full p-1.5 text-sm text-zinc-500 sm:w-64">A new person named {g.title}</div>
-        )}
+        <PersonChip p={g.peer} className="w-full sm:w-64" />
         <div className="ml-auto flex items-center gap-2">
           {done ? (
             <Link
@@ -123,10 +122,26 @@ function GroupToPrivateRow({ g }: { g: GroupToPrivateDTO }) {
             >
               <Check className="size-4" /> Open the private chat
             </Link>
+          ) : kept ? (
+            <span className="flex h-8 items-center gap-1.5 px-2 text-sm font-medium text-zinc-500">
+              <Check className="size-4" /> Kept as a group
+            </span>
           ) : (
-            <Button size="sm" variant="primary" busy={convert.isPending} onClick={() => convert.mutate()} title="Make this group a private chat">
-              <MessageCircle className="size-3.5" /> Make private chat
-            </Button>
+            <>
+              <Button
+                size="sm"
+                variant="primary"
+                busy={convert.isPending}
+                disabled={keep.isPending}
+                onClick={() => convert.mutate()}
+                title="Make this group a private chat"
+              >
+                <MessageCircle className="size-3.5" /> Make private chat
+              </Button>
+              <Button size="sm" variant="ghost" busy={keep.isPending} disabled={convert.isPending} onClick={() => keep.mutate()} title="Stop suggesting this group">
+                <X className="size-3.5" /> Keep as group
+              </Button>
+            </>
           )}
         </div>
       </div>
@@ -140,7 +155,7 @@ function GroupToPrivateRow({ g }: { g: GroupToPrivateDTO }) {
           {g.privateChatId !== null && <Badge tone="blue">Joins the existing private chat</Badge>}
         </div>
       )}
-      <ErrorBox error={convert.error} />
+      <ErrorBox error={convert.error ?? keep.error} />
     </li>
   )
 }

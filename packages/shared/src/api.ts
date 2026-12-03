@@ -510,8 +510,8 @@ export interface DuplicateCandidateDTO {
 
 /**
  * GET /api/tools/groups-to-private: a group an import made up (no Telegram
- * group id) where only the account and one other person speak, under one or
- * more similar names.
+ * group id) where the account and one other person (under one or more similar
+ * names) are the only people, and the other person sent a few messages.
  */
 export interface GroupToPrivateDTO {
   accountId: number
@@ -522,8 +522,8 @@ export interface GroupToPrivateDTO {
   lastMessageAt: number | null
   /** Messages sent by the account. */
   ownMessages: number
-  /** The other person; null when only the account speaks (a person named after the chat is made). */
-  peer: PersonSummaryDTO | null
+  /** The other person. */
+  peer: PersonSummaryDTO
   /** Other records of the same person (similar names), merged into `peer`. */
   alsoAs: PersonSummaryDTO[]
   /** The private chat with `peer`, if there is one: the messages move into it. */
