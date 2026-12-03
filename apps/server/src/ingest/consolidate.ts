@@ -2,7 +2,7 @@ import type { ChatKind } from '@safetygram/shared'
 import { combineMessageMedia } from '../media/repair.ts'
 import { type DB, tx } from '../db/db.ts'
 import { SYNTHETIC_CHAT_BASE, SYNTHETIC_USER_BASE } from '../import/util.ts'
-import { normalizeText, now } from '../util.ts'
+import { normalizeName, normalizeText, now } from '../util.ts'
 import { BackupGaps } from './backup-gaps.ts'
 import { type MergeEngine, messageFingerprint } from './merge.ts'
 
@@ -259,8 +259,8 @@ export class Consolidator {
       // Messages they sent (in groups too). First, so a chat merge below sees
       // both copies of a message with the same sender and keeps one.
       const sent = this.db
-        .prepare('SELECT id, chat_id, date, text, kind FROM messages WHERE sender_user_id = ?')
-        .all(from.user_id) as { id: number; chat_id: number; date: number; text: string | null; kind: string }[]
+        .prepare('SELECT id, account_id, chat_id, date, text, kind FROM messages WHERE sender_user_id = ?')
+        .all(from.user_id) as { id: number; account_id: number; chat_id: number; date: number; text: string | null; kind: string }[]
       const setSender = this.db.prepare('UPDATE messages SET sender_user_id = ?, fingerprint = ? WHERE id = ?')
       for (const m of sent) setSender.run(into.user_id, messageFingerprint(m.chat_id, m.date, into.user_id, m.text, m.kind), m.id)
       // Merged into an account's own person: in that account, those messages were sent by you.
@@ -298,6 +298,44 @@ export class Consolidator {
       }
       this.db.prepare('DELETE FROM user_snapshots WHERE user_id = ?').run(from.user_id)
       this.db.prepare('UPDATE events SET user_id = ? WHERE user_id = ?').run(into.user_id, from.user_id)
+
+      // A group an import made of a two-person chat (an HTML export doesn't say
+      // which it is), named after this person, with only them and the account
+      // in it: it is the personal chat with them.
+      const called = new Set(
+        [
+          [from.first_name, from.last_name],
+          [from.custom_name],
+          [into.first_name, into.last_name],
+          [into.custom_name],
+          ...(
+            this.db.prepare('SELECT DISTINCT first_name, last_name FROM user_snapshots WHERE user_id = ?').all(into.user_id) as {
+              first_name: string | null
+              last_name: string | null
+            }[]
+          ).map((n) => [n.first_name, n.last_name]),
+        ]
+          .map((parts) => normalizeName(parts.filter(Boolean).join(' ')))
+          .filter(Boolean),
+      )
+      for (const key of new Set(sent.map((m) => `${m.account_id}:${m.chat_id}`))) {
+        const [accountId, chatId] = key.split(':').map(Number) as [number, number]
+        const c = this.chat(accountId, chatId)
+        if (!c || c.kind !== 'basic_group' || !isSyntheticChat(c.chat_id) || !called.has(normalizeName(c.title ?? ''))) continue
+        if (into.user_id === this.ownerOf(accountId)) continue
+        const others = this.db
+          .prepare('SELECT DISTINCT sender_user_id AS id FROM messages WHERE account_id = ? AND chat_id = ? AND is_outgoing = 0 AND sender_user_id IS NOT NULL')
+          .all(accountId, c.chat_id) as { id: number }[]
+        if (others.length !== 1 || others[0]!.id !== into.user_id) continue
+        const other = this.db
+          .prepare(`SELECT * FROM chats WHERE account_id = ? AND peer_user_id = ? AND kind = 'private' ORDER BY last_message_at DESC LIMIT 1`)
+          .get(accountId, into.user_id) as ChatRow | undefined
+        this.db.prepare("UPDATE chats SET kind = 'private', peer_user_id = ?, title = NULL WHERE account_id = ? AND chat_id = ?").run(into.user_id, accountId, c.chat_id)
+        if (other) {
+          this.mergeChatsNow(this.planChatMerge(accountId, c.chat_id, other.chat_id, other.chat_id))
+          chatsMerged++
+        }
+      }
 
       // Identity: keep `into`'s, fill what it lacks.
       const intoNamed = Boolean(into.first_name || into.last_name)
@@ -579,9 +617,29 @@ export class Consolidator {
     return { moved, combined }
   }
 
+  /**
+   * Whether one message recorded twice is deleted. Deleted in both: the
+   * earlier deletion. Deleted in one only: not deleted, unless every source of
+   * the other copy is older than the deletion (a backup made before it).
+   */
+  private combinedDeletion(a: number, b: number): { at: number; how: string | null } | null {
+    const get = this.db.prepare('SELECT id, deleted_at, deleted_how FROM messages WHERE id = ?')
+    const ra = get.get(a) as { id: number; deleted_at: number | null; deleted_how: string | null }
+    const rb = get.get(b) as typeof ra
+    if (ra.deleted_at === null && rb.deleted_at === null) return null
+    if (ra.deleted_at !== null && rb.deleted_at !== null) {
+      const first = rb.deleted_at < ra.deleted_at ? rb : ra
+      return { at: first.deleted_at!, how: first.deleted_how }
+    }
+    const [dead, alive] = ra.deleted_at !== null ? [ra, rb] : [rb, ra]
+    if (new BackupGaps(this.db).lastSeen(alive.id) * 1000 >= dead.deleted_at!) return null
+    return { at: dead.deleted_at!, how: dead.deleted_how }
+  }
+
   /** Fold message row `dropId` into `keepId` (the same message, recorded twice), then delete it. */
   private combineMessages(keepId: number, dropId: number): void {
     const d = this.db.prepare('SELECT * FROM messages WHERE id = ?').get(dropId) as Record<string, unknown>
+    const deleted = this.combinedDeletion(keepId, dropId)
     this.db
       .prepare(
         `UPDATE messages SET
@@ -594,8 +652,9 @@ export class Consolidator {
            forward_json = coalesce(forward_json, ?),
            extra_json = coalesce(extra_json, ?),
            raw = coalesce(raw, ?),
-           deleted_how = CASE WHEN deleted_at IS NULL THEN ? ELSE deleted_how END,
-           deleted_at = CASE WHEN deleted_at IS NULL THEN ? WHEN ? IS NOT NULL AND ? < deleted_at THEN ? ELSE deleted_at END
+           present_at = max(coalesce(present_at, 0), coalesce(?, 0)),
+           deleted_how = ?,
+           deleted_at = ?
          WHERE id = ?`,
       )
       .run(
@@ -608,13 +667,12 @@ export class Consolidator {
         d.forward_json,
         d.extra_json,
         d.raw,
-        d.deleted_how,
-        d.deleted_at,
-        d.deleted_at,
-        d.deleted_at,
-        d.deleted_at,
+        d.present_at,
+        deleted?.how ?? null,
+        deleted?.at ?? null,
         keepId,
       )
+    this.db.prepare('UPDATE messages SET present_at = NULL WHERE id = ? AND present_at = 0').run(keepId)
     const versions = this.db.prepare('SELECT version_at, text, source_id FROM message_versions WHERE message_rowid = ? ORDER BY version_at').all(dropId) as {
       version_at: number
       text: string | null

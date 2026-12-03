@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest'
 import { detectFormat } from '../src/import/detect.ts'
 import { ImportManager, type StartImport } from '../src/import/manager.ts'
 import { v2Content } from '../src/import/sgv2.ts'
-import { attributeSenders, openTgHtml, parseHtmlDate, parseHtmlPage } from '../src/import/tghtml.ts'
+import { attributeSenders, openTgHtml, parseHtmlDate, parseHtmlPage, splitViaBot } from '../src/import/tghtml.ts'
 import { convertExportMessage, mapExportChat, parsePeerId } from '../src/import/tgjson.ts'
 import { SYNTHETIC_USER_BASE, syntheticChatId, syntheticUserId } from '../src/import/util.ts'
 import { serverToTdMessageId } from '../src/util.ts'
@@ -237,6 +237,24 @@ describe('Telegram HTML export', () => {
     expect(byId.get(24)!.media[0]!.localPath).toBeNull()
     const p2 = parseHtmlPage(fs.readFileSync(path.join(dir, 'messages2.html'), 'utf8'), dir, p.lastFrom)
     expect(p2.messages[0]).toMatchObject({ serverId: 25, from: 'Bob Builder', replyTo: 20 })
+  })
+
+  it('"Name via @bot" is that person, sending through the bot', () => {
+    expect(splitViaBot('Alice Tester via @gif')).toEqual({ name: 'Alice Tester', viaBot: '@gif' })
+    expect(splitViaBot('Alice Tester')).toEqual({ name: 'Alice Tester', viaBot: null })
+    const page = (from: string) => `<html><body><div class="page_header"><div class="content"><div class="text bold">Alice Tester</div></div></div>
+      <div class="history">
+       <div class="message default clearfix" id="message5"><div class="body">
+        <div class="pull_right date details" title="01.01.2021 10:00:00 UTC+00:00">10:00</div>
+        <div class="from_name">${from}</div><div class="text">look</div></div></div>
+       <div class="message default clearfix joined" id="message6"><div class="body">
+        <div class="pull_right date details" title="01.01.2021 10:01:00 UTC+00:00">10:01</div><div class="text">again</div></div></div>
+      </div></body></html>`
+    for (const from of ['Alice Tester via @gif', 'Alice Tester <span class="details">via @gif</span>']) {
+      const [a, b] = parseHtmlPage(page(from), FIXTURES).messages
+      expect(a).toMatchObject({ from: 'Alice Tester', extra: { viaBot: '@gif' } })
+      expect(b).toMatchObject({ from: 'Alice Tester', extra: null })
+    }
   })
 
   it('attaches to the chat already imported from JSON and dedups by id', async () => {

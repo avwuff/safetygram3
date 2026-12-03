@@ -61,6 +61,22 @@ export class BackupGaps {
     this.db.prepare('UPDATE sources SET taken_at = NULL WHERE id = ?').run(sourceId)
   }
 
+  /**
+   * Until when a message is known to have existed (unix seconds): its date,
+   * when Telegram last confirmed it, and when each backup or older log that
+   * has it was made. The live log doesn't count: it may have been offline when
+   * the message was deleted.
+   */
+  lastSeen(rowid: number): number {
+    const m = this.db.prepare('SELECT date, present_at FROM messages WHERE id = ?').get(rowid) as { date: number; present_at: number | null }
+    let t = Math.max(m.date, m.present_at ?? 0)
+    for (const s of this.db
+      .prepare("SELECT ms.source_id AS id FROM message_sources ms JOIN sources s ON s.id = ms.source_id WHERE ms.message_rowid = ? AND s.kind <> 'live'")
+      .all(rowid) as { id: number }[])
+      t = Math.max(t, this.takenAt(s.id))
+    return t
+  }
+
   /** Re-check every chat backup `sourceId` has messages in. */
   recheckSource(sourceId: number): { marked: number; cleared: number } {
     const chats = this.db
@@ -90,8 +106,8 @@ export class BackupGaps {
     const full = new Set(covers.map((c) => c.id))
 
     const rows = this.db
-      .prepare('SELECT id, message_id, date, deleted_at, deleted_how FROM messages WHERE account_id = ? AND chat_id = ? AND message_id IS NOT NULL')
-      .all(accountId, chatId) as { id: number; message_id: number; date: number; deleted_at: number | null; deleted_how: string | null }[]
+      .prepare('SELECT id, message_id, date, present_at, deleted_at, deleted_how FROM messages WHERE account_id = ? AND chat_id = ? AND message_id IS NOT NULL')
+      .all(accountId, chatId) as { id: number; message_id: number; date: number; present_at: number | null; deleted_at: number | null; deleted_how: string | null }[]
     const sourcesOf = new Map<number, number[]>()
     for (const r of this.db
       .prepare('SELECT ms.message_rowid AS m, ms.source_id AS s FROM messages m JOIN message_sources ms ON ms.message_rowid = m.id WHERE m.account_id = ? AND m.chat_id = ?')
@@ -109,8 +125,8 @@ export class BackupGaps {
       const ours = r.deleted_how === GONE_FROM_BACKUP
       if (r.deleted_at !== null && !ours) continue // deleted for a known reason
       const has = sourcesOf.get(r.id) ?? []
-      // Known to exist until at least: its date, and every full backup that has it.
-      let seen = r.date
+      // Known to exist until at least: its date, when Telegram last confirmed it, and every full backup that has it.
+      let seen = Math.max(r.date, r.present_at ?? 0)
       for (const s of has) if (full.has(s)) seen = Math.max(seen, this.takenAt(s))
       let goneBy: number | null = null
       for (const c of covers) {

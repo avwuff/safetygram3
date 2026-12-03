@@ -488,7 +488,8 @@ export interface NameRecoveryDTO {
   otherNames: string[]
 }
 
-export type DuplicateEvidenceKind = 'username' | 'phone' | 'messages' | 'name'
+/** `chat`: a two-person chat an import made a group of is named like the other record. */
+export type DuplicateEvidenceKind = 'username' | 'phone' | 'messages' | 'name' | 'chat'
 
 export interface DuplicateEvidenceDTO {
   kind: DuplicateEvidenceKind

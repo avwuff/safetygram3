@@ -79,5 +79,6 @@ export const DELETED_HOW: Record<string, string> = {
   offline_sweep: 'found deleted later',
   imported: 'deleted (from backup)',
   missing_from_backup: 'missing from a later backup',
+  missing_from_history: 'missing from a history download',
   missing_upstream: 'deleted before logging',
 }

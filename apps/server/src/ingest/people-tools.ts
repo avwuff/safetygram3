@@ -2,7 +2,7 @@ import type { DuplicateCandidateDTO, DuplicateEvidenceDTO, NameRecoveryDTO, Pers
 import { type DB, tx } from '../db/db.ts'
 import { identityFromRow } from '../directory.ts'
 import { displayName, isPlaceholderName, normalizeName, now, timeShift } from '../util.ts'
-import { type Consolidator, isSyntheticUser } from './consolidate.ts'
+import { type Consolidator, isSyntheticChat, isSyntheticUser } from './consolidate.ts'
 
 interface UserRow {
   user_id: number
@@ -194,6 +194,20 @@ export class PeopleTools {
         }
     }
 
+    // ---- chat names: an HTML export doesn't say whether a chat is personal, so
+    // an import makes a group of one it can't place. With only two people in
+    // it, the chat is likely named after the one who isn't the account.
+    for (const { u, title } of this.twoPersonGroups()) {
+      const k = nameKey(title)
+      const same = k ? keys.get(`name:${k}`)?.ids : undefined
+      const who = byId.get(u)
+      if (!same || same.has(u) || same.size > MAX_SHARING || !who || who.is_bot) continue
+      for (const v of same) {
+        const other = byId.get(v)!
+        if (mergeable(who) || mergeable(other)) note(u, v, { kind: 'chat', detail: title })
+      }
+    }
+
     // ---- messages in common between a mergeable person's personal chat and another personal chat
     for (const [a, b, n] of this.sharedChats(byId, mergeable)) if (byId.has(a) && byId.has(b)) note(a, b, { kind: 'messages', detail: `${n} message${n === 1 ? '' : 's'} in common` })
 
@@ -215,7 +229,7 @@ export class PeopleTools {
       out.push({
         from: this.summary(from),
         into: this.summary(into),
-        strong: evidence.some((e) => e.kind !== 'name'),
+        strong: evidence.some((e) => e.kind !== 'name' && e.kind !== 'chat'),
         evidence,
         swappable: ma && mb,
       })
@@ -227,6 +241,43 @@ export class PeopleTools {
         y.from.messageCount + y.into.messageCount - (x.from.messageCount + x.into.messageCount),
     )
     return out.slice(0, MAX_RESULTS)
+  }
+
+  /**
+   * People in groups an import made up (it couldn't tell a personal chat from
+   * a group) that have exactly two senders, none of them named like the chat:
+   * each sender who isn't the account, with the chat's name.
+   */
+  private twoPersonGroups(): { u: number; title: string }[] {
+    const chats = this.db
+      .prepare(
+        `SELECT c.account_id, c.chat_id, c.title, a.tg_user_id AS owner FROM chats c JOIN accounts a ON a.account_id = c.account_id
+         WHERE c.kind = 'basic_group' AND c.title IS NOT NULL`,
+      )
+      .all() as { account_id: number; chat_id: number; title: string; owner: number | null }[]
+    const senders = this.db.prepare(
+      `SELECT sender_user_id AS id, max(is_outgoing) AS out FROM messages
+       WHERE account_id = ? AND chat_id = ? AND sender_user_id IS NOT NULL GROUP BY sender_user_id LIMIT 3`,
+    )
+    const names = this.db.prepare(
+      `SELECT first_name, last_name, custom_name FROM users WHERE user_id = ?
+       UNION SELECT first_name, last_name, NULL FROM user_snapshots WHERE user_id = ? AND user_type <> 'deleted'`,
+    )
+    const out: { u: number; title: string }[] = []
+    for (const c of chats) {
+      if (!isSyntheticChat(c.chat_id)) continue
+      const k = nameKey(c.title)
+      if (!k) continue
+      const s = senders.all(c.account_id, c.chat_id) as { id: number; out: number }[]
+      if (s.length !== 2) continue
+      const called = (id: number) =>
+        (names.all(id, id) as { first_name: string | null; last_name: string | null; custom_name: string | null }[]).some(
+          (n) => nameKey(fullName(n.first_name, n.last_name)) === k || (n.custom_name !== null && nameKey(n.custom_name) === k),
+        )
+      if (s.some((x) => called(x.id))) continue
+      for (const x of s) if (!x.out && x.id !== c.owner) out.push({ u: x.id, title: c.title })
+    }
+    return out
   }
 
   /**
@@ -299,7 +350,7 @@ export class PeopleTools {
   }
 }
 
-const ORDER: Record<DuplicateEvidenceDTO['kind'], number> = { username: 0, phone: 1, messages: 2, name: 3 }
+const ORDER: Record<DuplicateEvidenceDTO['kind'], number> = { username: 0, phone: 1, messages: 2, name: 3, chat: 4 }
 
 /** When both records could be merged away, keep the one most like a real, current account. */
 function preferInto(a: UserRow, b: UserRow): UserRow {
