@@ -41,6 +41,8 @@ services:
       # opened without it.
       SAFETYGRAM_SECRET: ${SAFETYGRAM_SECRET:?set SAFETYGRAM_SECRET in .env}
       SAFETYGRAM_LOG_LEVEL: ${SAFETYGRAM_LOG_LEVEL:-info}
+      # Level kept in memory for the Logs page (error, warn, info, debug, trace).
+      SAFETYGRAM_LOG_PANEL_LEVEL: ${SAFETYGRAM_LOG_PANEL_LEVEL:-debug}
       # Behind a reverse proxy: which proxy may set X-Forwarded-For (true, a
       # hop count, or proxy addresses/CIDRs). Off by default.
       SAFETYGRAM_TRUST_PROXY: ${SAFETYGRAM_TRUST_PROXY:-}

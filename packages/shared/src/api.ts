@@ -520,3 +520,31 @@ export interface ClearImportedDTO {
 /** GET /api/users?sort= */
 export const PEOPLE_SORTS = ['active', 'deleted', 'messages_desc', 'messages_asc', 'merged', 'name'] as const
 export type PeopleSort = (typeof PEOPLE_SORTS)[number]
+
+// ------------------------------------------------------------------- logs
+
+export type LogLevel = 'error' | 'warn' | 'info' | 'debug' | 'trace'
+
+export interface LogEntryDTO {
+  /** Increases by one per line; ask for lines after the last one seen. */
+  seq: number
+  level: LogLevel
+  /** Epoch ms. */
+  time: number
+  msg: string
+  /** Which part of the server wrote it (tdlib, media, import, http, ...). */
+  mod: string | null
+  account: number | null
+  /** The rest of the line's fields. */
+  data: Record<string, unknown>
+}
+
+export interface LogsDTO {
+  entries: LogEntryDTO[]
+  /** seq of the newest line the server has. */
+  latest: number
+  /** How many lines the server keeps. */
+  capacity: number
+  /** The most detailed level the server keeps for this page. */
+  level: string
+}
