@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest'
 import { detectFormat } from '../src/import/detect.ts'
 import { ImportManager, type StartImport } from '../src/import/manager.ts'
 import { v2Content } from '../src/import/sgv2.ts'
-import { attributeSenders, openTgHtml, parseHtmlDate, parseHtmlPage, splitViaBot } from '../src/import/tghtml.ts'
+import { attributeSenders, listedChatTypes, openTgHtml, parseHtmlDate, parseHtmlPage, splitViaBot } from '../src/import/tghtml.ts'
 import { convertExportMessage, mapExportChat, parsePeerId } from '../src/import/tgjson.ts'
 import { SYNTHETIC_USER_BASE, syntheticChatId, syntheticUserId } from '../src/import/util.ts'
 import { serverToTdMessageId } from '../src/util.ts'
@@ -391,6 +391,106 @@ describe('Telegram HTML export', () => {
     // The other speaker in a two-person chat is the account owner.
     expect(count('SELECT count(*) AS c FROM messages WHERE is_outgoing = 1')).toBe(2)
   })
+})
+
+describe('Telegram HTML export: chat list', () => {
+  type Line = [id: number, from: string, text: string]
+  const page = (title: string, lines: Line[]) =>
+    `<html><body><div class="page_header"><div class="content"><div class="text bold">${title}</div></div></div><div class="history">${lines
+      .map(
+        ([id, from, text], i) => `<div class="message default clearfix" id="message${id}"><div class="body">
+          <div class="pull_right date details" title="01.03.2021 10:${String(i + 10)}:00 UTC+00:00">10:${i + 10}</div>
+          <div class="from_name">${from}</div><div class="text">${text}</div></div></div>`,
+      )
+      .join('\n')}</div></body></html>`
+  const CHATS: { dir: string; type: string; title: string; lines: Line[] }[] = [
+    // Private, but the other person also appears under an older name: from the messages alone it looks like a group.
+    { dir: 'chat_0001', type: 'private', title: 'Dana Smith', lines: [[101, 'Alice Tester', 'hi'], [102, 'Dana Smith', 'hello'], [103, 'Dana S.', 'from my old name']] },
+    // A channel only it posts in: from the messages alone it looks like a private chat.
+    { dir: 'chat_0002', type: 'channel', title: 'News Feed', lines: [[1, 'News Feed', 'first post'], [2, 'News Feed', 'second post']] },
+    { dir: 'chat_0003', type: 'group', title: 'Book Club', lines: [[301, 'Alice Tester', 'chapter 3?'], [302, 'Erin Reader', 'yes'], [303, 'Frank Reader', 'agreed']] },
+  ]
+  /** A full HTML export in `root`, with or without its chat list. */
+  function writeExport(root: string, opts: { list?: boolean; extra?: boolean } = {}) {
+    fs.mkdirSync(path.join(root, 'lists'), { recursive: true })
+    fs.writeFileSync(path.join(root, 'export_results.html'), '<html><body></body></html>')
+    for (const c of CHATS) {
+      fs.mkdirSync(path.join(root, 'chats', c.dir), { recursive: true })
+      const lines = opts.extra && c.dir === 'chat_0001' ? [...c.lines, [104, 'Dana Smith', 'one more'] as Line] : c.lines
+      fs.writeFileSync(path.join(root, 'chats', c.dir, 'messages.html'), page(c.title, lines))
+    }
+    const entries = CHATS.map(
+      (c) => `<a class="entry block_link clearfix" href="../chats/${c.dir}/messages.html#allow_back"><div class="body">
+        <div class="pull_right info details">${c.type}</div><div class="name bold">${c.title}</div>
+        <div class="details_entry details">${c.lines.length} messages</div></div></a>`,
+    )
+    const list = path.join(root, 'lists', 'chats.html')
+    if (opts.list === false) fs.rmSync(list, { force: true })
+    else fs.writeFileSync(list, `<html><body><div class="entry_list">${entries.join('\n')}</div></body></html>`)
+  }
+  type ChatRow = { chat_id: number; kind: string; title: string | null; peer_user_id: number | null; message_count: number }
+
+  it('reads the chat list', () => {
+    const { importsDir } = setup()
+    const root = path.join(importsDir, 'tg-html-full')
+    writeExport(root)
+    expect(Object.fromEntries(listedChatTypes(root))).toEqual({ chat_0001: 'private', chat_0002: 'channel', chat_0003: 'group' })
+    writeExport(root, { list: false })
+    expect(listedChatTypes(root).size).toBe(0)
+  })
+
+  it('makes each chat the type the list gives', async () => {
+    const { svc, run, count, importsDir } = setup()
+    writeExport(path.join(importsDir, 'tg-html-full'))
+    expect((await run({ path: 'tg-html-full' })).state).toBe('done')
+    const chats = svc.db.prepare('SELECT chat_id, kind, title, peer_user_id, message_count FROM chats').all() as ChatRow[]
+    const dana = chats.find((c) => c.kind === 'private')!
+    expect(chats.map((c) => c.kind).sort()).toEqual(['basic_group', 'channel', 'private'])
+    expect(chats.find((c) => c.kind === 'channel')).toMatchObject({ title: 'News Feed', peer_user_id: null, message_count: 2 })
+    expect(chats.find((c) => c.kind === 'basic_group')).toMatchObject({ title: 'Book Club', message_count: 3 })
+    expect(dana).toMatchObject({ title: null, message_count: 3 })
+    // Both of Dana's names are Dana; the account's message is outgoing.
+    expect(count('SELECT count(*) AS c FROM messages WHERE chat_id = ? AND is_outgoing = 0 AND sender_user_id = ?', dana.chat_id, dana.peer_user_id)).toBe(2)
+    expect(count('SELECT count(*) AS c FROM messages WHERE chat_id = ? AND is_outgoing = 1 AND sender_user_id = 1001', dana.chat_id)).toBe(1)
+  })
+
+  for (const again of ['the same backup', 'a newer backup'] as const) {
+    it(`importing ${again} with its list makes a chat taken for a group the private chat`, async () => {
+      const { svc, run, count, importsDir } = setup()
+      // Imported before Safetygram read the list: three names made Dana's chat a group.
+      writeExport(path.join(importsDir, 'tg-html-full'), { list: false })
+      const first = await run({ path: 'tg-html-full' })
+      const group = svc.db.prepare("SELECT chat_id, kind, title, peer_user_id, message_count FROM chats WHERE title = 'Dana Smith'").get() as ChatRow
+      expect(group).toMatchObject({ kind: 'basic_group', message_count: 3 })
+      const placeholders = (svc.db.prepare('SELECT DISTINCT sender_user_id AS id FROM messages WHERE chat_id = ? AND is_outgoing = 0').all(group.chat_id) as { id: number }[]).map((r) => r.id)
+      expect(placeholders).toHaveLength(2)
+
+      const second = again === 'the same backup' ? 'tg-html-full' : 'tg-html-full-2'
+      writeExport(path.join(importsDir, second), { extra: again === 'a newer backup' })
+      const job = await run({ path: second })
+      expect(job.state).toBe('done')
+      expect(job.id === first.id).toBe(again === 'the same backup')
+      expect(count("SELECT count(*) AS c FROM chats WHERE kind = 'basic_group' AND title = 'Dana Smith'")).toBe(0)
+      expect(count('SELECT count(*) AS c FROM chats WHERE chat_id = ?', group.chat_id)).toBe(0)
+      const dana = svc.db.prepare("SELECT chat_id, kind, title, peer_user_id, message_count FROM chats WHERE kind = 'private'").all() as ChatRow[]
+      expect(dana).toHaveLength(1)
+      const n = again === 'a newer backup' ? 4 : 3
+      expect(dana[0]).toMatchObject({ message_count: n })
+      expect(count('SELECT count(*) AS c FROM messages')).toBe(n + 2 + 3)
+      expect(count('SELECT count(*) AS c FROM messages WHERE chat_id = ? AND is_outgoing = 0 AND sender_user_id = ?', dana[0]!.chat_id, dana[0]!.peer_user_id)).toBe(n - 1)
+      // The placeholder named like the chat is now Dana; a link to the old group finds the private chat.
+      expect(svc.merge.userId(placeholders[0]!)).toBe(dana[0]!.peer_user_id)
+      expect(svc.merge.chatId(1, group.chat_id)).toBe(dana[0]!.chat_id)
+      expect(count("SELECT count(*) AS c FROM chats WHERE kind = 'basic_group' AND title = 'Book Club'")).toBe(1)
+      // The channel, taken for a private chat with "News Feed", is a channel again.
+      expect(svc.db.prepare("SELECT kind, peer_user_id, message_count FROM chats WHERE title = 'News Feed'").all()).toEqual([{ kind: 'channel', peer_user_id: null, message_count: 2 }])
+      expect(count('SELECT count(*) AS c FROM chats')).toBe(3)
+
+      // Once more changes nothing.
+      const third = await run({ path: second })
+      expect(third.progress!.counts).toMatchObject({ messagesNew: 0, messagesMerged: 0 })
+    })
+  }
 })
 
 describe('Telegram HTML export: old layout, owner under another name', () => {

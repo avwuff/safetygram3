@@ -4,6 +4,7 @@ import type { ChatKind, ForwardDTO } from '@safetygram/shared'
 import { type HTMLElement, parse } from 'node-html-parser'
 import { callFromExportStatus } from '../ingest/calls.ts'
 import type { MediaRef, MessageRecord } from '../ingest/types.ts'
+import { isSyntheticChat, isSyntheticUser } from '../ingest/consolidate.ts'
 import { normalizeName, serverToTdMessageId } from '../util.ts'
 import { type MessageSample, matchChatByMessages } from './chat-match.ts'
 import { NameIndex } from './name-match.ts'
@@ -271,6 +272,37 @@ export function pages(dir: string): string[] {
     .map((n) => path.join(dir, n))
 }
 
+/** A chat's type as the export's chat list gives it. */
+export type ListedType = 'private' | 'bot' | 'group' | 'channel'
+
+function listedType(label: string): ListedType | null {
+  const l = label.trim().toLowerCase()
+  if (l === 'private') return 'private'
+  if (l === 'bot') return 'bot'
+  if (l.includes('channel')) return 'channel'
+  if (l.includes('group')) return 'group'
+  return null // e.g. "saved messages": left to the guess from the messages
+}
+
+/**
+ * Chat folder name (chat_0001) → type, from the export's chat lists
+ * (lists/chats.html, lists/left_chats.html). Empty for a one-chat export,
+ * which has no lists.
+ */
+export function listedChatTypes(root: string): Map<string, ListedType> {
+  const out = new Map<string, ListedType>()
+  for (const name of ['chats.html', 'left_chats.html']) {
+    const file = path.join(root, 'lists', name)
+    if (!isFile(file)) continue
+    for (const a of parse(fs.readFileSync(file, 'utf8')).querySelectorAll('a.entry')) {
+      const dir = /(?:^|\/)chats\/([^/]+)\/messages\d*\.html/.exec(a.getAttribute('href') ?? '')?.[1]
+      const type = listedType(a.querySelector('.info')?.text ?? '')
+      if (dir && type) out.set(dir, type)
+    }
+  }
+  return out
+}
+
 /** A chat title that doesn't identify anyone ("Deleted Account", or none). */
 export function isNamelessTitle(name: string): boolean {
   const n = name.trim().toLowerCase()
@@ -300,6 +332,8 @@ export async function openTgHtml(target: ImportTarget): Promise<ImportReader> {
       if (!selfId || !selfName) ctx.warn('The account is not signed in, so your own messages cannot be recognized in an HTML export')
       let matchedByMessages = 0
       let matchedBySharedMessages = 0
+      // A full export's chat list says which chats are private, groups or channels.
+      const listed = listedChatTypes(root)
       const index = new NameIndex(db, ctx.accountId)
       const ownerNames = new Set<string>()
       if (selfId !== null) {
@@ -340,6 +374,9 @@ export async function openTgHtml(target: ImportTarget): Promise<ImportReader> {
         const name = title ?? path.basename(dir)
         const who = attributeSenders(name, names, selfName)
         for (const n of names.keys()) if (n !== name && ownerNames.has(normalizeName(n))) who.owners.add(n)
+        const type = listed.get(path.basename(dir))
+        // In a private chat, everyone but the account is the other person.
+        if ((type === 'private' || type === 'bot') && who.owners.size) for (const n of names.keys()) if (!who.owners.has(n)) who.peers.add(n)
         const others = [...names.keys()].filter((n) => !who.owners.has(n))
         if (who.owners.size === 0 && names.has(name) && names.size > 1) ctx.warn(`Could not tell your own messages in «${name}» apart from other people's`)
         yield { t: 'phase', phase: `Chat: ${name}`, total: null }
@@ -359,14 +396,31 @@ export async function openTgHtml(target: ImportTarget): Promise<ImportReader> {
         const none = { found: null, ambiguous: false } as const
         const groupMatch = nameless ? none : index.groupChat(name)
         const privateMatch = nameless ? none : index.privateChat(name)
-        const looksPrivate = nameless || others.every((n) => n === name || who.peers.has(n))
+        const looksPrivate = type ? type === 'private' || type === 'bot' : nameless || others.every((n) => n === name || who.peers.has(n))
         // A personal chat holding most of these messages is this one, whatever
         // either is called; but not the placeholder older versions put every
         // "Deleted Account" chat in (this chat is taken back out of it below).
         const shared = new Set([syntheticChatId('html|Deleted Account'), syntheticUserId('html|Deleted Account')])
         let byMessages = matchChatByMessages(db, ctx.accountId, ctx.sourceId, name, samples)
         if (byMessages?.messagesOnly && (shared.has(byMessages.chatId) || shared.has(byMessages.peerUserId ?? 0))) byMessages = null
-        if (byMessages) {
+        // Groups an import made of this chat before it knew the chat is private
+        // (this backup imported earlier, or another backup of the chat).
+        const madeGroups = new Set<number>()
+        if (type && looksPrivate) {
+          for (const g of [syntheticChatId(key), syntheticChatId(`html|${name}`)]) if (!shared.has(g)) madeGroups.add(g)
+          if (byMessages?.kind === 'basic_group' && isSyntheticChat(byMessages.chatId) && !shared.has(byMessages.chatId)) {
+            madeGroups.add(byMessages.chatId)
+            byMessages = null
+          }
+        }
+        // A private chat an import made of this group or channel before it knew.
+        const madePrivate =
+          type !== undefined && !looksPrivate && byMessages !== null && (byMessages.kind === 'private' || byMessages.kind === 'bot') && isSyntheticUser(byMessages.chatId)
+        if (byMessages && madePrivate) {
+          chatId = byMessages.chatId
+          kind = type === 'channel' ? 'channel' : 'basic_group'
+          yield { t: 'to-group', chatId, kind, title: name }
+        } else if (byMessages) {
           chatId = byMessages.chatId
           kind = byMessages.kind
           peerUserId = byMessages.kind === 'private' || byMessages.kind === 'bot' ? byMessages.peerUserId : null
@@ -384,17 +438,20 @@ export async function openTgHtml(target: ImportTarget): Promise<ImportReader> {
           if (looksPrivate) {
             peerUserId = syntheticUserId(key)
             chatId = peerUserId
-            kind = 'private'
+            kind = type === 'bot' ? 'bot' : 'private'
           } else {
             chatId = syntheticChatId(key)
-            kind = 'basic_group'
+            kind = type === 'channel' ? 'channel' : 'basic_group'
           }
         }
         if (peerUserId && peerUserId >= 8_000_000_000_000) {
-          const patch = nameless ? { userId: peerUserId, userType: 'deleted' as const } : { userId: peerUserId, userType: 'unknown' as const, ...splitName(name) }
+          const patch = nameless
+            ? { userId: peerUserId, userType: 'deleted' as const }
+            : { userId: peerUserId, userType: type === 'bot' ? ('bot' as const) : ('unknown' as const), ...splitName(name) }
           yield { t: 'user', at: exportedAt, patch }
         }
         yield { t: 'chat', at: exportedAt, rec: { chatId, kind, peerUserId, title: kind === 'private' || kind === 'bot' ? undefined : name } }
+        if (peerUserId) for (const g of madeGroups) if (g !== chatId) yield { t: 'to-private', chatId: g, intoChatId: chatId, peerUserId, names: [name, ...who.peers] }
         // An earlier run of this import may have placed the chat elsewhere (as a
         // placeholder group or private chat): bring its messages over, so they
         // are updated below instead of duplicated.

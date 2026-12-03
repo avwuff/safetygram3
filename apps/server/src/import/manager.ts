@@ -11,6 +11,7 @@ import {
   type ImportState,
 } from '@safetygram/shared'
 import { BackupGaps } from '../ingest/backup-gaps.ts'
+import { Consolidator } from '../ingest/consolidate.ts'
 import type { UserObservation } from '../ingest/merge.ts'
 import type { Logger } from '../log.ts'
 import type { Services } from '../services.ts'
@@ -498,6 +499,19 @@ export class ImportManager {
           await flush()
           const r = merge.relocateSourceMessages(accountId, id, item.fromChatId, item.toChatId, item.messageIds)
           if (r.moved || r.dropped) this.log.info({ id, ...item, ...r }, 'moved messages placed elsewhere by an earlier run of this import')
+          continue
+        }
+        if (item.t === 'to-private') {
+          await flush()
+          const r = new Consolidator(this.svc.db, merge).placeholderToPrivate(accountId, item.chatId, item.peerUserId, item.intoChatId, item.names)
+          if (r.converted) this.log.info({ id, ...item, ...r }, 'made a placeholder group into the private chat the backup says it is')
+          continue
+        }
+        if (item.t === 'to-group') {
+          await flush()
+          if (new Consolidator(this.svc.db, merge).placeholderToGroup(accountId, item.chatId, item.kind, item.title)) {
+            this.log.info({ id, ...item }, 'made a placeholder private chat into the group or channel the backup says it is')
+          }
           continue
         }
         if (item.t === 'self') {
