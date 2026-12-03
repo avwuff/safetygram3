@@ -3,6 +3,9 @@ import { combineMessageMedia } from '../media/repair.ts'
 import type Database from 'better-sqlite3'
 import { type DB, tx } from '../db/db.ts'
 import { GONE_FROM_BACKUP } from './backup-gaps.ts'
+
+/** deleted_how for a message a complete history download from Telegram didn't bring down. */
+export const MISSING_FROM_HISTORY = 'missing_from_history'
 import { hash16, isPlaceholderName, normalizeText, now, packJson, TD_CHANNEL_OFFSET, TD_SECRET_OFFSET } from '../util.ts'
 import type { ChatRecord, MediaRef, MessageRecord, UserPatch, UserType } from './types.ts'
 
@@ -808,6 +811,46 @@ export class MergeEngine {
         if (row) rowids.push(row.id)
       }
       return this.markRowsDeleted(accountId, chatId, rowids, how, at)
+    })
+  }
+
+  /**
+   * Telegram has these messages now (a history download brought them down),
+   * so they are not deleted, whatever said so before. Records when they were
+   * seen (`at`, unix seconds). Returns how many lost their "deleted" mark.
+   */
+  confirmPresent(accountId: number, chatId: number, rowids: number[], at: number): number {
+    if (!rowids.length) return 0
+    chatId = this.chatId(accountId, chatId)
+    return tx(this.db, () => {
+      const seen = this.s('UPDATE messages SET present_at = max(coalesce(present_at, 0), ?) WHERE id = ?')
+      const clear = this.s('UPDATE messages SET deleted_at = NULL, deleted_how = NULL WHERE id = ? AND deleted_at IS NOT NULL')
+      let cleared = 0
+      for (const id of rowids) {
+        seen.run(at, id)
+        cleared += clear.run(id).changes
+      }
+      if (cleared) this.s('UPDATE chats SET deleted_count = max(0, deleted_count - ?) WHERE account_id = ? AND chat_id = ?').run(cleared, accountId, chatId)
+      return cleared
+    })
+  }
+
+  /**
+   * After a complete history download of a chat: the messages it should have
+   * brought down but didn't are deleted. Only messages with a Telegram id,
+   * dated from the oldest message the download got (older ones may just be
+   * hidden, e.g. history hidden from new members) to when it started.
+   * `present` holds the rowids the download brought down. Returns the rowids
+   * newly marked.
+   */
+  markMissingFromHistory(accountId: number, chatId: number, present: Set<number>, fromDate: number, toDate: number, at: number = this.clock()): number[] {
+    chatId = this.chatId(accountId, chatId)
+    return tx(this.db, () => {
+      const rows = this.s(
+        'SELECT id FROM messages WHERE account_id = ? AND chat_id = ? AND message_id IS NOT NULL AND deleted_at IS NULL AND date >= ? AND date < ?',
+      ).all(accountId, chatId, fromDate, toDate) as { id: number }[]
+      const missing = rows.map((r) => r.id).filter((id) => !present.has(id))
+      return this.markRowsDeleted(accountId, chatId, missing, MISSING_FROM_HISTORY, at)
     })
   }
 
