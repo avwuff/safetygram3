@@ -77,19 +77,25 @@ export class PeopleTools {
 
   // ------------------------------------------------------ groups to private
 
-  /** Groups an import made up where only the account and one other person speak. */
+  /** Groups an import made up that look like private chats (see Consolidator.likelyPrivate). */
   groupsToPrivate(): GroupToPrivateDTO[] {
-    return this.consolidate.likelyPrivateGroups().map((g) => ({
-      accountId: g.accountId,
-      chatId: g.chatId,
-      title: g.title,
-      messageCount: g.messageCount,
-      lastMessageAt: g.lastMessageAt,
-      ownMessages: g.ownMessages,
-      peer: g.peerUserId === null ? null : this.person(g.peerUserId),
-      alsoAs: g.alsoAs.map((u) => this.person(u)).filter((p): p is PersonSummaryDTO => p !== null),
-      privateChatId: g.privateChatId,
-    }))
+    return this.consolidate.likelyPrivateGroups().flatMap((g) => {
+      const peer = this.person(g.peerUserId)
+      if (!peer) return []
+      return [
+        {
+          accountId: g.accountId,
+          chatId: g.chatId,
+          title: g.title,
+          messageCount: g.messageCount,
+          lastMessageAt: g.lastMessageAt,
+          ownMessages: g.ownMessages,
+          peer,
+          alsoAs: g.alsoAs.map((u) => this.person(u)).filter((p): p is PersonSummaryDTO => p !== null),
+          privateChatId: g.privateChatId,
+        },
+      ]
+    })
   }
 
   // --------------------------------------------------------- deleted names

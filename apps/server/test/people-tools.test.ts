@@ -208,11 +208,11 @@ describe('groups from an import that are private chats', () => {
     svc.db.prepare('UPDATE accounts SET tg_user_id = 1 WHERE account_id = 1').run()
     svc.merge.observeUser(1, live, { userId: 1, userType: 'regular', firstName: 'Me' })
     let n = 1000
-    const group = (chatId: number, title: string, senders: [userId: number, name: string | null, mine?: boolean][], source = imp) => {
+    const group = (chatId: number, title: string, senders: [userId: number, name: string | null, mine?: boolean, service?: boolean][], source = imp) => {
       svc.merge.observeChat(1, source, { chatId, kind: 'basic_group', title })
-      for (const [u, name, mine] of senders) {
+      for (const [u, name, mine, service] of senders) {
         if (name !== null) svc.merge.observeUser(1, source, { userId: u, userType: isSyntheticUser(u) ? 'unknown' : 'regular', firstName: name })
-        svc.merge.upsertMessage(1, source, msg(chatId, n++, { senderUserId: u, isOutgoing: !!mine }))
+        svc.merge.upsertMessage(1, source, msg(chatId, n++, { senderUserId: u, isOutgoing: !!mine, ...(service ? { kind: 'service', text: 'joined' } : {}) }))
       }
     }
     // Dana under two similar names: one person.
@@ -222,8 +222,14 @@ describe('groups from an import that are private chats', () => {
     group(G(2), 'Book Club', [[1, null, true], [P(3), 'Erin'], [P(4), 'Frank']])
     // Nothing known to be the account.
     group(G(3), 'Kim Park', [[P(5), 'Kim'], [P(6), 'Kim Park']])
-    // Only the account speaks.
-    group(G(4), 'Lone Chat', [[1, null, true]])
+    // Only the account speaks: nothing says who else is in it.
+    group(G(4), 'Lone Chat', [[1, null, true], [1, null, true], [1, null, true]])
+    // Too few messages from the other person (a service message doesn't count).
+    group(G(7), 'Ada', [[1, null, true], [P(9), 'Ada'], [P(9), null], [P(9), null, false, true]])
+    // A third person seen, if only in a service message: a group.
+    group(G(8), 'Ben', [[1, null, true], [P(10), 'Ben'], [P(10), null], [P(10), null], [P(11), 'Cleo', false, true]])
+    // Mia: listed.
+    group(G(9), 'Mia', [[1, null, true], [P(12), 'Mia'], [P(12), null], [P(12), null]])
     // A real Telegram group id.
     group(-500, 'Real Group', [[1, null, true], [P(7), 'Ola']], live)
     // Two Telegram accounts with similar names: different people.
@@ -232,7 +238,7 @@ describe('groups from an import that are private chats', () => {
     svc.merge.observeUser(1, live, { userId: 900, userType: 'regular', firstName: 'Jamie', lastName: 'Lee' })
     svc.merge.observeChat(1, live, { chatId: 900, kind: 'private', peerUserId: 900 })
     svc.merge.upsertMessage(1, live, msg(900, 1, { senderUserId: 900 }))
-    group(G(6), 'Jamie Lee', [[1, null, true], [900, null], [P(8), 'Jamie']])
+    group(G(6), 'Jamie Lee', [[1, null, true], [900, null], [P(8), 'Jamie'], [P(8), null]])
     return s
   }
   const count = (svc: ReturnType<typeof setup>['svc'], chatId: number) =>
@@ -255,13 +261,12 @@ describe('groups from an import that are private chats', () => {
       expect(similarNames(a!, b!)).toBe(false)
   })
 
-  it('lists groups with only the account and one other person', () => {
+  it('lists groups with only the account and one other person, who sent a few messages', () => {
     const { tools } = scene()
     const list = tools.groupsToPrivate()
-    expect(list.map((g) => g.chatId).sort()).toEqual([G(1), G(4), G(6)].sort())
+    expect(list.map((g) => g.chatId).sort()).toEqual([G(1), G(6), G(9)].sort())
     expect(list.find((g) => g.chatId === G(1))).toMatchObject({ title: 'Dana Smith', ownMessages: 1, messageCount: 4, peer: { userId: P(1) }, privateChatId: null })
     expect(list.find((g) => g.chatId === G(1))!.alsoAs.map((p) => p.userId)).toEqual([P(2)])
-    expect(list.find((g) => g.chatId === G(4))).toMatchObject({ peer: null, alsoAs: [] })
     expect(list.find((g) => g.chatId === G(6))).toMatchObject({ peer: { userId: 900 }, privateChatId: 900 })
   })
 
@@ -280,17 +285,18 @@ describe('groups from an import that are private chats', () => {
   it('merges into the private chat that exists', () => {
     const { svc, c } = scene()
     expect(c.groupToPrivate(1, G(6))).toMatchObject({ chatId: 900, peerUserId: 900, people: 1 })
-    expect(count(svc, 900)).toBe(4)
+    expect(count(svc, 900)).toBe(5)
     expect(svc.merge.userId(P(8))).toBe(900)
     expect(svc.db.prepare('SELECT count(*) AS n FROM chats WHERE chat_id = ?').get(G(6))).toEqual({ n: 0 })
   })
 
-  it('with only the account speaking, the other person is named after the chat', () => {
-    const { svc, c } = scene()
-    const r = c.groupToPrivate(1, G(4))
-    expect(svc.db.prepare('SELECT first_name, last_name FROM users WHERE user_id = ?').get(r.peerUserId)).toEqual({ first_name: 'Lone', last_name: 'Chat' })
-    expect(svc.db.prepare('SELECT kind, peer_user_id FROM chats WHERE account_id = 1 AND chat_id = ?').get(r.chatId)).toEqual({ kind: 'private', peer_user_id: r.peerUserId })
-    expect(count(svc, r.chatId)).toBe(1)
+  it('"Keep as group" stops suggesting a chat', () => {
+    const { svc, c, tools } = scene()
+    c.keepGroup(1, G(9))
+    expect(tools.groupsToPrivate().map((g) => g.chatId)).not.toContain(G(9))
+    expect(() => c.groupToPrivate(1, G(9))).toThrow(/not a group from an import/)
+    expect(svc.db.prepare('SELECT kind FROM chats WHERE account_id = 1 AND chat_id = ?').get(G(9))).toEqual({ kind: 'basic_group' })
+    for (const g of [G(4), G(7), G(8)]) expect(() => c.groupToPrivate(1, g)).toThrow(/not a group from an import/)
   })
 
   it('works through the API', async () => {
@@ -304,6 +310,8 @@ describe('groups from an import that are private chats', () => {
     expect(ok.json()).toMatchObject({ accountId: 1, chatId: P(1), people: 1 })
     expect((await call('POST', '/api/tools/groups-to-private', { accountId: 1, chatId: G(2) })).statusCode).toBe(400)
     expect((await call('GET', '/api/tools/groups-to-private')).json()).toHaveLength(2)
+    expect((await call('POST', '/api/tools/groups-to-private/keep', { accountId: 1, chatId: G(9) })).json()).toEqual({ ok: true })
+    expect((await call('GET', '/api/tools/groups-to-private')).json()).toHaveLength(1)
     await app.close()
   })
 })

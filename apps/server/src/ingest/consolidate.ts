@@ -1,14 +1,15 @@
 import type { ChatKind } from '@safetygram/shared'
 import { combineMessageMedia } from '../media/repair.ts'
 import { type DB, tx } from '../db/db.ts'
-import { SYNTHETIC_CHAT_BASE, SYNTHETIC_USER_BASE, splitName, syntheticUserId } from '../import/util.ts'
+import { SYNTHETIC_CHAT_BASE, SYNTHETIC_USER_BASE } from '../import/util.ts'
 import { normalizeName, normalizeText, now, similarNames } from '../util.ts'
 import { BackupGaps } from './backup-gaps.ts'
 import { type MergeEngine, messageFingerprint } from './merge.ts'
 
 /**
- * A group an import made up that looks like a private chat: only the account
- * and at most one other person (under one or more similar names) speak in it.
+ * A group an import made up that looks like a private chat: the account and
+ * one other person (under one or more similar names) are the only people in
+ * it, and the other person sent at least MIN_PEER_MESSAGES messages.
  */
 export interface LikelyPrivate {
   accountId: number
@@ -18,13 +19,16 @@ export interface LikelyPrivate {
   lastMessageAt: number | null
   /** Messages sent by the account. */
   ownMessages: number
-  /** The other person (the record to keep); null when only the account speaks. */
-  peerUserId: number | null
+  /** The other person (the record to keep). */
+  peerUserId: number
   /** Other records of the other person (similar names), merged into the peer. */
   alsoAs: number[]
   /** The private chat with the peer, if there is one: the messages move into it. */
   privateChatId: number | null
 }
+
+/** Messages (not service messages) the other person must have sent for a group to look like a private chat. */
+export const MIN_PEER_MESSAGES = 3
 
 /** A merge or rename the data doesn't allow (shown to the user as is). */
 export class ConsolidateError extends Error {}
@@ -62,6 +66,7 @@ interface ChatRow {
   last_message_at: number | null
   message_count: number
   wiped_at: number | null
+  kept_group_at: number | null
 }
 
 interface MsgRow {
@@ -310,7 +315,10 @@ export class Consolidator {
 
   /** Groups an import made up that look like private chats (see LikelyPrivate). Reads every such group. */
   likelyPrivateGroups(): LikelyPrivate[] {
-    const chats = this.db.prepare("SELECT account_id, chat_id FROM chats WHERE kind = 'basic_group'").all() as { account_id: number; chat_id: number }[]
+    const chats = this.db.prepare("SELECT account_id, chat_id FROM chats WHERE kind = 'basic_group' AND kept_group_at IS NULL").all() as {
+      account_id: number
+      chat_id: number
+    }[]
     return chats
       .filter((c) => isSyntheticChat(c.chat_id))
       .map((c) => this.likelyPrivate(c.account_id, c.chat_id))
@@ -320,21 +328,23 @@ export class Consolidator {
 
   likelyPrivate(accountId: number, chatId: number): LikelyPrivate | null {
     const c = this.chat(accountId, this.merge.chatId(accountId, chatId))
-    if (!c || c.kind !== 'basic_group' || !isSyntheticChat(c.chat_id)) return null
+    if (!c || c.kind !== 'basic_group' || !isSyntheticChat(c.chat_id) || c.kept_group_at !== null) return null
     // A Telegram group merged into it: a real group.
     const aliases = this.db.prepare('SELECT from_chat_id AS id FROM chat_aliases WHERE account_id = ? AND to_chat_id = ?').all(accountId, c.chat_id) as { id: number }[]
     if (aliases.some((a) => !isSyntheticChat(a.id))) return null
     const owner = this.ownerOf(accountId)
     const senders = this.db
       .prepare(
-        `SELECT sender_user_id AS id, count(*) AS n, max(is_outgoing) AS out FROM messages
+        `SELECT sender_user_id AS id, count(*) AS n, sum(kind <> 'service') AS said, max(is_outgoing) AS out FROM messages
          WHERE account_id = ? AND chat_id = ? AND sender_user_id IS NOT NULL GROUP BY sender_user_id`,
       )
-      .all(accountId, c.chat_id) as { id: number; n: number; out: number }[]
+      .all(accountId, c.chat_id) as { id: number; n: number; said: number; out: number }[]
     const isMe = (s: { id: number; out: number }) => s.id === owner || s.out === 1
     const me = senders.filter(isMe)
     if (!me.length) return null
     const others = senders.filter((s) => !isMe(s)).sort((a, b) => b.n - a.n)
+    // Only the account speaking says nothing about who else is in it.
+    if (others.reduce((t, s) => t + s.said, 0) < MIN_PEER_MESSAGES) return null
     const users = new Map(others.map((s) => [s.id, this.user(s.id)]))
     const namesOf = (id: number) => {
       const u = users.get(id)
@@ -361,13 +371,10 @@ export class Consolidator {
     if (real.length > 1) return null
     // Keep the Telegram account, else the record named like the chat, else the one with the most messages.
     const titled = others.find((s) => namesOf(s.id).some((n) => normalizeName(n) === normalizeName(c.title ?? '')))
-    const peer = real[0] ?? titled ?? others[0] ?? null
-    if (!peer && !normalizeName(c.title ?? '')) return null
-    const privateChat = peer
-      ? (this.db
-          .prepare("SELECT chat_id FROM chats WHERE account_id = ? AND peer_user_id = ? AND kind = 'private' ORDER BY last_message_at DESC LIMIT 1")
-          .get(accountId, peer.id) as { chat_id: number } | undefined)
-      : undefined
+    const peer = real[0] ?? titled ?? others[0]!
+    const privateChat = this.db
+      .prepare("SELECT chat_id FROM chats WHERE account_id = ? AND peer_user_id = ? AND kind = 'private' ORDER BY last_message_at DESC LIMIT 1")
+      .get(accountId, peer.id) as { chat_id: number } | undefined
     return {
       accountId,
       chatId: c.chat_id,
@@ -375,8 +382,8 @@ export class Consolidator {
       messageCount: c.message_count,
       lastMessageAt: c.last_message_at,
       ownMessages: me.reduce((t, s) => t + s.n, 0),
-      peerUserId: peer?.id ?? null,
-      alsoAs: others.filter((s) => s.id !== peer?.id).map((s) => s.id),
+      peerUserId: peer.id,
+      alsoAs: others.filter((s) => s.id !== peer.id).map((s) => s.id),
       privateChatId: privateChat?.chat_id ?? null,
     }
   }
@@ -384,9 +391,7 @@ export class Consolidator {
   /**
    * Make a group that looks like a private chat (see likelyPrivate) the
    * private chat with the other person: merged into their private chat, or
-   * made one. Their other records here are merged into them. When only the
-   * account speaks, the other person is a new import placeholder named after
-   * the chat.
+   * made one. Their other records here are merged into them.
    */
   groupToPrivate(accountId: number, chatId: number): { chatId: number; peerUserId: number; people: number } {
     const lp = this.likelyPrivate(accountId, chatId)
@@ -398,11 +403,7 @@ export class Consolidator {
             .prepare('SELECT s.source_id FROM message_sources s JOIN messages m ON m.id = s.message_rowid WHERE m.account_id = ? AND m.chat_id = ? LIMIT 1')
             .get(accountId, lp.chatId) as { source_id: number } | undefined
         )?.source_id ?? this.merge.liveSource(accountId)
-      let peer = lp.peerUserId
-      if (peer === null) {
-        peer = this.merge.userId(syntheticUserId(`html|${lp.title}`))
-        if (!this.user(peer)) this.merge.observeUser(accountId, source, { userId: peer, userType: 'unknown', ...splitName(lp.title!) })
-      }
+      const peer = lp.peerUserId
       let into = lp.privateChatId
       if (into === null) {
         // A private chat's id is the person's id.
@@ -426,6 +427,13 @@ export class Consolidator {
     })
     this.merge.reloadAliases()
     return r
+  }
+
+  /** "Keep as group": a group an import made up is not suggested as a private chat again. */
+  keepGroup(accountId: number, chatId: number): void {
+    const c = this.chat(accountId, this.merge.chatId(accountId, chatId))
+    if (!c) throw new ConsolidateError('Chat not found')
+    this.db.prepare('UPDATE chats SET kept_group_at = ? WHERE account_id = ? AND chat_id = ?').run(this.clock(), accountId, c.chat_id)
   }
 
   private maybePersonalAfter(c: ChatRow): boolean {

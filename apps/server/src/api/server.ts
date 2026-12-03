@@ -544,7 +544,7 @@ export async function buildServer({ svc, accounts, imports = new ImportManager(s
     return r
   })
 
-  /** Groups an import made up where only the account and one other person speak. Reads every such group. */
+  /** Groups an import made up that look like private chats. Reads every such group. */
   app.get('/api/tools/groups-to-private', async (): Promise<GroupToPrivateDTO[]> => peopleTools.groupsToPrivate())
 
   /** Make one of them the private chat with that person. */
@@ -553,6 +553,13 @@ export async function buildServer({ svc, accounts, imports = new ImportManager(s
     const r = consolidate.groupToPrivate(b.accountId, b.chatId)
     req.log.info({ account: b.accountId, chat: b.chatId, ...r }, 'made an imported group a private chat')
     return { accountId: b.accountId, ...r }
+  })
+
+  /** "Keep as group": stop suggesting this chat. */
+  app.post('/api/tools/groups-to-private/keep', async (req) => {
+    const b = z.object({ accountId: z.number().int(), chatId: z.number().int() }).parse(req.body)
+    consolidate.keepGroup(b.accountId, b.chatId)
+    return { ok: true }
   })
 
   /** "Not the same person": stop suggesting this pair. */
