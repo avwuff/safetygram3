@@ -232,6 +232,62 @@ export class Consolidator {
     return r
   }
 
+  /**
+   * A group an import made up (an HTML export without its chat list doesn't
+   * say whether a chat is private) that a backup says is the private chat
+   * with `peerUserId`. The group becomes that chat and is merged into
+   * `intoChatId`. Placeholders made for the person in the group (senders
+   * named like the chat, like the person, or as in `names`) are merged into
+   * them. Does nothing unless `chatId` is still a made-up group.
+   */
+  placeholderToPrivate(
+    accountId: number,
+    chatId: number,
+    peerUserId: number,
+    intoChatId: number,
+    names: string[] = [],
+  ): { converted: boolean; people: number; merged: boolean } {
+    const c = this.chat(accountId, this.merge.chatId(accountId, chatId))
+    const peer = this.user(this.merge.userId(peerUserId))
+    if (!c || !peer || c.kind !== 'basic_group' || !isSyntheticChat(c.chat_id)) return { converted: false, people: 0, merged: false }
+    const owner = this.ownerOf(accountId)
+    const r = tx(this.db, () => {
+      this.db.prepare("UPDATE chats SET kind = 'private', peer_user_id = ?, title = NULL WHERE account_id = ? AND chat_id = ?").run(peer.user_id, accountId, c.chat_id)
+      const theirs = new Set(
+        [c.title, [peer.first_name, peer.last_name].filter(Boolean).join(' '), peer.custom_name, ...names].map((n) => normalizeName(n ?? '')).filter(Boolean),
+      )
+      const senders = this.db
+        .prepare('SELECT DISTINCT sender_user_id AS id FROM messages WHERE account_id = ? AND chat_id = ? AND is_outgoing = 0 AND sender_user_id IS NOT NULL')
+        .all(accountId, c.chat_id) as { id: number }[]
+      let people = 0
+      for (const { id } of senders) {
+        if (id === peer.user_id || id === owner || !isSyntheticUser(id)) continue
+        const u = this.user(id)
+        if (!u || !theirs.has(normalizeName([u.first_name, u.last_name].filter(Boolean).join(' ')))) continue
+        this.mergeUsers(id, peer.user_id)
+        people++
+      }
+      const into = this.chat(accountId, this.merge.chatId(accountId, intoChatId))
+      if (!into || into.chat_id === c.chat_id) return { people, merged: false }
+      this.mergeChatsNow(this.planChatMerge(accountId, c.chat_id, into.chat_id, into.chat_id))
+      return { people, merged: true }
+    })
+    this.merge.reloadAliases()
+    return { converted: true, ...r }
+  }
+
+  /**
+   * A private chat an import made up, with a made-up person, that a backup
+   * says is a group or channel: it becomes one. Does nothing unless `chatId`
+   * is still such a chat.
+   */
+  placeholderToGroup(accountId: number, chatId: number, kind: 'basic_group' | 'channel', title: string): boolean {
+    const c = this.chat(accountId, this.merge.chatId(accountId, chatId))
+    if (!c || (c.kind !== 'private' && c.kind !== 'bot') || !isSyntheticUser(c.chat_id) || c.peer_user_id === null || !isSyntheticUser(c.peer_user_id)) return false
+    this.db.prepare('UPDATE chats SET kind = ?, peer_user_id = NULL, title = ? WHERE account_id = ? AND chat_id = ?').run(kind, title, accountId, c.chat_id)
+    return true
+  }
+
   private maybePersonalAfter(c: ChatRow): boolean {
     return c.kind === 'basic_group' && isSyntheticChat(c.chat_id)
   }

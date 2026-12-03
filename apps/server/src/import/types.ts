@@ -16,6 +16,14 @@ export type ImportItem =
    * earlier run of it placed the chat elsewhere). Idempotent. Not counted.
    */
   | { t: 'relocate'; fromChatId: number; toChatId: number; /** Only these messages (tdlib ids), not all. */ messageIds?: number[] }
+  /**
+   * A group an import made up is the private chat with `peerUserId` (the
+   * backup says so): it becomes that chat, merged into `intoChatId`.
+   * Idempotent. Not counted.
+   */
+  | { t: 'to-private'; chatId: number; intoChatId: number; peerUserId: number; /** Names the backup shows the person under. */ names: string[] }
+  /** A private chat an import made up is a group or channel (the backup says so). Idempotent. Not counted. */
+  | { t: 'to-group'; chatId: number; kind: 'basic_group' | 'channel'; title: string }
   /** `at` is unix ms: when the backup saw this identity. */
   | { t: 'user'; patch: UserPatch; at: number }
   | { t: 'chat'; rec: ChatRecord; at: number }
