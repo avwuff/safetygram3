@@ -148,7 +148,7 @@ Use the MongoDB version the data was written with, or the next major version (Sa
 
 ### Media
 
-Each chat type (private, secret, bot, group, channel) has its own rules: whether to log messages, which media types to save, a size cap, and how long to keep media. Each chat can override these rules from its settings button. By default, private chats keep all media, groups keep only photos and voice notes (for 30 days), and channels keep no media. Media from deleted messages, wiped chats and deleted accounts is kept forever by default.
+Each chat type (private, bot, group, channel) has its own rules: whether to log messages, which media types to save, a size cap, and how long to keep media. Each chat can override these rules from its settings button. By default, private chats keep all media, groups keep only photos and voice notes (for 30 days), and channels keep no media. Media from deleted messages, wiped chats and deleted accounts is kept forever by default.
 
 ## Development
 

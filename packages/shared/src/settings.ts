@@ -1,7 +1,11 @@
 import { z } from 'zod'
 
-/** How a chat is classified for policy purposes. */
-export const POLICY_KINDS = ['private', 'secret', 'bot', 'group', 'channel'] as const
+/**
+ * How a chat is classified for policy purposes. Secret chats are not
+ * supported (tdlib is started without them); ones from older archives and
+ * imports follow the private chat rules.
+ */
+export const POLICY_KINDS = ['private', 'bot', 'group', 'channel'] as const
 export type PolicyKind = (typeof POLICY_KINDS)[number]
 
 /** Stored chat kinds (finer than policy kinds). */
@@ -13,6 +17,8 @@ export function policyKindOf(kind: ChatKind): PolicyKind {
     case 'basic_group':
     case 'supergroup':
       return 'group'
+    case 'secret':
+      return 'private'
     default:
       return kind
   }
@@ -51,7 +57,6 @@ const ALL_MEDIA = [...MEDIA_KINDS]
 
 export const DEFAULT_KIND_POLICIES: Record<PolicyKind, KindPolicy> = {
   private: { logMessages: true, media: { download: true, kinds: ALL_MEDIA, maxSizeBytes: 50 * MB, retentionDays: null } },
-  secret: { logMessages: true, media: { download: true, kinds: ALL_MEDIA, maxSizeBytes: 50 * MB, retentionDays: null } },
   bot: { logMessages: true, media: { download: true, kinds: ['photo', 'document'], maxSizeBytes: 10 * MB, retentionDays: null } },
   group: { logMessages: false, media: { download: true, kinds: ['photo', 'voice'], maxSizeBytes: 10 * MB, retentionDays: 30 } },
   channel: { logMessages: false, media: { download: false, kinds: [], maxSizeBytes: 0, retentionDays: null } },
@@ -104,7 +109,6 @@ export type DetectionSettings = z.infer<typeof DetectionSettingsSchema>
 export const GlobalSettingsSchema = z.object({
   policies: z.object({
     private: KindPolicySchema,
-    secret: KindPolicySchema,
     bot: KindPolicySchema,
     group: KindPolicySchema,
     channel: KindPolicySchema,
