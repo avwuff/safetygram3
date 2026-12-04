@@ -1,5 +1,5 @@
 import { useQueryClient } from '@tanstack/react-query'
-import { ArchiveRestore, Bell, Gauge, LogOut, Menu, MessagesSquare, ScrollText, Search, Settings, ShieldCheck, Trash2, UserRound, Users, Wrench, X } from 'lucide-react'
+import { ArchiveRestore, BarChart3, Bell, Gauge, LogOut, Menu, MessagesSquare, ScrollText, Search, Settings, ShieldCheck, Trash2, UserRound, Users, Wrench, X } from 'lucide-react'
 import { useLayoutEffect, useRef, useState } from 'react'
 import { Link, NavLink, Outlet, useLocation, useNavigationType } from 'react-router'
 import { api } from '../lib/api'
@@ -10,6 +10,7 @@ import { cx } from './ui'
 
 const NAV = [
   { to: '/', label: 'Overview', icon: Gauge, end: true },
+  { to: '/stats', label: 'Stats', icon: BarChart3 },
   { to: '/chats', label: 'Chats', icon: MessagesSquare },
   { to: '/search', label: 'Search', icon: Search },
   { to: '/deleted', label: 'Deleted', icon: Trash2 },

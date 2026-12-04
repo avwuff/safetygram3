@@ -3,52 +3,14 @@ import { useQuery } from '@tanstack/react-query'
 import { MessagesSquare, Trash2 } from 'lucide-react'
 import { useState } from 'react'
 import { Link, useParams } from 'react-router'
+import { fmtSpan, StatTile as Stat } from '../components/Charts'
 import { DeleteChatModal } from '../components/Consolidate'
 import { IconThumb } from '../components/IconThumb'
 import { Avatar, Badge, Button, Card, Empty, ErrorBox, Input, Loading } from '../components/ui'
 import { api } from '../lib/api'
-import { fmtAgo, fmtFull, fmtNum, KIND_LABEL } from '../lib/format'
-
-const MESSAGE_KIND: Record<string, string> = {
-  text: 'Text',
-  photo: 'Photos',
-  video: 'Videos',
-  animation: 'GIFs',
-  sticker: 'Stickers',
-  voice: 'Voice messages',
-  video_note: 'Video messages',
-  audio: 'Audio',
-  document: 'Files',
-  poll: 'Polls',
-  location: 'Locations',
-  contact: 'Contacts',
-  dice: 'Dice',
-  call: 'Calls',
-  service: 'Service messages',
-  rich: 'Rich messages',
-  expired_media: 'Expired media',
-  other: 'Other',
-}
+import { fmtAgo, fmtFull, fmtNum, KIND_LABEL, MESSAGE_KIND } from '../lib/format'
 
 const day = (unixSec: number) => new Date(unixSec * 1000).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' })
-
-/** An overview tile (the same as the dashboard's, so themes style it alike). */
-function Stat({ label, value, sub, c }: { label: string; value: string; sub?: string; c: number }) {
-  return (
-    <div data-c={c} className="m-stat h-full rounded-xl bg-white p-4 ring-1 ring-zinc-200 dark:bg-zinc-900 dark:ring-zinc-800">
-      <div className="m-stat-label text-xs font-medium text-zinc-500">{label}</div>
-      <div className="m-stat-value mt-1 truncate text-2xl font-semibold tabular-nums">{value}</div>
-      {sub && <div className="m-stat-sub relative z-10 mt-0.5 truncate text-xs text-zinc-500">{sub}</div>}
-    </div>
-  )
-}
-
-/** "3 years" / "5 months" / "12 days". */
-function duration(days: number): string {
-  if (days >= 730) return `${(days / 365.25).toFixed(1)} years`
-  if (days >= 60) return `${Math.round(days / 30.44)} months`
-  return `${days} day${days === 1 ? '' : 's'}`
-}
 
 type Announced = ({ kind: 'title' } & ChatInfoDTO['renames'][number]) | ({ kind: 'photo' } & ChatInfoDTO['photoChanges'][number])
 
@@ -110,7 +72,7 @@ export function ChatInfoPage() {
         <Stat c={1} label="Edited" value={fmtNum(info.stats.edited)} />
         <Stat c={3} label="With media" value={fmtNum(info.stats.withMedia)} />
         <Stat c={5} label="Members seen" value={fmtNum(info.memberCount)} sub={info.joins || info.leaves ? `${fmtNum(info.joins)} joins · ${fmtNum(info.leaves)} leaves` : undefined} />
-        <Stat c={6} label="Logged over" value={span ? duration(span) : '—'} />
+        <Stat c={6} label="Logged over" value={span ? fmtSpan(span) : '—'} />
       </div>
 
       <Card title="Timeline">

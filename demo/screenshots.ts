@@ -26,12 +26,13 @@ interface Shot {
 
 export const SHOTS: Shot[] = [
   { name: 'overview', path: '/', theme: 'memphis', dark: true },
+  { name: 'stats', path: '/stats', theme: 'memphis', dark: true, height: 2640 },
   { name: 'chat', path: '/chats/1/201', theme: 'memphis', dark: true },
   { name: 'chat-classic', path: '/chats/1/201', theme: 'classic' },
   { name: 'edit-history', path: '/chats/1/201', theme: 'memphis', dark: true, act: `document.querySelector('button[title^="Edited"]').click()` },
   { name: 'group-info', path: '/chats/1/-1001000001/info', theme: 'memphis', dark: true, height: 1250 },
   { name: 'people', path: '/people?tab=private&sort=messages_desc', theme: 'memphis', dark: true },
-  { name: 'person', path: '/people/201', theme: 'memphis', dark: true },
+  { name: 'person', path: '/people/201', theme: 'memphis', dark: true, height: 1650 },
   { name: 'deleted', path: '/deleted', theme: 'memphis', dark: true },
   { name: 'alerts', path: '/alerts', theme: 'memphis', dark: true },
   { name: 'search', path: '/search?q=pick', theme: 'memphis', dark: true },

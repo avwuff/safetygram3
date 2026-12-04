@@ -41,6 +41,7 @@ import { levelIncludes, logBuffer, normalizeLevel, type LogBuffer } from '../log
 import { errMessage } from '../util.ts'
 import { Auth, SESSION_COOKIE } from './auth.ts'
 import { Queries } from './queries.ts'
+import { StatsQueries } from './stats.ts'
 
 const PUBLIC_API = new Set(['/api/session', '/api/login', '/api/setup'])
 
@@ -84,6 +85,9 @@ export async function buildServer({ svc, accounts, imports = new ImportManager(s
   const app = Fastify({ loggerInstance: svc.log.child({ mod: 'http' }, { level: httpLevel }) as FastifyBaseLogger, trustProxy })
   const auth = new Auth(svc.db, svc.settings)
   const q = new Queries(svc.db, svc.dir, svc.settings)
+  const stats = new StatsQueries(svc.db, svc.dir)
+  /** The viewer's offset from UTC in minutes, for charts by hour and day. */
+  const tz = z.coerce.number().int().min(-840).max(840).default(0)
   const consolidate = new Consolidator(svc.db, svc.merge)
   const peopleTools = new PeopleTools(svc.db, consolidate)
   const mediaStore = new MediaStore(svc.cfg.mediaDir)
@@ -476,6 +480,12 @@ export async function buildServer({ svc, accounts, imports = new ImportManager(s
     return u
   })
 
+  /** Charts for the private chats with a person. */
+  app.get('/api/users/:id/private-stats', async (req) => {
+    const p = z.object({ id }).parse(req.params)
+    return stats.privateChats(p.id, z.object({ tz }).parse(req.query).tz)
+  })
+
   /** Set or clear the name shown for a person. */
   app.patch('/api/users/:id', async (req) => {
     const p = z.object({ id }).parse(req.params)
@@ -607,6 +617,11 @@ export async function buildServer({ svc, accounts, imports = new ImportManager(s
   })
 
   app.get('/api/stats', async () => q.stats())
+
+  app.get('/api/stats/overview', async (req) => {
+    const p = z.object({ account: optInt, tz }).parse(req.query)
+    return stats.overview(p.account ?? null, p.tz)
+  })
 
   // ------------------------------------------------------------------- media
 

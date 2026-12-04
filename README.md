@@ -21,7 +21,8 @@ A self-hosted archive for Telegram accounts. Safetygram signs in as a linked dev
 
 **People and chats**
 - **People page** with tabs for all people, private chats (with each chat's message count) and deleted accounts. Sortable by recent activity, message count or name.
-- **Person page** with shared chats and profile history: names, usernames, phone numbers, bios and **profile photo changes**, with dates.
+- **Person page** with shared chats and profile history: names, usernames, phone numbers, bios and **profile photo changes**, with dates. For a private chat, the page also shows **private chat stats**: who sent more messages, who starts conversations, typical reply times, the busiest day, and charts of messages per month, by time of day and by day of the week.
+- **Stats page** with charts for the whole archive: messages per month, a day-and-hour grid of when messages are sent, kinds of chats and messages, the busiest groups and saved media. A separate section covers **private chats**: your messages and theirs, the private chats with the most messages, new private chats per year and calls.
 - **Group and channel info pages** with message, deletion and edit stats, messages per year, **name and icon history** (including who changed them) and members with message counts.
 - **Clean-up tools:**
   - merge a person recorded more than once, or two copies of a chat;
@@ -56,14 +57,16 @@ Screenshots are from the [demo archive](demo/README.md). All people in them are 
 
 | | |
 |---|---|
-| ![Overview: counts of messages, chats, deleted messages and chats, people, deleted accounts and media, and recent alerts](docs/screenshots/overview.png) | ![Edit history popup showing the original text and the edit, with dates](docs/screenshots/edit-history.png) |
-| **Overview:** logged totals and recent alerts | **Edit history:** all versions of an edited message |
-| ![Group info page: stats, timeline, name and icon history, members](docs/screenshots/group-info.png) | ![A person's page: their chats and profile history with photos](docs/screenshots/person.png) |
-| **Group info:** stats, timeline, name and icon history, members | **Person:** chats and profile history |
-| ![People page on the Private chats tab, sorted by most messages](docs/screenshots/people.png) | ![Deleted messages page](docs/screenshots/deleted.png) |
-| **People:** private chats, sorted by message count | **Deleted messages:** newest deletions first |
-| ![Alerts page](docs/screenshots/alerts.png) | ![Search results, including a deleted message](docs/screenshots/search.png) |
-| **Alerts:** wiped chats, deleted accounts, name changes | **Search:** includes deleted and edited messages |
+| ![Overview: counts of messages, chats, deleted messages and chats, people, deleted accounts and media, and recent alerts](docs/screenshots/overview.png) | ![Stats page: totals, messages per month, a day-and-hour grid, kinds of chats and messages, and private chat charts](docs/screenshots/stats.png) |
+| **Overview:** logged totals and recent alerts | **Stats:** charts for the whole archive and for private chats |
+| ![Group info page: stats, timeline, name and icon history, members](docs/screenshots/group-info.png) | ![A person's page: their chats, private chat stats and charts, and profile history with photos](docs/screenshots/person.png) |
+| **Group info:** stats, timeline, name and icon history, members | **Person:** chats, private chat stats and profile history |
+| ![People page on the Private chats tab, sorted by most messages](docs/screenshots/people.png) | ![Edit history popup showing the original text and the edit, with dates](docs/screenshots/edit-history.png) |
+| **People:** private chats, sorted by message count | **Edit history:** all versions of an edited message |
+| ![Deleted messages page](docs/screenshots/deleted.png) | ![Alerts page](docs/screenshots/alerts.png) |
+| **Deleted messages:** newest deletions first | **Alerts:** wiped chats, deleted accounts, name changes |
+| ![Search results, including a deleted message](docs/screenshots/search.png) | |
+| **Search:** includes deleted and edited messages | |
 
 The screenshots above use the Memphis theme in dark mode. Here is the same chat in the Classic theme, in light mode:
 
@@ -183,6 +186,7 @@ Done:
 - Media policies and retention, media repair, unused-media clean-up
 - Full-text search
 - People, person and group/channel info pages; merging people and chats
+- Stats page with charts, and stats for each private chat
 - Permanently deleting a chat, password-protected
 - Web UI with Memphis and Classic themes, alerts, multiple accounts
 - On-demand history backfill per chat

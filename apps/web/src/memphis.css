@@ -65,6 +65,11 @@
 
   --font-sans: 'Bricolage Grotesque Variable', ui-sans-serif, system-ui, sans-serif;
   scrollbar-color: var(--color-zinc-400) transparent;
+
+  --chart-1: var(--m-blue);
+  --chart-2: #ff7a45;
+  --chart-del: var(--m-red);
+  --chart-empty: color-mix(in srgb, var(--m-text) 7%, transparent);
 }
 
 @media (prefers-color-scheme: dark) {
@@ -97,6 +102,9 @@
     --color-brand-600: #8193ff;
     --color-brand-700: #a3b0ff;
     scrollbar-color: var(--color-zinc-600) transparent;
+
+    --chart-1: #5f7dff;
+    --chart-2: #e76624;
   }
 }
 
@@ -643,6 +651,22 @@
 }
 :root[data-theme='memphis'] .m-bar-del {
   background: repeating-linear-gradient(-45deg, var(--m-pink) 0 4px, var(--m-red) 4px 8px);
+}
+
+/* ---- charts (Stats page, private chat stats) */
+
+:root[data-theme='memphis'] .m-chart-col > * {
+  box-shadow: inset 0 0 0 1.5px var(--m-line);
+}
+:root[data-theme='memphis'] .m-chart-tip {
+  border: 2px solid var(--m-line);
+  border-radius: 10px;
+  background: var(--m-card);
+  color: var(--m-text);
+  box-shadow: 3px 3px 0 var(--m-line);
+}
+:root[data-theme='memphis'] .m-split {
+  border: 2px solid var(--m-line);
 }
 
 /* ---- chats */

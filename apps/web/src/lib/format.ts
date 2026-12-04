@@ -82,3 +82,25 @@ export const DELETED_HOW: Record<string, string> = {
   missing_from_history: 'missing from a history download',
   missing_upstream: 'deleted before logging',
 }
+
+/** Kinds of messages, as plural labels. */
+export const MESSAGE_KIND: Record<string, string> = {
+  text: 'Text',
+  photo: 'Photos',
+  video: 'Videos',
+  animation: 'GIFs',
+  sticker: 'Stickers',
+  voice: 'Voice messages',
+  video_note: 'Video messages',
+  audio: 'Audio',
+  document: 'Files',
+  poll: 'Polls',
+  location: 'Locations',
+  contact: 'Contacts',
+  dice: 'Dice',
+  call: 'Calls',
+  service: 'Service messages',
+  rich: 'Rich messages',
+  expired_media: 'Expired media',
+  other: 'Other',
+}
