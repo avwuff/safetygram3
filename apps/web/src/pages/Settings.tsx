@@ -13,7 +13,6 @@ type Section = 'logging' | 'alerts' | 'retention' | 'security' | 'appearance'
 
 const POLICY_LABEL: Record<PolicyKind, { title: string; hint: string }> = {
   private: { title: 'Private chats', hint: 'One-on-one conversations.' },
-  secret: { title: 'Secret chats', hint: 'End-to-end encrypted chats started on this device.' },
   bot: { title: 'Bots', hint: 'Chats with bots.' },
   group: { title: 'Groups', hint: 'Basic groups and supergroups.' },
   channel: { title: 'Channels', hint: 'Broadcast channels you follow.' },

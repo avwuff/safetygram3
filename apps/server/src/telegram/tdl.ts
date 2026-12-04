@@ -56,7 +56,9 @@ export function createTdClient(o: TdClientOptions): tdl.Client {
       use_chat_info_database: true,
       // Required: tdlib only reports deletions for messages it has stored.
       use_message_database: true,
-      use_secret_chats: true,
+      // Off: with secret chats on, tdlib accepts every incoming secret chat on
+      // this device, and the person could no longer open it on their phone.
+      use_secret_chats: false,
       system_language_code: 'en',
       device_model: o.deviceModel,
       system_version: `${os.type()} ${os.release()}`,

@@ -7,6 +7,7 @@ import {
   DEFAULT_SETTINGS,
   type GlobalSettings,
   GlobalSettingsSchema,
+  POLICY_KINDS,
   type ResolvedPolicy,
   resolvePolicy,
   withDefaults,
@@ -14,6 +15,12 @@ import {
 import type { DB } from './db/db.ts'
 
 const GLOBAL_KEY = 'settings'
+
+/** Stored account settings without policies for kinds that no longer exist (secret chats). */
+function knownKinds(stored: { policies?: Record<string, unknown> }): unknown {
+  const kinds: readonly string[] = POLICY_KINDS
+  return { ...stored, policies: Object.fromEntries(Object.entries(stored.policies ?? {}).filter(([k]) => kinds.includes(k))) }
+}
 const ACCOUNT_KEY = 'account_settings'
 
 /** Typed settings with defaults, cached in memory and invalidated on write. */
@@ -67,7 +74,7 @@ export class SettingsStore {
       const row = this.db.prepare('SELECT value_json FROM settings WHERE scope = ? AND key = ?').get(accountId, ACCOUNT_KEY) as
         | { value_json: string }
         | undefined
-      s = AccountSettingsSchema.parse(row ? JSON.parse(row.value_json) : { policies: {} })
+      s = AccountSettingsSchema.parse(knownKinds(row ? JSON.parse(row.value_json) : { policies: {} }))
       this.accounts.set(accountId, s)
     }
     return s
