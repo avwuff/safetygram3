@@ -15,7 +15,7 @@ const CHAT_KIND: Record<StatsOverviewDTO['chatKinds'][number]['kind'], string> =
   channel: 'Channels',
 }
 
-const day = (unixSec: number) => new Date(unixSec * 1000).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' })
+const day = (unixSec: number | null) => unixSec === null ? '—' : new Date(unixSec * 1000).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' })
 
 export function StatsPage() {
   const { accountId } = useAppState()
