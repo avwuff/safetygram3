@@ -2,6 +2,8 @@
 
 A self-hosted archive for Telegram accounts. Safetygram signs in as a linked device (through tdlib) and logs messages as they arrive. Deleted messages, edited messages, wiped chats and deleted accounts stay readable in a web UI.
 
+Thanks to Konrad for the original idea and design for SafetyGram.
+
 ![A chat in Safetygram: a photo, an edited message (yellow), a deleted message (red), and calls](docs/screenshots/chat.png)
 
 ## Features
