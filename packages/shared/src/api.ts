@@ -346,6 +346,105 @@ export interface StatsDTO {
   dbBytes: number
 }
 
+/** A count in a private chat, split by who sent the messages: you, or the other person. */
+export interface SplitCount {
+  you: number
+  them: number
+}
+
+/** Calls in private chats. */
+export interface CallTotals {
+  total: number
+  answered: number
+  missed: number
+  video: number
+  /** Talk time in seconds. */
+  seconds: number
+}
+
+/**
+ * GET /api/users/:id/private-stats: one entry per private chat with the person.
+ * Hours and days are in the viewer's time zone (the `tz` offset it sent).
+ */
+export interface PrivateChatStatsDTO {
+  accountId: number
+  chatId: number
+  title: string
+  /** Unix seconds of the oldest and newest logged message. */
+  firstMessageAt: number | null
+  lastMessageAt: number | null
+  /** Days with at least one message. */
+  activeDays: number
+  messages: SplitCount
+  deleted: SplitCount
+  edited: SplitCount
+  /** Messages with a photo, video, file and so on. */
+  withMedia: SplitCount
+  /** Characters of text written. */
+  characters: SplitCount
+  /** Messages by kind (text, photo, ...), most first. */
+  kinds: ({ kind: string } & SplitCount)[]
+  /** Messages per month ("2024-03"), oldest first, months without messages included. */
+  months: ({ month: string; deleted: number } & SplitCount)[]
+  /** Messages per hour of the day (24 entries, midnight first). */
+  hours: SplitCount[]
+  /** Messages per day of the week (7 entries, Sunday first). */
+  weekdays: SplitCount[]
+  /** The day ("2024-03-15") with the most messages. */
+  busiestDay: { day: string; count: number } | null
+  /** The longest run of days in a row with messages. */
+  longestStreak: { days: number; from: string; to: string } | null
+  /** Who wrote first after 6 hours or more without messages. */
+  conversationStarts: SplitCount
+  /** Median time to answer the other person, in seconds (answers within 12 hours only). */
+  medianReply: { you: number | null; them: number | null }
+  calls: CallTotals
+}
+
+/** GET /api/stats/overview: charts for the Stats page. Hours and days are in the viewer's time zone. */
+export interface StatsOverviewDTO {
+  /** When it was worked out (unix ms); results are kept for a few minutes. */
+  generatedAt: number
+  totals: {
+    messages: number
+    deleted: number
+    edited: number
+    chats: number
+    people: number
+    deletedAccounts: number
+    wipedChats: number
+    mediaStored: number
+    mediaBytes: number
+    dbBytes: number
+  }
+  /** Messages per month ("2024-03"), oldest first, months without messages included. */
+  months: { month: string; messages: number; deleted: number }[]
+  /** Messages by day of the week (7 rows, Sunday first) and hour (24 columns). */
+  heat: number[][]
+  /** Chats and messages by kind of chat. */
+  chatKinds: { kind: 'private' | 'bot' | 'group' | 'channel'; chats: number; messages: number; deleted: number }[]
+  /** Messages by kind (text, photo, ...), most first. */
+  messageKinds: { kind: string; count: number }[]
+  /** Saved media by kind, most bytes first. */
+  media: { kind: string; count: number; bytes: number }[]
+  /** Groups and channels with the most messages. */
+  topChats: { accountId: number; chatId: number; kind: ChatKind; title: string; photoMediaId: number | null; messages: number; deleted: number }[]
+  /** Private chats with people (bots left out). */
+  private: {
+    chats: number
+    messages: SplitCount
+    deleted: SplitCount
+    edited: SplitCount
+    months: ({ month: string } & SplitCount)[]
+    heat: number[][]
+    /** Private chats by the year of their first logged message. */
+    newPerYear: { year: number; count: number }[]
+    /** The private chats with the most messages. */
+    top: { accountId: number; chatId: number; person: IdentityDTO | null; title: string; messages: SplitCount; deleted: number; firstMessageAt: number; lastMessageAt: number }[]
+    calls: CallTotals
+  }
+}
+
 export interface SessionDTO {
   authenticated: boolean
   setupRequired: boolean

@@ -5,6 +5,7 @@ import { useLayoutEffect, useRef } from 'react'
 import { Link, useParams, useSearchParams } from 'react-router'
 import { PersonActions } from '../components/Consolidate'
 import { IconThumb } from '../components/IconThumb'
+import { PrivateChatStats } from '../components/PrivateStats'
 import { Avatar, Badge, Card, cx, Empty, Input, Loading, PageHeader, Select, Tabs } from '../components/ui'
 import { api, qs } from '../lib/api'
 import { fmtAgo, fmtFull, fmtNum, KIND_LABEL } from '../lib/format'
@@ -269,6 +270,7 @@ export function PersonPage() {
           </ul>
         )}
       </Card>
+      <PrivateChatStats userId={ident.userId} name={ident.displayName} />
       <Card title="Profile history">
         {u.snapshots.length === 0 ? (
           <p className="text-sm text-zinc-500">No history recorded.</p>

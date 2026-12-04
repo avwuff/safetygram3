@@ -18,6 +18,7 @@ import { LogsPage } from './pages/Logs'
 import { PeoplePage, PersonPage } from './pages/People'
 import { SearchPage } from './pages/Search'
 import { SettingsPage } from './pages/Settings'
+import { StatsPage } from './pages/Stats'
 import { ToolsPage } from './pages/Tools'
 
 export function App() {
@@ -34,6 +35,7 @@ export function App() {
       <Routes>
         <Route element={<Layout />}>
           <Route index element={<DashboardPage />} />
+          <Route path="stats" element={<StatsPage />} />
           <Route path="chats" element={<ChatsPage />} />
           <Route path="chats/:account/:chat" element={<ChatsPage />} />
           <Route path="chats/:account/:chat/info" element={<ChatInfoPage />} />
