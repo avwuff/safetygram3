@@ -248,28 +248,33 @@ export function PersonPage() {
           </div>
         </Card>
       )}
-      <Card title="Chats">
-        {u.chats.length === 0 ? (
-          <p className="text-sm text-zinc-500">No logged chats with this person.</p>
-        ) : (
-          <ul className="space-y-1">
-            {u.chats.map((c) => (
-              <li key={`${c.accountId}:${c.chatId}`}>
-                <Link
-                  // In a group, only this person's messages.
-                  to={`/chats/${c.accountId}/${c.chatId}${c.kind === 'private' || c.kind === 'secret' ? '' : `?sender=${u.identity.userId}`}`}
-                  title={c.kind === 'private' || c.kind === 'secret' ? undefined : `Show only ${u.identity.displayName}’s messages in this chat`}
-                  className="flex items-center gap-2 rounded-lg px-2 py-1.5 text-sm hover:bg-zinc-100 dark:hover:bg-zinc-800"
-                >
-                  <Badge>{KIND_LABEL[c.kind]}</Badge>
-                  <span className="truncate">{c.title}</span>
-                  <span className="ml-auto text-xs text-zinc-500">{fmtNum(c.messageCount)} messages</span>
-                </Link>
-              </li>
-            ))}
-          </ul>
-        )}
-      </Card>
+      {(['private', 'groups'] as const).map((part) => {
+        const list = u.chats.filter((c) => (c.kind === 'private' || c.kind === 'secret' || c.kind === 'bot') === (part === 'private'))
+        return (
+          <Card key={part} title={part === 'private' ? 'Private' : 'Groups'}>
+            {list.length === 0 ? (
+              <p className="text-sm text-zinc-500">{part === 'private' ? 'No private chat with this person.' : 'No groups or channels with this person.'}</p>
+            ) : (
+              <ul className="space-y-1">
+                {list.map((c) => (
+                  <li key={`${c.accountId}:${c.chatId}`}>
+                    <Link
+                      // In a group, only this person's messages.
+                      to={`/chats/${c.accountId}/${c.chatId}${part === 'private' ? '' : `?sender=${u.identity.userId}`}`}
+                      title={part === 'private' ? undefined : `Show only ${u.identity.displayName}’s messages in this chat`}
+                      className="flex items-center gap-2 rounded-lg px-2 py-1.5 text-sm hover:bg-zinc-100 dark:hover:bg-zinc-800"
+                    >
+                      <Badge>{KIND_LABEL[c.kind]}</Badge>
+                      <span className="truncate">{c.title}</span>
+                      <span className="ml-auto text-xs text-zinc-500">{fmtNum(c.messageCount)} messages</span>
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </Card>
+        )
+      })}
       <PrivateChatStats userId={ident.userId} name={ident.displayName} />
       <Card title="Profile history">
         {u.snapshots.length === 0 ? (
