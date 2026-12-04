@@ -12,6 +12,11 @@ const CONVERSATION_GAP = 6 * 3600
 const REPLY_WINDOW = 12 * 3600
 /** How long a Stats page result is kept (ms). */
 const OVERVIEW_TTL = 5 * 60_000
+/**
+ * Telegram started in August 2013. An earlier date (often 0, from an import that
+ * had none) is wrong: such messages are counted, but left out of the charts by time.
+ */
+export const EARLIEST_DATE = Date.UTC(2013, 7, 1) / 1000
 
 const split = (): SplitCount => ({ you: 0, them: 0 })
 const side = (outgoing: unknown): keyof SplitCount => (outgoing ? 'you' : 'them')
@@ -20,12 +25,13 @@ const pad = (n: number) => String(n).padStart(2, '0')
 const monthOf = (d: Date) => `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}`
 const dayOf = (dayNumber: number) => new Date(dayNumber * 86_400_000).toISOString().slice(0, 10)
 
-/** Every month from the first key to the last, so charts show the quiet months too. */
-function monthRange(keys: Iterable<string>): string[] {
+/** Every month from the first key to the last, so charts show the quiet months too; `fromJanuary` starts at the first year's January. */
+function monthRange(keys: Iterable<string>, fromJanuary = false): string[] {
   const sorted = [...keys].sort()
   if (!sorted.length) return []
   const out: string[] = []
   let [y, m] = sorted[0]!.split('-').map(Number) as [number, number]
+  if (fromJanuary) m = 1
   const last = sorted[sorted.length - 1]!
   for (;;) {
     const k = `${y}-${pad(m)}`
@@ -96,6 +102,7 @@ export class StatsQueries {
       characters[s] += len
       const k = kinds.get(kind) ?? kinds.set(kind, split()).get(kind)!
       k[s]++
+      if (date < EARLIEST_DATE) continue
       const local = date + off
       const d = new Date(local * 1000)
       const mk = monthOf(d)
@@ -138,7 +145,7 @@ export class StatsQueries {
       accountId,
       chatId,
       title: this.dir.chatTitle(accountId, chatId),
-      firstMessageAt: rows[0]?.[0] ?? null,
+      firstMessageAt: rows.find((r) => r[0] >= EARLIEST_DATE)?.[0] ?? null,
       lastMessageAt: rows[rows.length - 1]?.[0] ?? null,
       activeDays: days.size,
       messages,
@@ -202,8 +209,9 @@ export class StatsQueries {
               sum(deleted_at IS NOT NULL AND is_outgoing) AS odel, sum(edit_count > 0) AS ed, sum(edit_count > 0 AND is_outgoing) AS oed
        FROM messages WHERE account_id = ? AND chat_id = ? GROUP BY h`,
     )
+    const firstHour = Math.floor((EARLIEST_DATE + off) / 3600)
     const byKind = this.db.prepare('SELECT kind, count(*) AS n FROM messages WHERE account_id = ? AND chat_id = ? GROUP BY kind')
-    const span = this.db.prepare('SELECT min(date) AS first, max(date) AS last FROM messages WHERE account_id = ? AND chat_id = ?')
+    const span = this.db.prepare('SELECT min(date) AS first, max(date) AS last FROM messages WHERE account_id = ? AND chat_id = ? AND date >= ?')
 
     const totals = { messages: 0, deleted: 0, edited: 0 }
     const months = new Map<string, { messages: number; deleted: number }>()
@@ -235,24 +243,27 @@ export class StatsQueries {
       const ck = chatKinds.get(group) ?? chatKinds.set(group, { chats: 0, messages: 0, deleted: 0 }).get(group)!
       const chat = { messages: 0, deleted: 0, you: 0, odel: 0 }
       for (const r of byHour.all(off, c.account_id, c.chat_id) as { h: number; n: number; o: number; del: number; odel: number; ed: number; oed: number }[]) {
-        const d = new Date(r.h * 3_600_000)
-        const mk = monthOf(d)
-        const m = months.get(mk) ?? months.set(mk, { messages: 0, deleted: 0 }).get(mk)!
-        m.messages += r.n
-        m.deleted += r.del
-        heat[d.getUTCDay()]![d.getUTCHours()]! += r.n
         chat.messages += r.n
         chat.deleted += r.del
         chat.you += r.o
         chat.odel += r.odel
         totals.edited += r.ed
         if (isPrivate) {
+          priv.edited.you += r.oed
+          priv.edited.them += r.ed - r.oed
+        }
+        if (r.h < firstHour) continue
+        const d = new Date(r.h * 3_600_000)
+        const mk = monthOf(d)
+        const m = months.get(mk) ?? months.set(mk, { messages: 0, deleted: 0 }).get(mk)!
+        m.messages += r.n
+        m.deleted += r.del
+        heat[d.getUTCDay()]![d.getUTCHours()]! += r.n
+        if (isPrivate) {
           const pm = priv.months.get(mk) ?? priv.months.set(mk, split()).get(mk)!
           pm.you += r.o
           pm.them += r.n - r.o
           priv.heat[d.getUTCDay()]![d.getUTCHours()]! += r.n
-          priv.edited.you += r.oed
-          priv.edited.them += r.ed - r.oed
         }
       }
       if (!chat.messages) continue
@@ -264,15 +275,17 @@ export class StatsQueries {
       ck.deleted += chat.deleted
       if (group === 'group' || group === 'channel') groups.push({ c, messages: chat.messages, deleted: chat.deleted })
       if (isPrivate) {
-        const { first, last } = span.get(c.account_id, c.chat_id) as { first: number; last: number }
+        const { first, last } = span.get(c.account_id, c.chat_id, EARLIEST_DATE) as { first: number | null; last: number | null }
         const messages = { you: chat.you, them: chat.messages - chat.you }
         priv.chats++
         priv.messages.you += messages.you
         priv.messages.them += messages.them
         priv.deleted.you += chat.odel
         priv.deleted.them += chat.deleted - chat.odel
-        const year = new Date((first + off) * 1000).getUTCFullYear()
-        priv.newPerYear.set(year, (priv.newPerYear.get(year) ?? 0) + 1)
+        if (first !== null) {
+          const year = new Date((first + off) * 1000).getUTCFullYear()
+          priv.newPerYear.set(year, (priv.newPerYear.get(year) ?? 0) + 1)
+        }
         priv.top.push({
           accountId: c.account_id,
           chatId: c.chat_id,
@@ -307,7 +320,7 @@ export class StatsQueries {
         mediaBytes: media.reduce((n, r) => n + r.bytes, 0),
         dbBytes: pageCount * pageSize,
       },
-      months: monthRange(months.keys()).map((month) => ({ month, ...(months.get(month) ?? { messages: 0, deleted: 0 }) })),
+      months: monthRange(months.keys(), true).map((month) => ({ month, ...(months.get(month) ?? { messages: 0, deleted: 0 }) })),
       heat,
       chatKinds: [...chatKinds].map(([kind, v]) => ({ kind, ...v })).sort((a, b) => b.messages - a.messages),
       messageKinds: [...messageKinds].map(([kind, count]) => ({ kind, count })).sort((a, b) => b.count - a.count),
@@ -329,7 +342,7 @@ export class StatsQueries {
         messages: priv.messages,
         deleted: priv.deleted,
         edited: priv.edited,
-        months: monthRange(priv.months.keys()).map((month) => ({ month, ...(priv.months.get(month) ?? split()) })),
+        months: monthRange(priv.months.keys(), true).map((month) => ({ month, ...(priv.months.get(month) ?? split()) })),
         heat: priv.heat,
         newPerYear: [...priv.newPerYear].map(([year, count]) => ({ year, count })).sort((a, b) => a.year - b.year),
         top: priv.top.sort((a, b) => total(b.messages) - total(a.messages)).slice(0, 15),

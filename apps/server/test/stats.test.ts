@@ -85,11 +85,32 @@ describe('StatsQueries', () => {
     expect(o.private.newPerYear).toEqual([{ year: 2023, count: 1 }])
     expect(o.private.calls.total).toBe(1)
     expect(o.topChats.map((c) => c.chatId)).toEqual([GROUP])
-    expect(o.months.map((m) => m.messages)).toEqual([10, 1])
+    expect(o.months.map((m) => m.messages)).toEqual([...Array(10).fill(0), 10, 1])
     expect(o.heat[2]![22]).toBe(7)
     expect(o.messageKinds).toEqual([
       { kind: 'text', count: 10 },
       { kind: 'call', count: 1 },
     ])
+  })
+
+  it('leaves messages dated before Telegram out of the charts, and starts the months in January', async () => {
+    const t = testServices()
+    const live = t.merge.liveSource(1)
+    t.merge.observeUser(1, live, { userId: ZOE, userType: 'regular', firstName: 'Zoë' })
+    t.merge.observeChat(1, live, { chatId: ZOE, kind: 'private', peerUserId: ZOE })
+    const say = (n: number, date: number) =>
+      t.merge.upsertMessage(1, live, { chatId: ZOE, messageId: serverToTdMessageId(n), date, senderUserId: ZOE, isOutgoing: false, kind: 'text', text: 'hi', media: [] })
+    say(1, 0)
+    say(2, T0)
+    const q = new StatsQueries(t.db, t.dir)
+    const o = await q.overview(null, 0)
+    expect(o.totals.messages).toBe(2)
+    expect(o.months[0]!.month).toBe('2023-01')
+    expect(o.months.at(-1)).toEqual({ month: '2023-11', messages: 1, deleted: 0 })
+    expect(o.private.top[0]!.firstMessageAt).toBe(T0)
+    const [s] = q.privateChats(ZOE, 0)
+    expect(s!.messages.them).toBe(2)
+    expect(s!.firstMessageAt).toBe(T0)
+    expect(s!.months.map((m) => m.month)).toEqual(['2023-11'])
   })
 })

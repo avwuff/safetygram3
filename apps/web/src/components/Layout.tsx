@@ -10,10 +10,10 @@ import { cx } from './ui'
 
 const NAV = [
   { to: '/', label: 'Overview', icon: Gauge, end: true },
-  { to: '/stats', label: 'Stats', icon: BarChart3 },
   { to: '/chats', label: 'Chats', icon: MessagesSquare },
   { to: '/search', label: 'Search', icon: Search },
   { to: '/deleted', label: 'Deleted', icon: Trash2 },
+  { to: '/stats', label: 'Stats', icon: BarChart3 },
   { to: '/alerts', label: 'Alerts', icon: Bell },
   { to: '/people', label: 'People', icon: Users },
   { to: '/tools', label: 'Tools', icon: Wrench },

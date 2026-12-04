@@ -440,7 +440,7 @@ export interface StatsOverviewDTO {
     /** Private chats by the year of their first logged message. */
     newPerYear: { year: number; count: number }[]
     /** The private chats with the most messages. */
-    top: { accountId: number; chatId: number; person: IdentityDTO | null; title: string; messages: SplitCount; deleted: number; firstMessageAt: number; lastMessageAt: number }[]
+    top: { accountId: number; chatId: number; person: IdentityDTO | null; title: string; messages: SplitCount; deleted: number; firstMessageAt: number | null; lastMessageAt: number | null }[]
     calls: CallTotals
   }
 }

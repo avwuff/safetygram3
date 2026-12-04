@@ -18,6 +18,7 @@ import type {
 import type { DB } from '../db/db.ts'
 import { type Directory, identityFromRow } from '../directory.ts'
 import type { SettingsStore } from '../settings.ts'
+import { EARLIEST_DATE } from './stats.ts'
 
 interface MessageRow {
   id: number
@@ -336,7 +337,8 @@ export class Queries {
     const all = <T>(sql: string, ...args: unknown[]) => this.db.prepare(sql).all(accountId, c, ...args) as T[]
     const row = one<{ first_seen_at: number }>('SELECT first_seen_at FROM chats WHERE account_id = ? AND chat_id = ?')
     const s = one<{ n: number; del: number | null; ed: number | null; first: number | null; last: number | null; senders: number; days: number }>(
-      `SELECT count(*) AS n, sum(deleted_at IS NOT NULL) AS del, sum(edit_count > 0) AS ed, min(date) AS first, max(date) AS last,
+      `SELECT count(*) AS n, sum(deleted_at IS NOT NULL) AS del, sum(edit_count > 0) AS ed,
+              min(CASE WHEN date >= ${EARLIEST_DATE} THEN date END) AS first, max(date) AS last,
               count(DISTINCT sender_user_id) AS senders, count(DISTINCT date / 86400) AS days
        FROM messages WHERE account_id = ? AND chat_id = ?`,
     )
@@ -349,7 +351,7 @@ export class Queries {
     )
     const years = all<{ year: number; count: number; deleted: number }>(
       `SELECT CAST(strftime('%Y', date, 'unixepoch') AS INTEGER) AS year, count(*) AS count, sum(deleted_at IS NOT NULL) AS deleted
-       FROM messages WHERE account_id = ? AND chat_id = ? GROUP BY year ORDER BY year`,
+       FROM messages WHERE account_id = ? AND chat_id = ? AND date >= ${EARLIEST_DATE} GROUP BY year ORDER BY year`,
     )
     // Title and photo changes (a snapshot that changed neither is left out).
     const snaps = all<{ observed_at: number; title: string | null; photo_media_id: number | null; kind: string; label: string | null }>(
