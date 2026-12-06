@@ -530,6 +530,8 @@ export class Queries {
    */
   mediaBrowse(opts: {
     accountId?: number
+    /** Only this chat (with accountId). */
+    chatId?: number
     types: MediaType[]
     privateOnly?: boolean
     withOutgoing?: boolean
@@ -544,6 +546,7 @@ export class Queries {
     const where = [`m.kind IN (${VISUAL_KINDS.map((k) => `'${k}'`).join(', ')})`, `m.kind IN (${kinds.map(() => '?').join(',')})`]
     const args: unknown[] = [...kinds]
     if (opts.accountId) (where.push('m.account_id = ?'), args.push(opts.accountId))
+    if (opts.chatId) (where.push('m.chat_id = ?'), args.push(opts.chatId))
     if (opts.withOutgoing === false) where.push('m.is_outgoing = 0')
     if (opts.privateOnly) where.push("EXISTS (SELECT 1 FROM chats c WHERE c.account_id = m.account_id AND c.chat_id = m.chat_id AND c.kind IN ('private', 'secret'))")
     where.push("EXISTS (SELECT 1 FROM message_media mm JOIN media x ON x.id = mm.media_id WHERE mm.message_rowid = m.id AND mm.role = 'main' AND x.state = 'stored')")

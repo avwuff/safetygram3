@@ -632,6 +632,7 @@ export async function buildServer({ svc, accounts, imports = new ImportManager(s
     const qs = z
       .object({
         account: optInt,
+        chat: optInt,
         types: z
           .string()
           .default('photo,video,gif')
@@ -646,6 +647,7 @@ export async function buildServer({ svc, accounts, imports = new ImportManager(s
       .parse(req.query)
     return q.mediaBrowse({
       accountId: qs.account,
+      chatId: qs.account ? qs.chat : undefined,
       types: qs.types,
       privateOnly: qs.private,
       withOutgoing: qs.mine === '1',

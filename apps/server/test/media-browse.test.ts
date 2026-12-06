@@ -59,6 +59,7 @@ describe('Media page', () => {
     expect(dates(q.mediaBrowse({ types: [] }))).toEqual([])
     expect(dates(q.mediaBrowse({ types: [...all], privateOnly: true }))).toEqual([40, 10, 0])
     expect(dates(q.mediaBrowse({ types: [...all], withOutgoing: false }))).toEqual([40, 30, 20, 0])
+    expect(dates(q.mediaBrowse({ types: [...all], accountId: 1, chatId: GROUP }))).toEqual([30, 20])
   })
 
   it('pages both ways from a cursor', () => {

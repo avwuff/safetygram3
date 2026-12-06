@@ -1,7 +1,7 @@
 import type { ChatDTO, ChatSenderDTO, MessageDTO, MessagePage, UserDetailDTO } from '@safetygram/shared'
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useVirtualizer } from '@tanstack/react-virtual'
-import { ArrowDownToLine, ArrowLeft, ArrowUpToLine, CalendarDays, DownloadCloud, Filter, Info, Merge, MessagesSquare, Pencil, Search, SlidersHorizontal, Trash2, UserCheck, X } from 'lucide-react'
+import { ArrowDownToLine, ArrowLeft, ArrowUpToLine, CalendarDays, DownloadCloud, Filter, Images, Info, Merge, MessagesSquare, Pencil, Search, SlidersHorizontal, Trash2, UserCheck, X } from 'lucide-react'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router'
 import { ChatPolicyModal } from '../components/ChatPolicy'
@@ -451,6 +451,11 @@ function ChatView({ accountId, chatId }: { accountId: number; chatId: number }) 
                   <Filter className="size-4" />
                 </Button>
               )}
+              <Link to={`/media?chat=${c.accountId}:${c.chatId}`}>
+                <Button variant="ghost" size="sm" title="Photos, videos and GIFs in this chat">
+                  <Images className="size-4" />
+                </Button>
+              </Link>
               <Button variant="ghost" size="sm" onClick={() => setSearchOpen((v) => !v)} title="Search this chat">
                 <Search className="size-4" />
               </Button>

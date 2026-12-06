@@ -1,5 +1,5 @@
-import type { MediaBrowseDTO, MediaBrowseItem, MediaDTO, MediaType } from '@safetygram/shared'
-import { useInfiniteQuery } from '@tanstack/react-query'
+import type { ChatDTO, MediaBrowseDTO, MediaBrowseItem, MediaDTO, MediaType } from '@safetygram/shared'
+import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
 import { CalendarDays, ChevronLeft, ChevronRight, Download, Film, Image as ImageIcon, MessagesSquare, Play, X } from 'lucide-react'
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
@@ -64,6 +64,14 @@ export function MediaPage() {
   const privateOnly = params.get('chats') === 'private'
   const mine = params.get('mine') !== '0'
   const day = params.get('day')
+  // One chat only ("account:chat"), from the chat's Media button.
+  const chatParam = /^(\d+):(-?\d+)$/.exec(params.get('chat') ?? '')
+  const chat = chatParam ? { accountId: Number(chatParam[1]), chatId: Number(chatParam[2]) } : null
+  const chatInfo = useQuery({
+    queryKey: ['chat', chat?.accountId, chat?.chatId],
+    queryFn: () => api.get<ChatDTO>(`/api/chats/${chat!.accountId}/${chat!.chatId}`),
+    enabled: !!chat,
+  })
   const set = (k: string, v: string | null) =>
     setParams(
       (p) => {
@@ -82,11 +90,11 @@ export function MediaPage() {
   // Jumping to a day starts the list at the end of that day; scrolling up then reads newer ones.
   const jumpBefore = day ? `${dayStart(parseDay(day)) + 86400}:0` : undefined
   const res = useInfiniteQuery({
-    queryKey: ['media-browse', accountId, types.join(','), privateOnly, mine, day],
+    queryKey: ['media-browse', chat ? `${chat.accountId}:${chat.chatId}` : accountId, types.join(','), privateOnly, mine, day],
     initialPageParam: { before: jumpBefore } as Param,
     queryFn: async ({ pageParam }): Promise<Page> => ({
       ...(await api.get<MediaBrowseDTO>(
-        `/api/media${qs({ account: accountId, types: types.join(','), private: privateOnly ? 1 : undefined, mine: mine ? undefined : 0, before: pageParam.before, after: pageParam.after })}`,
+        `/api/media${qs({ account: chat ? chat.accountId : accountId, chat: chat?.chatId, types: types.join(','), private: privateOnly && !chat ? 1 : undefined, mine: mine ? undefined : 0, before: pageParam.before, after: pageParam.after })}`,
       )),
       dir: pageParam.after ? 'after' : 'before',
     }),
@@ -127,7 +135,7 @@ export function MediaPage() {
   // A new day or new filters start at the top of the page.
   useLayoutEffect(() => {
     scroller(rootRef.current).scrollTop = 0
-  }, [day, types.join(','), privateOnly, mine])
+  }, [day, types.join(','), privateOnly, mine, params.get('chat')])
 
   const now = new Date()
   const groups = useMemo(() => {
@@ -152,7 +160,7 @@ export function MediaPage() {
     <div ref={rootRef} style={{ overflowAnchor: 'none' }}>
       <PageHeader
         title="Media"
-        subtitle="Saved photos, videos and GIFs from all chats, newest first."
+        subtitle={chat ? "Saved photos, videos and GIFs from this chat, newest first." : "Saved photos, videos and GIFs from all chats, newest first."}
         actions={
           <div className="flex items-center gap-2">
             {day && (
@@ -200,14 +208,25 @@ export function MediaPage() {
             )
           })}
         </div>
-        <Tabs
-          value={privateOnly ? 'private' : 'all'}
-          onChange={(v) => set('chats', v === 'private' ? 'private' : null)}
-          options={[
-            { value: 'all', label: 'All chats' },
-            { value: 'private', label: 'Private chats' },
-          ]}
-        />
+        {chat ? (
+          <span className="m-chip m-chip-on inline-flex max-w-xs items-center gap-1.5 rounded-full bg-brand-600 py-1 pr-1.5 pl-3 text-sm font-medium text-white ring-1 ring-brand-600">
+            <Link to={`/chats/${chat.accountId}/${chat.chatId}`} className="truncate hover:underline" title="Open the chat">
+              {chatInfo.data?.title ?? 'This chat'}
+            </Link>
+            <button type="button" onClick={() => set('chat', null)} className="rounded-full p-0.5 hover:bg-black/15" title="Show all chats" aria-label="Show all chats">
+              <X className="size-3.5" />
+            </button>
+          </span>
+        ) : (
+          <Tabs
+            value={privateOnly ? 'private' : 'all'}
+            onChange={(v) => set('chats', v === 'private' ? 'private' : null)}
+            options={[
+              { value: 'all', label: 'All chats' },
+              { value: 'private', label: 'Private chats' },
+            ]}
+          />
+        )}
         <Switch checked={mine} onChange={(v) => set('mine', v ? null : '0')} label="Media I sent" />
       </div>
 
