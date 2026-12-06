@@ -239,6 +239,24 @@ describe('Telegram HTML export', () => {
     expect(p2.messages[0]).toMatchObject({ serverId: 25, from: 'Bob Builder', replyTo: 20 })
   })
 
+  it('files animated and video stickers as stickers, not photos or videos', () => {
+    const block = (id: number, cls: string, href: string, title: string) => `
+       <div class="message default clearfix" id="message${id}"><div class="body">
+        <div class="pull_right date details" title="01.01.2021 10:00:00 UTC+00:00">10:00</div>
+        <div class="from_name">Alice Tester</div>
+        <div class="media_wrap clearfix"><a class="media clearfix pull_left block_link ${cls}" href="${href}">
+         <div class="fill pull_left"></div><div class="body"><div class="title bold">${title}</div><div class="status details">😀, 40.1 KB</div></div></a></div></div></div>`
+    const page = `<html><body><div class="page_header"><div class="content"><div class="text bold">Alice Tester</div></div></div><div class="history">
+      ${block(1, 'media_photo', 'stickers/AnimatedSticker.tgs', 'Sticker')}
+      ${block(2, 'media_video', 'stickers/sticker.webm', 'Sticker')}
+      ${block(3, 'media_video', 'video_files/clip.mp4', 'Video file')}
+      </div></body></html>`
+    const [a, b, c] = parseHtmlPage(page, FIXTURES).messages
+    expect([a!.kind, a!.media[0]!.kind]).toEqual(['sticker', 'sticker'])
+    expect([b!.kind, b!.media[0]!.kind]).toEqual(['sticker', 'sticker'])
+    expect(c!.kind).toBe('video')
+  })
+
   it('"Name via @bot" is that person, sending through the bot', () => {
     expect(splitViaBot('Alice Tester via @gif')).toEqual({ name: 'Alice Tester', viaBot: '@gif' })
     expect(splitViaBot('Alice Tester')).toEqual({ name: 'Alice Tester', viaBot: null })

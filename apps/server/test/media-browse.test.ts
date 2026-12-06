@@ -35,7 +35,11 @@ function seeded() {
   send(ZOE, T0 + 50, false, 'document') // not shown
   send(ZOE, T0 + 60, false, 'text', '') // no media
   send(ZOE, T0 + 70, false, 'photo') // its file is not saved
+  send(ZOE, T0 + 80, false, 'photo') // an animated sticker an import filed as a photo
+  send(ZOE, T0 + 90, false, 'video') // a video sticker filed as a video
   svc.db.prepare("UPDATE media SET state = 'stored' WHERE tg_unique_id <> 'u8'").run()
+  svc.db.prepare("UPDATE media SET ext = 'tgs' WHERE tg_unique_id = 'u9'").run()
+  svc.db.prepare("UPDATE media SET ext = 'webm', mime = 'video/webm' WHERE tg_unique_id = 'u10'").run()
   return svc
 }
 
@@ -78,12 +82,11 @@ describe('Media page', () => {
     expect(newer.more).toBe(true)
   })
 
-  it('uses the messages_visual index', () => {
-    const plan = svc.db
-      .prepare(
-        "EXPLAIN QUERY PLAN SELECT id FROM messages m WHERE m.kind IN ('photo', 'video', 'video_note', 'animation') AND m.kind IN ('photo') ORDER BY m.date DESC, m.id DESC LIMIT 5",
-      )
-      .all() as { detail: string }[]
-    expect(plan.map((p) => p.detail).join('\n')).toContain('messages_visual')
+  it('reads through the media indexes, also when nothing matches', () => {
+    // The query names its index (INDEXED BY), and SQLite refuses it if the index can't serve the query.
+    expect(dates(q.mediaBrowse({ types: ['gif'], accountId: 1, chatId: ZOE, withOutgoing: false }))).toEqual([])
+    expect(dates(q.mediaBrowse({ types: ['photo'], privateOnly: true, withOutgoing: false, after: `${T0 + 100}:0` }))).toEqual([])
+    const names = (svc.db.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND name LIKE 'messages_visual%'").all() as { name: string }[]).map((r) => r.name)
+    expect(names.sort()).toEqual(['messages_visual', 'messages_visual_chat'])
   })
 })

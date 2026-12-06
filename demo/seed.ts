@@ -206,12 +206,12 @@ const CLIPS = await recordClips([
 function clip(n: number, kind: 'video' | 'animation', seconds: number) {
   const c = CLIPS[n]!
   const meta = /* the spec */ [[640, 360], [480, 640], [640, 360], [320, 320], [400, 300], [300, 300]][n]!
-  const main = { role: 'main' as const, kind, tgUniqueId: `demo-${++uniq}`, mime: 'video/webm', size: c.webm.length, width: meta[0], height: meta[1], duration: seconds }
+  const main = { role: 'main' as const, kind, tgUniqueId: `demo-${++uniq}`, mime: 'video/mp4', size: c.mp4.length, width: meta[0], height: meta[1], duration: seconds }
   const thumb = { role: 'thumbnail' as const, kind: 'thumbnail', tgUniqueId: `demo-${++uniq}`, mime: 'image/png', size: c.png.length }
   return {
     refs: [main, thumb],
     save() {
-      stored(main.tgUniqueId, saveFile(c.webm, 'webm'), 'webm', 'video/webm')
+      stored(main.tgUniqueId, saveFile(c.mp4, 'mp4'), 'mp4', 'video/mp4')
       stored(thumb.tgUniqueId, saveFile(c.png, 'png'))
     },
   }
@@ -349,11 +349,11 @@ other.forEach(([id, title, kind], i) => {
     const from = n % 4 === 1 ? ME : chatId === FAMILY ? members[(n * 3) % members.length]! : chatId
     const base = { chatId, messageId: nextId(), date, senderUserId: from, isOutgoing: from === ME, text: captions[n % captions.length]! }
     if (n % 6 === 2) {
-      const c = clip(n % 3, 'video', 3)
+      const c = clip(Math.floor(n / 6) % 3, 'video', 3)
       m.upsertMessage(1, live, { ...base, kind: 'video', media: c.refs })
       c.save()
     } else if (n % 6 === 5) {
-      const c = clip(3 + (n % 3), 'animation', 2)
+      const c = clip(3 + (Math.floor(n / 6) % 3), 'animation', 2)
       m.upsertMessage(1, live, { ...base, kind: 'animation', text: null, media: c.refs })
       c.save()
     } else {

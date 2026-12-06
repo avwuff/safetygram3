@@ -542,21 +542,27 @@ export class Queries {
     const limit = Math.min(opts.limit ?? 120, 300)
     const kinds = opts.types.flatMap((t) => MEDIA_TYPE_KINDS[t])
     if (!kinds.length) return { items: [], more: false }
-    // The first term is the messages_visual index's, word for word, so SQLite can use it.
+    // The first term is the messages_visual indexes', word for word, so SQLite can use them.
     const where = [`m.kind IN (${VISUAL_KINDS.map((k) => `'${k}'`).join(', ')})`, `m.kind IN (${kinds.map(() => '?').join(',')})`]
     const args: unknown[] = [...kinds]
     if (opts.accountId) (where.push('m.account_id = ?'), args.push(opts.accountId))
     if (opts.chatId) (where.push('m.chat_id = ?'), args.push(opts.chatId))
     if (opts.withOutgoing === false) where.push('m.is_outgoing = 0')
     if (opts.privateOnly) where.push("EXISTS (SELECT 1 FROM chats c WHERE c.account_id = m.account_id AND c.chat_id = m.chat_id AND c.kind IN ('private', 'secret'))")
-    where.push("EXISTS (SELECT 1 FROM message_media mm JOIN media x ON x.id = mm.media_id WHERE mm.message_rowid = m.id AND mm.role = 'main' AND x.state = 'stored')")
+    // Stickers some imports filed as photos or videos (animated .tgs, video .webm, .webp) are left out.
+    where.push(`EXISTS (SELECT 1 FROM message_media mm JOIN media x ON x.id = mm.media_id WHERE mm.message_rowid = m.id AND mm.role = 'main' AND x.state = 'stored'
+      AND x.kind <> 'sticker' AND coalesce(x.ext, '') NOT IN ('tgs', 'webp', 'webm') AND coalesce(x.mime, '') NOT IN ('application/x-tgsticker', 'image/webp', 'video/webm'))`)
     const after = parseCursor(opts.after)
     const before = after ? null : parseCursor(opts.before)
     if (before) (where.push('(m.date, m.id) < (?, ?)'), args.push(before[0], before[1]))
     if (after) (where.push('(m.date, m.id) > (?, ?)'), args.push(after[0], after[1]))
     const dir = after ? 'ASC' : 'DESC'
     const rows = this.db
-      .prepare(`SELECT ${MESSAGE_COLS} FROM messages m WHERE ${where.join(' AND ')} ORDER BY m.date ${dir}, m.id ${dir} LIMIT ?`)
+      // Named, or SQLite may walk every message in the chat or account when few match.
+      .prepare(
+        `SELECT ${MESSAGE_COLS} FROM messages m INDEXED BY ${opts.chatId ? 'messages_visual_chat' : 'messages_visual'}
+         WHERE ${where.join(' AND ')} ORDER BY m.date ${dir}, m.id ${dir} LIMIT ?`,
+      )
       .all(...args, limit + 1) as MessageRow[]
     const page = rows.slice(0, limit)
     if (after) page.reverse()

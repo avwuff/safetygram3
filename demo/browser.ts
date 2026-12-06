@@ -55,11 +55,11 @@ export interface ClipSpec {
 }
 
 /**
- * Record short videos (WebM) of canvas animations in a headless browser, with
+ * Record short videos (MP4) of canvas animations in a headless browser, with
  * a PNG of each one's first frame for its thumbnail. The demo has no other way
  * to make video files without ffmpeg.
  */
-export async function recordClips(specs: ClipSpec[]): Promise<{ webm: Buffer; png: Buffer }[]> {
+export async function recordClips(specs: ClipSpec[]): Promise<{ mp4: Buffer; png: Buffer }[]> {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'safetygram-clips-'))
   const profile = path.join(tmp, 'profile')
   const proc = spawn(findBrowser(), ['--headless=new', '--disable-gpu', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--autoplay-policy=no-user-gesture-required', 'about:blank'], {
@@ -92,6 +92,8 @@ export async function recordClips(specs: ClipSpec[]): Promise<{ webm: Buffer; pn
         if (m.id === 1) resolve(m)
       })
       const expression = `(async () => {
+        const MIME = 'video/mp4;codecs=avc1'
+        if (!MediaRecorder.isTypeSupported(MIME)) throw new Error('This browser cannot record MP4: use Chrome or Edge 126 or later')
         const specs = ${JSON.stringify(specs.map((s) => ({ ...s, draw: undefined })))}
         const draws = [${specs.map((s) => `(ctx, t, w, h) => { ${s.draw} }`).join(',\n')}]
         const one = (s, draw) => new Promise((done) => {
@@ -101,14 +103,14 @@ export async function recordClips(specs: ClipSpec[]): Promise<{ webm: Buffer; pn
           const ctx = c.getContext('2d')
           draw(ctx, 0, s.width, s.height)
           const png = c.toDataURL('image/png').split(',')[1]
-          const rec = new MediaRecorder(c.captureStream(30), { mimeType: 'video/webm;codecs=vp8', videoBitsPerSecond: 1_500_000 })
+          const rec = new MediaRecorder(c.captureStream(30), { mimeType: MIME, videoBitsPerSecond: 1_500_000 })
           const parts = []
           rec.ondataavailable = (e) => parts.push(e.data)
           rec.onstop = async () => {
-            const buf = new Uint8Array(await new Blob(parts, { type: 'video/webm' }).arrayBuffer())
+            const buf = new Uint8Array(await new Blob(parts, { type: MIME }).arrayBuffer())
             let bin = ''
             for (let i = 0; i < buf.length; i += 0x8000) bin += String.fromCharCode(...buf.subarray(i, i + 0x8000))
-            done({ webm: btoa(bin), png })
+            done({ mp4: btoa(bin), png })
           }
           const start = performance.now()
           rec.start()
@@ -126,7 +128,7 @@ export async function recordClips(specs: ClipSpec[]): Promise<{ webm: Buffer; pn
     ws.close()
     const value = result.result?.result?.value
     if (!value) throw new Error(`Recording failed: ${JSON.stringify(result.result?.exceptionDetails ?? result).slice(0, 500)}`)
-    return (JSON.parse(value) as { webm: string; png: string }[]).map((c) => ({ webm: Buffer.from(c.webm, 'base64'), png: Buffer.from(c.png, 'base64') }))
+    return (JSON.parse(value) as { mp4: string; png: string }[]).map((c) => ({ mp4: Buffer.from(c.mp4, 'base64'), png: Buffer.from(c.png, 'base64') }))
   } finally {
     proc.kill()
     await sleep(300)

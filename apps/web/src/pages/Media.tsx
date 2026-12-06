@@ -237,7 +237,7 @@ export function MediaPage() {
       ) : types.length === 0 ? (
         <Empty icon={<ImageIcon className="size-8" />} title="Pick photos, videos or GIFs to show" />
       ) : items.length === 0 ? (
-        <Empty icon={<ImageIcon className="size-8" />} title={day ? 'No saved media on or before this day' : 'No saved media'} />
+        <Empty icon={<ImageIcon className="size-8" />} title={chat || day || !mine || privateOnly || types.length < 3 ? 'No media matches the filters' : 'No saved media'} />
       ) : (
         <>
           {hasPreviousPage && <Sentinel onSeen={loadNewer} busy={isFetchingPreviousPage} label="Newer" />}

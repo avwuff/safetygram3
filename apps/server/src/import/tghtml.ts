@@ -218,13 +218,15 @@ export function parseHtmlPage(html: string, baseDir: string, prevFrom: string | 
         } else {
           const href = a?.getAttribute('href') ?? null
           mediaHref = href
+          // Animated and video stickers come as a plain file block titled "Sticker", from the stickers folder.
+          if (k !== 'sticker' && ((href && /(^|[\\/])stickers[\\/]/.test(href)) || richText(wrap.querySelector('.title')) === 'Sticker')) kind = 'sticker'
           const img = a?.querySelector('img')
           const style = img?.getAttribute('style') ?? ''
           const w = /width:\s*(\d+)px/.exec(style)
           const h = /height:\s*(\d+)px/.exec(style)
           media.push({
             role: 'main',
-            kind: k,
+            kind,
             localPath: href && !/^https?:/i.test(href) ? resolveExportFile(baseDir, href) : null,
             fileName: k === 'document' || k === 'audio' ? (richText(wrap.querySelector('.title')) ?? null) : null,
             width: w ? Number(w[1]) : null,
