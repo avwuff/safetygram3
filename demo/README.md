@@ -6,13 +6,14 @@ It holds:
 - **Chats:** 15 private chats, 4 groups and a channel.
 - **Featured chat:** a conversation with Maya that has a photo, an edited message, a deleted message, an outgoing call and a missed video call.
 - **A group with history:** "Weekend Hikers" goes back about two years, with renames, icon changes, photos, edits and deleted messages.
+- **Photos, videos and GIFs** in the private chats and the Family group over the last month, for the Media page.
 - **A deleted account:** its chat was wiped, but its name and messages are kept.
 - **Alerts and name history.**
 
 | Path | What it is |
 |---|---|
 | `snapshot/` | The archive itself: `safetygram.db` and its `media/` folder. Committed, so nothing needs generating. |
-| `seed.ts` | Rebuilds `snapshot/` from scratch. Dates are relative to when it runs. Its pictures are drawn as SVG and saved as PNG by headless Chrome or Edge, because the app serves SVG files only as downloads. |
+| `seed.ts` | Rebuilds `snapshot/` from scratch. Dates are relative to when it runs. Its pictures are drawn as SVG and saved as PNG by headless Chrome or Edge, because the app serves SVG files only as downloads. Its videos and GIFs are canvas animations recorded as WebM in the same browser. |
 | `browser.ts` | Finds Chrome or Edge, and turns SVG into PNG for `seed.ts`. |
 | `start.ts` | Runs the server on a temporary copy of the snapshot, so the snapshot is not changed. Telegram stays off. |
 | `screenshots.ts` | Takes the README screenshots in headless Chrome or Edge and writes them to `docs/screenshots/`. |

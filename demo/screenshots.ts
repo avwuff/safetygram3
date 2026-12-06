@@ -36,6 +36,7 @@ export const SHOTS: Shot[] = [
   { name: 'deleted', path: '/deleted', theme: 'memphis', dark: true },
   { name: 'alerts', path: '/alerts', theme: 'memphis', dark: true },
   { name: 'search', path: '/search?q=pick', theme: 'memphis', dark: true },
+  { name: 'media', path: '/media', theme: 'memphis', dark: true, height: 1300 },
 ]
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))

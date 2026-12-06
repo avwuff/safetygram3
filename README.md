@@ -68,8 +68,8 @@ Screenshots are from the [demo archive](demo/README.md). All people in them are 
 | **People:** private chats, sorted by message count | **Edit history:** all versions of an edited message |
 | ![Deleted messages page](docs/screenshots/deleted.png) | ![Alerts page](docs/screenshots/alerts.png) |
 | **Deleted messages:** newest deletions first | **Alerts:** wiped chats, deleted accounts, name changes |
-| ![Search results, including a deleted message](docs/screenshots/search.png) | |
-| **Search:** includes deleted and edited messages | |
+| ![Search results, including a deleted message](docs/screenshots/search.png) | ![Media page: a grid of photos, videos and GIFs under headings for Today, Yesterday and earlier days, with type, chat and sender filters](docs/screenshots/media.png) |
+| **Search:** includes deleted and edited messages | **Media:** saved photos, videos and GIFs from all chats, by day |
 
 The screenshots above use the Memphis theme in dark mode. Here is the same chat in the Classic theme, in light mode:
 
