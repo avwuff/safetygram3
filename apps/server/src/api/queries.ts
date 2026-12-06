@@ -550,7 +550,8 @@ export class Queries {
     if (opts.withOutgoing === false) where.push('m.is_outgoing = 0')
     if (opts.privateOnly) where.push("EXISTS (SELECT 1 FROM chats c WHERE c.account_id = m.account_id AND c.chat_id = m.chat_id AND c.kind IN ('private', 'secret'))")
     // Stickers some imports filed as photos or videos (animated .tgs, video .webm, .webp) are left out.
-    where.push(`EXISTS (SELECT 1 FROM message_media mm JOIN media x ON x.id = mm.media_id WHERE mm.message_rowid = m.id AND mm.role = 'main' AND x.state = 'stored'
+    // CROSS JOIN keeps the message's own files first: otherwise SQLite may walk every saved file for each message.
+    where.push(`EXISTS (SELECT 1 FROM message_media mm CROSS JOIN media x ON x.id = mm.media_id WHERE mm.message_rowid = m.id AND mm.role = 'main' AND x.state = 'stored'
       AND x.kind <> 'sticker' AND coalesce(x.ext, '') NOT IN ('tgs', 'webp', 'webm') AND coalesce(x.mime, '') NOT IN ('application/x-tgsticker', 'image/webp', 'video/webm'))`)
     const after = parseCursor(opts.after)
     const before = after ? null : parseCursor(opts.before)

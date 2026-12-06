@@ -6,6 +6,7 @@ import { testServices } from './helpers.ts'
 const ZOE = 1001
 const GROUP = -100500
 const T0 = 1_700_000_000
+const VISUAL = ['photo', 'video', 'video_note', 'animation']
 
 function seeded() {
   const svc = testServices()
@@ -80,6 +81,22 @@ describe('Media page', () => {
     const newer = q.mediaBrowse({ types: [...all], limit: 2, after: `${top.date}:${top.rowid}` })
     expect(dates(newer)).toEqual([30, 20])
     expect(newer.more).toBe(true)
+  })
+
+  it('looks up each message’s own files, not every saved file', () => {
+    // Record the query the page runs, then ask SQLite how it runs it.
+    const real = svc.db.prepare.bind(svc.db)
+    let sql = ''
+    svc.db.prepare = ((s: string) => ((s.includes('INDEXED BY') ? (sql = s) : null), real(s))) as typeof svc.db.prepare
+    try {
+      q.mediaBrowse({ types: [...all], accountId: 1, chatId: ZOE })
+    } finally {
+      svc.db.prepare = real
+    }
+    const args = [...VISUAL, 1, ZOE, 121]
+    const plan = (real(`EXPLAIN QUERY PLAN ${sql}`).all(...args) as { detail: string }[]).map((p) => p.detail)
+    expect(plan.join(' | ')).toContain('SEARCH mm USING PRIMARY KEY')
+    expect(plan.join(' | ')).not.toContain('media_state')
   })
 
   it('reads through the media indexes, also when nothing matches', () => {
