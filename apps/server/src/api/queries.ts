@@ -3,7 +3,9 @@ import type {
   ChatKind,
   ForwardDTO,
   IdentityDTO,
+  MediaBrowseDTO,
   MediaDTO,
+  MediaType,
   MediaState,
   ChatInfoDTO,
   MessageDTO,
@@ -54,6 +56,10 @@ export function parseCursor(c: string | undefined): [number, number] | null {
   return m ? [Number(m[1]), Number(m[2])] : null
 }
 const cursorOf = (a: number, b: number) => `${a}:${b}`
+
+/** Message kinds the Media page shows (see the messages_visual index). */
+const VISUAL_KINDS = ['photo', 'video', 'video_note', 'animation'] as const
+const MEDIA_TYPE_KINDS: Record<MediaType, string[]> = { photo: ['photo'], video: ['video', 'video_note'], gif: ['animation'] }
 
 /** Service message types announcing a new or removed group photo (tdlib names, then Telegram export actions). */
 const PHOTO_SET_TYPES = ['messageChatChangePhoto', 'edit_group_photo']
@@ -515,6 +521,45 @@ export class Queries {
         snippet: page[i]!.snippet ?? (m.text ?? '').slice(0, 200),
       })),
       next: rows.length > limit && last ? cursorOf(last.date, last.id) : null,
+    }
+  }
+
+  /**
+   * Photos, videos and GIFs whose file is saved, for the Media page. Newest first;
+   * `before` reads older than a "date:rowid" cursor, `after` newer than one.
+   */
+  mediaBrowse(opts: {
+    accountId?: number
+    types: MediaType[]
+    privateOnly?: boolean
+    withOutgoing?: boolean
+    before?: string
+    after?: string
+    limit?: number
+  }): MediaBrowseDTO {
+    const limit = Math.min(opts.limit ?? 120, 300)
+    const kinds = opts.types.flatMap((t) => MEDIA_TYPE_KINDS[t])
+    if (!kinds.length) return { items: [], more: false }
+    // The first term is the messages_visual index's, word for word, so SQLite can use it.
+    const where = [`m.kind IN (${VISUAL_KINDS.map((k) => `'${k}'`).join(', ')})`, `m.kind IN (${kinds.map(() => '?').join(',')})`]
+    const args: unknown[] = [...kinds]
+    if (opts.accountId) (where.push('m.account_id = ?'), args.push(opts.accountId))
+    if (opts.withOutgoing === false) where.push('m.is_outgoing = 0')
+    if (opts.privateOnly) where.push("EXISTS (SELECT 1 FROM chats c WHERE c.account_id = m.account_id AND c.chat_id = m.chat_id AND c.kind IN ('private', 'secret'))")
+    where.push("EXISTS (SELECT 1 FROM message_media mm JOIN media x ON x.id = mm.media_id WHERE mm.message_rowid = m.id AND mm.role = 'main' AND x.state = 'stored')")
+    const after = parseCursor(opts.after)
+    const before = after ? null : parseCursor(opts.before)
+    if (before) (where.push('(m.date, m.id) < (?, ?)'), args.push(before[0], before[1]))
+    if (after) (where.push('(m.date, m.id) > (?, ?)'), args.push(after[0], after[1]))
+    const dir = after ? 'ASC' : 'DESC'
+    const rows = this.db
+      .prepare(`SELECT ${MESSAGE_COLS} FROM messages m WHERE ${where.join(' AND ')} ORDER BY m.date ${dir}, m.id ${dir} LIMIT ?`)
+      .all(...args, limit + 1) as MessageRow[]
+    const page = rows.slice(0, limit)
+    if (after) page.reverse()
+    return {
+      items: this.toMessages(page).map((m) => ({ message: m, chatTitle: this.dir.chatTitle(m.accountId, m.chatId) })),
+      more: rows.length > limit,
     }
   }
 

@@ -13,6 +13,7 @@ Thanks to Konrad for the original idea and design for SafetyGram.
 - **Telegram-style chat view** with photos, videos, voice notes, files, stickers, polls, locations, rich messages and replies. Photos open in a viewer with a download button.
 - **Call logging:** caller, outcome (answered, missed, declined or busy) and duration, including group calls and video chats.
 - **Full-text search** of all logged, deleted and edited messages. Search within one chat, jump to a date, or filter a group to one person's messages.
+- **Media page:** saved photos, videos and GIFs from all chats in one scrolling grid, newest first, under a heading for each day. Show or hide photos, videos and GIFs, limit it to private chats, hide media you sent, or go to a day. Videos and GIFs show a still in the grid and play when opened.
 - **Chat list** filterable by people, groups, channels or wiped chats. Back and Forward return to the previous position.
 
 **Deletion and edit tracking**
@@ -189,6 +190,7 @@ Done:
 - Full-text search
 - People, person and group/channel info pages; merging people and chats
 - Stats page with charts, and stats for each private chat
+- Media page: all saved photos, videos and GIFs, by day
 - Permanently deleting a chat, password-protected
 - Web UI with Memphis and Classic themes, alerts, multiple accounts
 - On-demand history backfill per chat

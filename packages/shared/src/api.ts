@@ -287,6 +287,21 @@ export interface SearchResult {
   next: string | null
 }
 
+/** What the Media page can show. */
+export type MediaType = 'photo' | 'video' | 'gif'
+
+export interface MediaBrowseItem {
+  message: MessageDTO
+  chatTitle: string
+}
+
+export interface MediaBrowseDTO {
+  /** Newest first, whichever way the page was read. */
+  items: MediaBrowseItem[]
+  /** Whether there are more in the direction asked for. */
+  more: boolean
+}
+
 export interface UserSnapshotDTO {
   accountId: number
   observedAt: number

@@ -811,3 +811,25 @@
   outline: 3px solid var(--color-brand-500);
   outline-offset: 3px;
 }
+
+/* ---- Media page: type chips and the day headings that stay at the top */
+
+:root[data-theme='memphis'] .m-chip {
+  border: 2px solid var(--m-line);
+  background: var(--m-card);
+  color: var(--m-text);
+  font-weight: 700;
+  --tw-ring-shadow: 0 0 #0000;
+  box-shadow: 2px 2px 0 var(--m-line);
+}
+:root[data-theme='memphis'] .m-chip:hover {
+  background: var(--m-yellow-soft);
+}
+:root[data-theme='memphis'] .m-chip-on,
+:root[data-theme='memphis'] .m-chip-on:hover {
+  background: var(--m-yellow);
+  color: var(--m-ink);
+}
+:root[data-theme='memphis'] .m-day-head {
+  background-color: color-mix(in srgb, var(--m-paper) 92%, transparent);
+}

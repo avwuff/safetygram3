@@ -15,6 +15,7 @@ import { DeletedPage } from './pages/Deleted'
 import { ImportPage } from './pages/Import'
 import { LoginPage, SetupPage } from './pages/Login'
 import { LogsPage } from './pages/Logs'
+import { MediaPage } from './pages/Media'
 import { PeoplePage, PersonPage } from './pages/People'
 import { SearchPage } from './pages/Search'
 import { SettingsPage } from './pages/Settings'
@@ -40,6 +41,7 @@ export function App() {
           <Route path="chats/:account/:chat" element={<ChatsPage />} />
           <Route path="chats/:account/:chat/info" element={<ChatInfoPage />} />
           <Route path="search" element={<SearchPage />} />
+          <Route path="media" element={<MediaPage />} />
           <Route path="deleted" element={<DeletedPage />} />
           <Route path="alerts" element={<AlertsPage />} />
           <Route path="people" element={<PeoplePage />} />

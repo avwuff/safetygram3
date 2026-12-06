@@ -18,6 +18,7 @@ import {
   type GroupToPrivateResultDTO,
   type LogsDTO,
   type MarkOwnerResultDTO,
+  type MediaBrowseDTO,
   type MediaRepairDTO,
   type MediaRepairOneDTO,
   type OrphanMediaDeleteDTO,
@@ -626,6 +627,34 @@ export async function buildServer({ svc, accounts, imports = new ImportManager(s
   // ------------------------------------------------------------------- media
 
   /** Look for an attachment's file wherever the archive may still have it (see MediaLocator). */
+  /** Saved photos, videos and GIFs from every chat, newest first (the Media page). */
+  app.get('/api/media', async (req): Promise<MediaBrowseDTO> => {
+    const qs = z
+      .object({
+        account: optInt,
+        types: z
+          .string()
+          .default('photo,video,gif')
+          .transform((v) => v.split(',').filter(Boolean))
+          .pipe(z.array(z.enum(['photo', 'video', 'gif']))),
+        private: flag,
+        mine: z.enum(['0', '1']).default('1'),
+        before: cursor,
+        after: cursor,
+        limit: optInt,
+      })
+      .parse(req.query)
+    return q.mediaBrowse({
+      accountId: qs.account,
+      types: qs.types,
+      privateOnly: qs.private,
+      withOutgoing: qs.mine === '1',
+      before: qs.before,
+      after: qs.after,
+      limit: qs.limit,
+    })
+  })
+
   app.post('/api/media/:id/repair', async (req): Promise<MediaRepairOneDTO> => {
     const p = z.object({ id }).parse(req.params)
     const b = z.object({ rowid: z.number().int() }).parse(req.body)
