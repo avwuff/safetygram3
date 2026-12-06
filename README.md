@@ -88,6 +88,8 @@ docker compose up -d --build
 
 Open <http://127.0.0.1:40490>, choose an admin password, then go to **Accounts → Add account** and sign in with your phone number (or a QR code).
 
+To update, run `./update.sh`. It stops the container, pulls the latest code, then rebuilds and starts it. Database changes are applied on start.
+
 ### Reaching it from other machines
 
 Put a reverse proxy with TLS in front of it, then in `.env`:
