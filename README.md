@@ -196,3 +196,7 @@ Done:
 - A demo archive of made-up data for screenshots and tests (`pnpm demo`)
 
 Planned: an optional check of imported history against live Telegram (marking messages deleted before logging began), import dry runs and a CLI.
+
+## License
+
+[GNU General Public License v3.0](LICENSE). The recovered Safetygram 2 code in `legacy/` keeps its own Apache 2.0 license.
