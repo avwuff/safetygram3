@@ -84,19 +84,25 @@ describe('Media page', () => {
   })
 
   it('looks up each message’s own files, not every saved file', () => {
-    // Record the query the page runs, then ask SQLite how it runs it.
+    // Record the queries the page runs, then ask SQLite how it runs them.
     const real = svc.db.prepare.bind(svc.db)
-    let sql = ''
-    svc.db.prepare = ((s: string) => ((s.includes('INDEXED BY') ? (sql = s) : null), real(s))) as typeof svc.db.prepare
-    try {
-      q.mediaBrowse({ types: [...all], accountId: 1, chatId: ZOE })
-    } finally {
-      svc.db.prepare = real
+    const plan = (run: () => void, args: unknown[]) => {
+      let sql = ''
+      svc.db.prepare = ((s: string) => ((s.includes('INDEXED BY') ? (sql = s) : null), real(s))) as typeof svc.db.prepare
+      try {
+        run()
+      } finally {
+        svc.db.prepare = real
+      }
+      return (real(`EXPLAIN QUERY PLAN ${sql}`).all(...args) as { detail: string }[]).map((p) => p.detail).join(' | ')
     }
-    const args = [...VISUAL, 1, ZOE, 121]
-    const plan = (real(`EXPLAIN QUERY PLAN ${sql}`).all(...args) as { detail: string }[]).map((p) => p.detail)
-    expect(plan.join(' | ')).toContain('SEARCH mm USING PRIMARY KEY')
-    expect(plan.join(' | ')).not.toContain('media_state')
+    for (const p of [
+      plan(() => q.mediaBrowse({ types: [...all], accountId: 1, chatId: ZOE }), [...VISUAL, 1, ZOE, 121]),
+      plan(() => q.mediaBrowse({ types: [...all], accountId: 1 }), [...VISUAL, 1, 121]),
+    ]) {
+      expect(p).toContain('SEARCH mm USING PRIMARY KEY')
+      expect(p).not.toContain('media_state')
+    }
   })
 
   it('reads through the media indexes, also when nothing matches', () => {
