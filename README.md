@@ -203,4 +203,4 @@ Planned: an optional check of imported history against live Telegram (marking me
 
 ## License
 
-[GNU General Public License v3.0](LICENSE) or (at your option) any later version. The recovered Safetygram 2 code in `legacy/` keeps its own Apache 2.0 license.
+[GNU General Public License v3.0](LICENSE) or (at your option) any later version.
